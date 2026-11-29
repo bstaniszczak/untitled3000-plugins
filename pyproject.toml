@@ -1,0 +1,61 @@
+[project]
+name = "untitled3000-plugins"
+version = "0.0.0"
+description = "Plugins for the Untitled 3000 editor (monorepo, one folder per plugin)"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+# Plugins have no runtime dependencies: they import only the standard library and
+# untitled3000.api (provided by the editor at run time).
+dependencies = []
+
+[tool.uv]
+package = false
+# The tests import untitled3000.api and the editor's manifest validator / import lint
+# (untitled3000.core.plugin_manifest, .plugin_imports) from the editor's git tag. Those
+# modules use only the standard library, so the editor's own runtime dependencies are
+# switched off here (a marker that never matches removes a dependency): no wxPython (no
+# Linux wheels on PyPI, a source build there), no terminal / debugger packages. Kept:
+# platformdirs, pathspec, pygments (black / pytest need them anyway).
+override-dependencies = [
+    "wxpython ; sys_platform == 'never'",
+    "rapidfuzz ; sys_platform == 'never'",
+    "watchdog ; sys_platform == 'never'",
+    "markdown-it-py ; sys_platform == 'never'",
+    "mdit-py-plugins ; sys_platform == 'never'",
+    "linkify-it-py ; sys_platform == 'never'",
+    "debugpy ; sys_platform == 'never'",
+    "mpremote ; sys_platform == 'never'",
+    "send2trash ; sys_platform == 'never'",
+    "pywinpty ; sys_platform == 'never'",
+    "websockets ; sys_platform == 'never'",
+]
+
+[tool.uv.sources]
+untitled3000 = { git = "https://github.com/mstaniszczak/untitled3000", tag = "v0.2.0" }
+
+[dependency-groups]
+dev = [
+    "basedpyright>=1.40.2",
+    "black>=26.10.1",
+    "isort>=9.0.2",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+    "untitled3000",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.basedpyright]
+pythonVersion = "3.12"
+typeCheckingMode = "standard"
+exclude = [".venv", "**/__pycache__"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
