@@ -1,0 +1,24 @@
+# Changelog — isort (`isort_format`)
+
+All notable changes to this plugin are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the plugin uses
+[Semantic Versioning](https://semver.org/). Releases are tagged `isort_format/vX.Y.Z`.
+
+## [0.1.0] - 2026-11-29
+
+### Added
+
+- Command **Python: Sort imports (isort)** (`isort_format.sort_imports`): sorts the
+  imports of the buffer with the project's isort through stdin / stdout (`--filename`
+  finds the project's config). The result is applied as one undo step that replaces only
+  the changed lines and keeps carets and selections.
+- Tool lookup: `tool_path` setting → project interpreter from `.untitled/project.json` →
+  `.venv` / `venv` → `PATH` → `uvx isort`.
+- Files in WSL projects are sorted inside the distribution.
+- Background run with a timeout (the process tree is killed). The result is dropped if the
+  buffer changed meanwhile. Errors and timeouts change nothing.
+- Settings `on_save`, `timeout_s`, `extra_args`, `tool_path`.
+- Sort on save through save participants (order 10, before black), active only in an
+  editor that provides them (plugin API 1.1). On API 1.0 the command works.
+
+[0.1.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/isort_format/v0.1.0

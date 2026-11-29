@@ -1,0 +1,39 @@
+{
+  "name": "black_format",
+  "display_name": "Black Formatter",
+  "version": "0.1.0",
+  "description": "Format Python files with the project's black (its version and pyproject.toml config), as one undo step that touches only the changed lines.",
+  "author": "Marcin Staniszczak",
+  "entry": "main:activate",
+  "min_editor_version": "0.2.0",
+  "activation": ["on_syntax:python"],
+  "contributes": {
+    "commands": [
+      {
+        "id": "black_format.format_file",
+        "title": "Python: Format with black",
+        "kind": "text",
+        "when": "syntax == 'python'",
+        "description": "Format the active Python file with the project's black (the buffer, including unsaved edits; config found from the file's location). One undo step; only changed lines are replaced and the carets stay put. Runs in the background; if you type meanwhile, the result is dropped."
+      }
+    ],
+    "settings": {
+      "on_save": {
+        "default": true,
+        "description": "Format Python files with black before each save. Needs an editor with save participants (plugin API 1.1); on API 1.0 only the command works. Per project: \"settings\": {\"black_format\": {\"on_save\": false}} in .untitled/project.json"
+      },
+      "timeout_s": {
+        "default": 5,
+        "description": "Seconds black may run; after that it is stopped and nothing changes (the first uvx run downloads black and may need more)"
+      },
+      "extra_args": {
+        "default": [],
+        "description": "Extra command-line arguments for black, e.g. [\"--preview\"] (a list, or one string split like a shell)"
+      },
+      "tool_path": {
+        "default": "",
+        "description": "The black to run instead of the lookup (project.json interpreter, .venv, PATH, uvx): a path (relative to the project), a command, or a list like [\"python\", \"-m\", \"black\"]. In a WSL project: a path or command inside the distribution"
+      }
+    }
+  }
+}

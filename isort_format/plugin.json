@@ -1,0 +1,39 @@
+{
+  "name": "isort_format",
+  "display_name": "isort",
+  "version": "0.1.0",
+  "description": "Sort the imports of Python files with the project's isort (its version and config), as one undo step that touches only the changed lines.",
+  "author": "Marcin Staniszczak",
+  "entry": "main:activate",
+  "min_editor_version": "0.2.0",
+  "activation": ["on_syntax:python"],
+  "contributes": {
+    "commands": [
+      {
+        "id": "isort_format.sort_imports",
+        "title": "Python: Sort imports (isort)",
+        "kind": "text",
+        "when": "syntax == 'python'",
+        "description": "Sort the imports of the active Python file with the project's isort (the buffer, including unsaved edits; config found from the file's location). One undo step; only changed lines are replaced and the carets stay put. Runs in the background; if you type meanwhile, the result is dropped."
+      }
+    ],
+    "settings": {
+      "on_save": {
+        "default": true,
+        "description": "Sort imports with isort before each save (before black when both plugins are installed). Needs an editor with save participants (plugin API 1.1); on API 1.0 only the command works. Per project: \"settings\": {\"isort_format\": {\"on_save\": false}} in .untitled/project.json"
+      },
+      "timeout_s": {
+        "default": 5,
+        "description": "Seconds isort may run; after that it is stopped and nothing changes (the first uvx run downloads isort and may need more)"
+      },
+      "extra_args": {
+        "default": [],
+        "description": "Extra command-line arguments for isort, e.g. [\"--profile\", \"black\"] (a list, or one string split like a shell)"
+      },
+      "tool_path": {
+        "default": "",
+        "description": "The isort to run instead of the lookup (project.json interpreter, .venv, PATH, uvx): a path (relative to the project), a command, or a list like [\"python\", \"-m\", \"isort\"]. In a WSL project: a path or command inside the distribution"
+      }
+    }
+  }
+}
