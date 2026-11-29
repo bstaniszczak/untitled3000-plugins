@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.png" alt="Untitled 3000 Plugins" width="480">
+</p>
+
 # Untitled 3000 plugins
 
 Plugins for [Untitled 3000](https://github.com/mstaniszczak/untitled3000), a fast,
