@@ -1,0 +1,62 @@
+# Tests and lint of every plugin on Windows and Linux, for every push and pull request.
+#
+# The plugins have no GUI (the editor's wxPython is switched off in pyproject.toml), so no
+# virtual display is needed. Pull requests from first-time contributors wait for approval in
+# the Actions tab. No secrets; every action pinned to a commit SHA (the comment names its
+# release), uv pinned as in the editor's workflows.
+name: Tests
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_VERSION: "0.13.10"
+  UV_PYTHON: "3.12"
+  UV_PYTHON_PREFERENCE: only-managed
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  tests:
+    name: Tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - name: Check out with LF line endings (like the local checkouts)
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked
+      - name: pytest
+        run: uv run pytest -ra
+      - name: ruff check
+        if: ${{ !cancelled() }}
+        run: uv run ruff check .
+      - name: ruff format --check
+        if: ${{ !cancelled() }}
+        run: uv run ruff format --check .
+      - name: basedpyright
+        if: ${{ !cancelled() }}
+        run: uv run basedpyright

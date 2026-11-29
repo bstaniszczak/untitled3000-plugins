@@ -60,12 +60,16 @@ A plugin installed this way is not updated automatically.
 
 ```
 uv sync                                   # .venv with the dev tools
-uv run pytest                             # all tests (local; no CI runs them)
+uv run pytest                             # all tests (CI: the Tests workflow too)
 uv run ruff check . ; uv run ruff format .
 uv run basedpyright
 uv run python tools/sync_formatkit.py     # after editing shared/formatkit/
 git config core.hooksPath .githooks       # once per clone: the commit-msg history guard
 ```
+
+**CI**: the *Tests* workflow (`.github/workflows/tests.yml`) runs pytest, ruff and
+basedpyright on Windows and Linux for every push and pull request. Pull requests from
+first-time contributors run after a maintainer approves them in the Actions tab.
 
 - **Shared code**: the formatter plugins share the package `shared/formatkit/` (tool
   lookup, WSL, subprocess with timeout, minimal edits, the API glue). A plugin is installed
