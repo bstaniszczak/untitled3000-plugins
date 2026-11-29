@@ -1,0 +1,29 @@
+# Python / tooling
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.basedpyright/
+*.egg-info/
+build/
+dist/
+
+# editors / OS
+.idea/
+.vscode/
+.untitled/
+.DS_Store
+Thumbs.db
+
+# private working notes (never part of this repository)
+CLAUDE.md
+.claude/
+AGENTS.md
+HANDOFF.md
+task_plan.md
+findings.md
+progress.md
+plugins_plan.md
+RETRO.md
+ROADMAP.md
