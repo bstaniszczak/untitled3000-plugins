@@ -19,4 +19,14 @@ build123d themselves and cadquery-ocp, cadquery-ocp-novtk, nanocct, numpy, ocp.
 
 ## JavaScript — `web/vendor/three-cad-viewer/` (the 3D view)
 
-(not vendored yet: `tools/bump_cad_viewer.py --tcv X.Y.Z`)
+| Component | Version | License | License text |
+|---|---|---|---|
+| [three-cad-viewer](https://github.com/bernhard-42/three-cad-viewer) | 5.2.1 | MIT | `web/vendor/three-cad-viewer/LICENSE` |
+
+Bundled inside three-cad-viewer's build (texts: `web/vendor/three-cad-viewer/THIRD_PARTY_LICENSES`):
+
+| Component | Version | License |
+|---|---|---|
+| [three](https://github.com/mrdoob/three.js) | 0.187.0 | MIT |
+| [postprocessing](https://github.com/pmndrs/postprocessing) | 6.39.6 | Zlib |
+| [n8ao](https://github.com/N8python/n8ao) | 1.10.1 | CC0 1.0; package.json declares ISC |
