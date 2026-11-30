@@ -4,7 +4,9 @@
 #
 # The plugins have no GUI (the editor's wxPython is switched off in pyproject.toml), so no
 # virtual display is needed. The SQL client's backend runs against PostgreSQL and MySQL in
-# service containers (Linux only; throwaway passwords, nothing secret). Pull requests from first-time contributors wait for approval in
+# service containers (Linux only; throwaway passwords, nothing secret). The OCP CAD
+# preview's backend runs in Python 3.14 environments with CadQuery and with build123d
+# (jobs "CAD backend"). Pull requests from first-time contributors wait for approval in
 # the Actions tab. No secrets; every action pinned to a commit SHA (the comment names its
 # release), uv pinned as in the editor's workflows.
 name: Tests
@@ -79,6 +81,47 @@ jobs:
       - name: basedpyright
         if: ${{ !cancelled() }}
         run: uv run basedpyright
+
+  cad-backend:
+    # The OCP CAD preview's backend runs in the project's Python with OCP and CadQuery or
+    # build123d (they need different OCP versions: one environment each). This repository's
+    # environment is Python 3.15 without OCP, so a separate 3.14 venv (uv venv + uv pip, not
+    # uv run: the project requires 3.15) runs tests/ocp_cad_preview: the real/ tests and the
+    # selector hints need OCP, the pure tests run there too.
+    name: CAD backend (${{ matrix.library }}) on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04]
+        library: [cadquery, build123d]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Check out with LF line endings (like the local checkouts)
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: OpenGL libraries for OCP (Linux)
+        if: ${{ runner.os == 'Linux' }}
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1 libxrender1
+      - name: A Python 3.14 environment with ${{ matrix.library }}
+        env:
+          LIBRARY: ${{ matrix.library }}
+        run: |
+          uv venv --python 3.14 .cad-venv
+          case "$LIBRARY" in
+            cadquery) spec="cadquery>=2.8.0" ;;
+            build123d) spec="build123d>=0.13.0" ;;
+          esac
+          uv pip install --python .cad-venv "$spec" "pytest>=9.2.0" "jedi>=0.20.1"
+      - name: pytest tests/ocp_cad_preview
+        run: |
+          if [ -x .cad-venv/Scripts/python.exe ]; then py=.cad-venv/Scripts/python.exe; else py=.cad-venv/bin/python; fi
+          "$py" -m pytest tests/ocp_cad_preview -ra -p no:cacheprovider
 
   sql-databases:
     # sql_client's backend against real servers: tests/sql_client with U3K_TEST_POSTGRES /
