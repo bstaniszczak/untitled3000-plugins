@@ -16,7 +16,7 @@ with tags `<plugin>/vX.Y.Z`.
 | **Black Formatter** | [`black_format`](black_format/README.md) | Formats Python files with the project's black, by command or **on save**: the buffer, one undo step, only changed lines | [mstaniszczak](https://github.com/mstaniszczak) | `black_format/v0.2.0` |
 | **isort** | [`isort_format`](isort_format/README.md) | Sorts the imports of Python files with the project's isort, by command or **on save** (before black) | [mstaniszczak](https://github.com/mstaniszczak) | `isort_format/v0.2.0` |
 | **Vim** | [`vim`](vim/README.md) | Vim emulation: modes, motions, operators, text objects, registers, visual block, search, Ex commands, marks, macros | [pstankiewicz](https://github.com/pstankiewicz) | `vim/v0.2.0` |
-| **SQL Client** | [`sql_client`](sql_client/README.md) | PostgreSQL, MySQL / MariaDB and SQLite from `.sql` files and consoles: results below the editor (paging, CSV), a connection toolbar, read-only connections, a confirmation before risky statements; needs editor 0.4.0 | [mstaniszczak](https://github.com/mstaniszczak) | not released yet (0.1.0) |
+| **SQL Client** | [`sql_client`](sql_client/README.md) | PostgreSQL, MySQL / MariaDB and SQLite from `.sql` files and consoles: results below the editor (paging, CSV), a connection toolbar, read-only connections, a confirmation before risky statements; needs editor 0.4.0 | [mstaniszczak](https://github.com/mstaniszczak) | `sql_client/v0.1.0` |
 
 The formatters run the **project's** tool as an external process (the project interpreter, its
 `.venv`, `PATH`, or `uvx`), so the project's tool version and configuration apply. They
@@ -49,7 +49,7 @@ repository URL plus the plugin's folder and tag:
 ```
 https://github.com/mstaniszczak/untitled3000-plugins path:black_format tag:black_format/v0.2.0
 https://github.com/mstaniszczak/untitled3000-plugins path:isort_format tag:isort_format/v0.2.0
-https://github.com/mstaniszczak/untitled3000-plugins#sql_client
+https://github.com/mstaniszczak/untitled3000-plugins path:sql_client tag:sql_client/v0.1.0
 ```
 
 `<url>#black_format` is the short form. Without `tag:`, the newest tag with the folder's
