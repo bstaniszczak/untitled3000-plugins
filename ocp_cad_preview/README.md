@@ -270,4 +270,5 @@ the viewer's tree under the model's root group. Each pane sends `hello` when it 
 a full snapshot. Tests: `tests/ocp_cad_preview/` (pure modules, the shim against API fakes,
 the page's logic under node) and `editor_tests/test_ocp_cad_preview_in_editor.py` (the real
 editor and web view: three-cad-viewer under the editor's CSP, WebGL 2, a recorded model,
-picks), run on CI.
+picks; with `U3K_TEST_CAD_PYTHON=<a Python with CadQuery>` also the real backend end to
+end), run on CI.
