@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import time
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
@@ -808,9 +809,7 @@ class SqlClient:
         def chosen(result: Any) -> None:
             if not isinstance(result, dict) or not result.get("path"):
                 return
-            path = Path(str(result["path"])).expanduser()
-            if not path.is_absolute():
-                path = folder / path
+            path = export_path(str(result["path"]), folder)
             what = "page" if result.get("scope") == "page" else "all"
             self.note(
                 tab, "info", f"Exporting {'this page' if what == 'page' else 'all rows'} to {path}…"
@@ -1146,6 +1145,16 @@ class SqlClient:
 
 def _name_char(ch: str) -> bool:
     return ch.isalnum() or ch in '_$."`'
+
+
+def export_path(text: str, folder: Path) -> Path:
+    """The file a CSV export goes to: ``~`` expanded, a relative name taken from ``folder``,
+    ``..`` resolved by the name alone — on Linux and macOS ``out/../x.csv`` would otherwise
+    need an ``out`` folder to exist, as the system resolves ``..`` on the disk."""
+    path = Path(text.strip()).expanduser()
+    if not path.is_absolute():
+        path = folder / path
+    return Path(os.path.normpath(path))
 
 
 def file_stem(name: str) -> str:

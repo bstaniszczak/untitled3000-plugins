@@ -517,3 +517,12 @@ def test_cancel_before_anything_runs_drops_the_run(ctx: SqlContext) -> None:
     ctx.run_all()  # the plan's answer comes back: ignored
     assert "execute" not in ctx.fake_backend.methods()
     assert ctx.fake_backend.stopped == 0
+
+
+def test_export_path_resolves_dot_dot_by_name(tmp_path: Path) -> None:
+    folder = tmp_path / "proj"
+    assert plugin.export_path("out/../items.csv", folder) == folder / "items.csv"
+    assert plugin.export_path(" a/b.csv ", folder) == folder / "a" / "b.csv"
+    absolute = tmp_path / "x" / ".." / "y.csv"
+    assert plugin.export_path(str(absolute), folder) == tmp_path / "y.csv"
+    assert plugin.export_path("~/r.csv", folder) == Path.home() / "r.csv"
