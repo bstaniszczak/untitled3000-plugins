@@ -15,8 +15,9 @@ with tags `<plugin>/vX.Y.Z`.
 |---|---|---|---|
 | **Black Formatter** | [`black_format`](black_format/README.md) | Formats Python files with the project's black: the buffer, one undo step, only changed lines | `black_format/v0.1.0` |
 | **isort** | [`isort_format`](isort_format/README.md) | Sorts the imports of Python files with the project's isort, the same way | `isort_format/v0.1.0` |
+| **Vim** | [`vim`](vim/README.md) | Vim emulation: modes, motions, operators, text objects, registers, visual block, search, Ex commands, marks, macros | — |
 
-Both run the **project's** tool as an external process (the project interpreter, its
+The formatters run the **project's** tool as an external process (the project interpreter, its
 `.venv`, `PATH`, or `uvx`), so the project's tool version and configuration apply. They
 work in WSL projects too, running the tool inside the distribution. The plugin code itself
 uses only the Python standard library and the editor's plugin API (`untitled3000.api`).
@@ -64,11 +65,14 @@ uv run pytest                             # all tests (CI: the Tests workflow to
 uv run ruff check . ; uv run ruff format .
 uv run basedpyright
 uv run python tools/sync_formatkit.py     # after editing shared/formatkit/
+uv run python tools/vim_keymap.py         # after changing the keys the Vim plugin binds
 git config core.hooksPath .githooks       # once per clone: the commit-msg history guard
 ```
 
 **CI**: the *Tests* workflow (`.github/workflows/tests.yml`) runs pytest, ruff and
-basedpyright on Windows and Linux for every push and pull request. Pull requests from
+basedpyright on Windows and Linux for every push and pull request. Its *Vim in the editor*
+job runs `editor_tests/` (the Vim plugin inside the real editor, wxPython) on Windows from
+a checkout of the editor at a pinned tag. Pull requests from
 first-time contributors run after a maintainer approves them in the Actions tab.
 
 - **Shared code**: the formatter plugins share the package `shared/formatkit/` (tool
@@ -82,6 +86,10 @@ first-time contributors run after a maintainer approves them in the Actions tab.
   import lint, which allows only the standard library and `untitled3000.api`. Those modules
   are pure Python, so the editor's runtime dependencies (wxPython and others) are switched
   off with `override-dependencies`. Nothing GUI-related is installed.
+- **Vim plugin tests**: `tests/vim/` tests the engine on a fake buffer. `editor_tests/`
+  runs the plugin in the real editor through the editor's own GUI test fixtures. It needs
+  an editor checkout with its dev environment, so it is not part of `uv run pytest` here
+  (see [`vim/README.md`](vim/README.md#tests)).
 - **Tests**: a fake tool (`tests/fake_tool.py`) covers timeouts, errors and the command
   line. The real black and isort (dev dependencies) cover the results and the project
   config. In-memory fakes of the editor API (`tests/fakes.py`) cover the commands and the

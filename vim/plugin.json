@@ -1,0 +1,2331 @@
+{
+  "name": "vim",
+  "display_name": "Vim",
+  "version": "0.1.0",
+  "description": "Vim emulation: modes, motions, operators, text objects, registers, visual (also block) mode, search, the : command line, marks, jumps and macros.",
+  "author": "Piotr Stankiewicz",
+  "entry": "main:activate",
+  "min_editor_version": "0.2.0",
+  "activation": [
+    "on_startup"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "vim.feed",
+        "description": "A key typed outside insert mode; bound by the plugin's key map (args: key)."
+      },
+      {
+        "id": "vim.toggle",
+        "title": "Vim: Toggle Emulation",
+        "description": "Switch the Vim emulation on or off until restart (setting vim.enabled)."
+      },
+      {
+        "id": "vim.show_key_log",
+        "title": "Vim: Show Key Log",
+        "description": "Open the last keys the plugin received: editor key, Vim key, mode."
+      },
+      {
+        "id": "vim.diagnose",
+        "title": "Vim: Diagnose",
+        "description": "Open a report of the plugin's state, context keys, key bindings and status bar (for bug reports)."
+      }
+    ],
+    "settings": {
+      "enabled": {
+        "default": true,
+        "description": "Vim emulation on (false: the plugin stays loaded, keys behave as without it)"
+      },
+      "handle_keys": {
+        "default": {},
+        "description": "Which Ctrl keys Vim takes, e.g. {\"ctrl+c\": true, \"ctrl+r\": false}. Default on Windows / Linux: all but Ctrl+C V X S Z A F P N W Q K (they keep the editor's shortcuts); on macOS all (Command keeps the editor's)."
+      },
+      "debug_keys": {
+        "default": false,
+        "description": "Log every raw key event of the editor widgets to the Plugins log (key code, unicode, modifiers) — for key map problems"
+      },
+      "ignorecase": {
+        "default": true,
+        "description": "Searches ignore case (:set ic / noic for the session)"
+      },
+      "smartcase": {
+        "default": true,
+        "description": "With ignorecase: a pattern with an uppercase letter matches case (:set scs)"
+      },
+      "wrapscan": {
+        "default": true,
+        "description": "Searches wrap around the end of the file (:set ws)"
+      },
+      "hlsearch": {
+        "default": true,
+        "description": "Highlight every match of the last search until :noh (:set hls)"
+      },
+      "incsearch": {
+        "default": true,
+        "description": "Highlight the match while typing a / or ? pattern (:set is)"
+      }
+    },
+    "keymap": [
+      {
+        "keys": [
+          "a"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "a"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "b"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "b"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "c"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "c"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "d"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "d"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "e"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "e"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "f"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "f"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "g"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "g"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "h"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "h"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "i"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "i"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "j"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "j"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "k"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "k"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "l"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "l"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "m"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "m"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "n"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "n"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "o"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "o"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "p"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "p"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "q"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "q"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "r"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "r"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "s"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "s"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "t"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "t"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "u"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "u"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "v"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "v"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "w"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "w"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "x"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "x"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "y"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "y"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "z"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "z"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "0"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "0"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "1"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "1"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "2"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "2"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "3"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "3"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "4"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "4"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "5"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "5"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "6"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "6"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "7"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "7"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "8"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "8"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "9"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "9"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "`"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "`"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "-"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "-"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "="
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "="
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "["
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "["
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "]"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "]"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "\\"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "\\"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          ";"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": ";"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "'"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "'"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          ","
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": ","
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "."
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "."
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "/"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "/"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "space"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "space"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "enter"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "enter"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "backspace"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "backspace"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "tab"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "tab"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "escape"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "escape"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "delete"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "delete"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "up"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "up"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "down"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "down"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "left"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "left"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "right"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "right"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "home"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "home"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "end"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "end"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "pageup"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "pageup"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "pagedown"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "pagedown"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+a"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+a"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+b"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+b"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+c"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+c"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+d"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+d"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+e"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+e"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+f"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+f"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+g"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+g"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+h"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+h"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+i"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+i"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+j"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+j"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+k"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+k"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+l"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+l"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+m"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+m"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+n"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+n"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+o"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+o"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+p"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+p"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+q"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+q"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+r"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+r"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+s"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+s"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+t"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+t"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+u"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+u"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+v"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+v"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+w"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+w"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+x"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+x"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+y"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+y"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+z"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+z"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+0"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+0"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+1"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+1"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+2"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+2"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+3"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+3"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+4"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+4"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+5"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+5"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+6"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+6"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+7"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+7"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+8"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+8"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+9"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+9"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+`"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+`"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+-"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+-"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+="
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+="
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+["
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+["
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+]"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+]"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+\\"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+\\"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+;"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+;"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+'"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+'"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+,"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+,"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+."
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+."
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+/"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+/"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+space"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+space"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+enter"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+enter"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+backspace"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+backspace"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+tab"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+tab"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+escape"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+escape"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+delete"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+delete"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+up"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+up"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+down"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+down"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+left"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+left"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+right"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+right"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+home"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+home"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+end"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+end"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+pageup"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+pageup"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+pagedown"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+pagedown"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+~"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+~"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+!"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+!"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+@"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+@"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+#"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+#"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+$"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+$"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+%"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+%"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+^"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+^"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+&"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+&"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+*"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+*"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+("
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+("
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+)"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+)"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+_"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+_"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift++"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift++"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+{"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+{"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+}"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+}"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+|"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+|"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+:"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+:"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+\""
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+\""
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+<"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+<"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+>"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+>"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "shift+?"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "shift+?"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert'"
+      },
+      {
+        "keys": [
+          "ctrl+a"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+a"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && !vim.mac && vim.ctrl.a"
+      },
+      {
+        "keys": [
+          "super+a"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+a"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && vim.mac && vim.ctrl.a"
+      },
+      {
+        "keys": [
+          "ctrl+b"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+b"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && !vim.mac && vim.ctrl.b"
+      },
+      {
+        "keys": [
+          "super+b"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+b"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && vim.mac && vim.ctrl.b"
+      },
+      {
+        "keys": [
+          "ctrl+c"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+c"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && !vim.mac && vim.ctrl.c"
+      },
+      {
+        "keys": [
+          "super+c"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+c"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && vim.mac && vim.ctrl.c"
+      },
+      {
+        "keys": [
+          "ctrl+d"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+d"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && !vim.mac && vim.ctrl.d"
+      },
+      {
+        "keys": [
+          "super+d"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+d"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && vim.mac && vim.ctrl.d"
+      },
+      {
+        "keys": [
+          "ctrl+e"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+e"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && !vim.mac && vim.ctrl.e"
+      },
+      {
+        "keys": [
+          "super+e"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+e"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && vim.mac && vim.ctrl.e"
+      },
+      {
+        "keys": [
+          "ctrl+f"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+f"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && !vim.mac && vim.ctrl.f"
+      },
+      {
+        "keys": [
+          "super+f"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+f"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && vim.mac && vim.ctrl.f"
+      },
+      {
+        "keys": [
+          "ctrl+g"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+g"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && !vim.mac && vim.ctrl.g"
+      },
+      {
+        "keys": [
+          "super+g"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+g"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && vim.mac && vim.ctrl.g"
+      },
+      {
+        "keys": [
+          "ctrl+h"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+h"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && !vim.mac && vim.ctrl.h"
+      },
+      {
+        "keys": [
+          "super+h"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+h"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && vim.mac && vim.ctrl.h"
+      },
+      {
+        "keys": [
+          "ctrl+i"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+i"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && !vim.mac && vim.ctrl.i"
+      },
+      {
+        "keys": [
+          "super+i"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+i"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && vim.mac && vim.ctrl.i"
+      },
+      {
+        "keys": [
+          "ctrl+j"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+j"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && !vim.mac && vim.ctrl.j"
+      },
+      {
+        "keys": [
+          "super+j"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+j"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && vim.mac && vim.ctrl.j"
+      },
+      {
+        "keys": [
+          "ctrl+k"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+k"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && !vim.mac && vim.ctrl.k"
+      },
+      {
+        "keys": [
+          "super+k"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+k"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && vim.mac && vim.ctrl.k"
+      },
+      {
+        "keys": [
+          "ctrl+l"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+l"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && !vim.mac && vim.ctrl.l"
+      },
+      {
+        "keys": [
+          "super+l"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+l"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && vim.mac && vim.ctrl.l"
+      },
+      {
+        "keys": [
+          "ctrl+m"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+m"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && !vim.mac && vim.ctrl.m"
+      },
+      {
+        "keys": [
+          "super+m"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+m"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && vim.mac && vim.ctrl.m"
+      },
+      {
+        "keys": [
+          "ctrl+n"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+n"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && !vim.mac && vim.ctrl.n"
+      },
+      {
+        "keys": [
+          "super+n"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+n"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && vim.mac && vim.ctrl.n"
+      },
+      {
+        "keys": [
+          "ctrl+o"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+o"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && !vim.mac && vim.ctrl.o"
+      },
+      {
+        "keys": [
+          "super+o"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+o"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && vim.mac && vim.ctrl.o"
+      },
+      {
+        "keys": [
+          "ctrl+p"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+p"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && !vim.mac && vim.ctrl.p"
+      },
+      {
+        "keys": [
+          "super+p"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+p"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && vim.mac && vim.ctrl.p"
+      },
+      {
+        "keys": [
+          "ctrl+q"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+q"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && !vim.mac && vim.ctrl.q"
+      },
+      {
+        "keys": [
+          "super+q"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+q"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && vim.mac && vim.ctrl.q"
+      },
+      {
+        "keys": [
+          "ctrl+r"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+r"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && !vim.mac && vim.ctrl.r"
+      },
+      {
+        "keys": [
+          "super+r"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+r"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && vim.mac && vim.ctrl.r"
+      },
+      {
+        "keys": [
+          "ctrl+s"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+s"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && !vim.mac && vim.ctrl.s"
+      },
+      {
+        "keys": [
+          "super+s"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+s"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && vim.mac && vim.ctrl.s"
+      },
+      {
+        "keys": [
+          "ctrl+t"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+t"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && !vim.mac && vim.ctrl.t"
+      },
+      {
+        "keys": [
+          "super+t"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+t"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && vim.mac && vim.ctrl.t"
+      },
+      {
+        "keys": [
+          "ctrl+u"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+u"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && !vim.mac && vim.ctrl.u"
+      },
+      {
+        "keys": [
+          "super+u"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+u"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && vim.mac && vim.ctrl.u"
+      },
+      {
+        "keys": [
+          "ctrl+v"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+v"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && !vim.mac && vim.ctrl.v"
+      },
+      {
+        "keys": [
+          "super+v"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+v"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && vim.mac && vim.ctrl.v"
+      },
+      {
+        "keys": [
+          "ctrl+w"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+w"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && !vim.mac && vim.ctrl.w"
+      },
+      {
+        "keys": [
+          "super+w"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+w"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && vim.mac && vim.ctrl.w"
+      },
+      {
+        "keys": [
+          "ctrl+x"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+x"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && !vim.mac && vim.ctrl.x"
+      },
+      {
+        "keys": [
+          "super+x"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+x"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && vim.mac && vim.ctrl.x"
+      },
+      {
+        "keys": [
+          "ctrl+y"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+y"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && !vim.mac && vim.ctrl.y"
+      },
+      {
+        "keys": [
+          "super+y"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+y"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && vim.mac && vim.ctrl.y"
+      },
+      {
+        "keys": [
+          "ctrl+z"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+z"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && !vim.mac && vim.ctrl.z"
+      },
+      {
+        "keys": [
+          "super+z"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+z"
+        },
+        "when": "editor_focus && vim.on && vim.mode != 'insert' && vim.mac && vim.ctrl.z"
+      },
+      {
+        "keys": [
+          "ctrl+["
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+["
+        },
+        "when": "editor_focus && vim.on && !vim.mac"
+      },
+      {
+        "keys": [
+          "super+["
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+["
+        },
+        "when": "editor_focus && vim.on && vim.mac"
+      },
+      {
+        "keys": [
+          "escape"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "escape"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !completion_visible"
+      },
+      {
+        "keys": [
+          "ctrl+c"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+c"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.c"
+      },
+      {
+        "keys": [
+          "super+c"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+c"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.c"
+      },
+      {
+        "keys": [
+          "ctrl+o"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+o"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.o"
+      },
+      {
+        "keys": [
+          "super+o"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+o"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.o"
+      },
+      {
+        "keys": [
+          "ctrl+w"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+w"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.w"
+      },
+      {
+        "keys": [
+          "super+w"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+w"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.w"
+      },
+      {
+        "keys": [
+          "ctrl+u"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+u"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.u"
+      },
+      {
+        "keys": [
+          "super+u"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+u"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.u"
+      },
+      {
+        "keys": [
+          "ctrl+h"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+h"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.h"
+      },
+      {
+        "keys": [
+          "super+h"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+h"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.h"
+      },
+      {
+        "keys": [
+          "ctrl+t"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+t"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.t"
+      },
+      {
+        "keys": [
+          "super+t"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+t"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.t"
+      },
+      {
+        "keys": [
+          "ctrl+d"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+d"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.d"
+      },
+      {
+        "keys": [
+          "super+d"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+d"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.d"
+      },
+      {
+        "keys": [
+          "ctrl+n"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+n"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.n"
+      },
+      {
+        "keys": [
+          "super+n"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+n"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.n"
+      },
+      {
+        "keys": [
+          "ctrl+p"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+p"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.p"
+      },
+      {
+        "keys": [
+          "super+p"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+p"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.p"
+      },
+      {
+        "keys": [
+          "ctrl+e"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+e"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.e"
+      },
+      {
+        "keys": [
+          "super+e"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+e"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.e"
+      },
+      {
+        "keys": [
+          "ctrl+y"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+y"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.y"
+      },
+      {
+        "keys": [
+          "super+y"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+y"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.y"
+      },
+      {
+        "keys": [
+          "ctrl+r"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+r"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.r"
+      },
+      {
+        "keys": [
+          "super+r"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+r"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.r"
+      },
+      {
+        "keys": [
+          "ctrl+a"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+a"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.a"
+      },
+      {
+        "keys": [
+          "super+a"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+a"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.a"
+      },
+      {
+        "keys": [
+          "ctrl+v"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "ctrl+v"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.v"
+      },
+      {
+        "keys": [
+          "super+v"
+        ],
+        "command": "vim.feed",
+        "args": {
+          "key": "super+v"
+        },
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.v"
+      }
+    ]
+  }
+}
