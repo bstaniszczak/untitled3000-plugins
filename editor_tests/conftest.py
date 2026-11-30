@@ -47,12 +47,6 @@ editor_conftest.pump = pump  # the u3k fixture's teardown pumps too
 PLUGIN_SRC = Path(__file__).resolve().parent.parent / "vim"
 
 
-def editor_version() -> str:
-    from importlib.metadata import version
-
-    return version("untitled3000")
-
-
 @pytest.fixture
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     data = tmp_path / "home" / "data"
@@ -60,11 +54,6 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     shutil.copytree(
         PLUGIN_SRC, data / "plugins" / "vim", ignore=shutil.ignore_patterns("__pycache__")
     )
-    # an editor checkout in development (0.3.0.dev0) is older than the 0.3.0 the plugin needs
-    manifest = data / "plugins" / "vim" / "plugin.json"
-    spec = json.loads(manifest.read_text(encoding="utf-8"))
-    spec["min_editor_version"] = editor_version()
-    manifest.write_text(json.dumps(spec), encoding="utf-8")
     (data / "plugins.json").write_text(json.dumps({"vim": {"enabled": True}}))
     # every Ctrl key to Vim: on Windows / Linux some stay the editor's by default (Ctrl+W …)
     config = tmp_path / "home" / "config"
