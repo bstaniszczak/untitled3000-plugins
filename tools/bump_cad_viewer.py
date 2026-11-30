@@ -356,9 +356,9 @@ def vendor_tessellate(version: str, plugin: Path = PLUGIN) -> dict[str, Any]:
             "packages": packages,
         }
         (staging / "VENDOR.json").write_text(
-            json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+            json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n"
         )
-        (staging / "README.md").write_text(_VENDOR_README, encoding="utf-8")
+        (staging / "README.md").write_text(_VENDOR_README, encoding="utf-8", newline="\n")
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
@@ -450,7 +450,9 @@ def vendor_tcv(version: str, plugin: Path = PLUGIN) -> dict[str, Any]:
         "files": {name: hashlib.sha256(blob).hexdigest() for name, blob in sorted(files.items())},
         "bundled": parse_bundled(files["THIRD_PARTY_LICENSES"].decode("utf-8", "replace")),
     }
-    (target / "VERSION.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    (target / "VERSION.json").write_text(
+        json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n"
+    )
     return manifest
 
 
