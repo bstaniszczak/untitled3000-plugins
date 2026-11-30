@@ -87,10 +87,12 @@ git config core.hooksPath .githooks       # once per clone: the commit-msg histo
 **CI**: the *Tests* workflow (`.github/workflows/tests.yml`) runs pytest, ruff and
 basedpyright on Windows and Linux for every push and pull request, and for a pushed plugin
 tag; on a tag its *Plugin tag matches plugin.json* job checks that `<plugin>/vX.Y.Z` is
-the version in `<plugin>/plugin.json` and that the CHANGELOG has the release. Its *Vim in
-the editor* job runs `editor_tests/` (the Vim plugin inside the real editor, wxPython) on
-Windows from a checkout of the editor at a pinned tag. Pull requests from first-time
-contributors run after a maintainer approves them in the Actions tab.
+the version in `<plugin>/plugin.json` and that the CHANGELOG has the release. Its *SQL
+client with PostgreSQL and MySQL* job runs `tests/sql_client/` against both databases in
+service containers (Linux). Its *Vim in the editor* job runs `editor_tests/` (the Vim
+plugin inside the real editor, wxPython) on Windows from a checkout of the editor at a
+pinned tag. Pull requests from first-time contributors run after a maintainer approves them
+in the Actions tab.
 
 - **Shared code**: the formatter plugins share the package `shared/formatkit/` (tool
   lookup, WSL, subprocess with timeout, minimal edits, the API glue). A plugin is installed
@@ -114,8 +116,8 @@ contributors run after a maintainer approves them in the Actions tab.
   against real databases: SQLite always, PostgreSQL / MySQL when
   `U3K_TEST_POSTGRES=postgresql://user:password@host:port/db` /
   `U3K_TEST_MYSQL=mysql://user:password@host:port/db` name a server (otherwise those cases
-  are skipped). The database drivers and sqlparse are dev dependencies, like the
-  formatters' tools.
+  are skipped). On CI the Linux job starts both as service containers. The database
+  drivers and sqlparse are dev dependencies, like the formatters' tools.
 - **Tests**: a fake tool (`tests/fake_tool.py`) covers timeouts, errors and the command
   line. The real black and isort (dev dependencies) cover the results and the project
   config. In-memory fakes of the editor API 1.1 (`tests/fakes.py`) cover the commands, the

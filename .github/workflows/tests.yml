@@ -3,7 +3,8 @@
 # version is the plugin's (plugin.json) and that its CHANGELOG has the release.
 #
 # The plugins have no GUI (the editor's wxPython is switched off in pyproject.toml), so no
-# virtual display is needed. Pull requests from first-time contributors wait for approval in
+# virtual display is needed. The SQL client's backend runs against PostgreSQL and MySQL in
+# service containers (Linux only; throwaway passwords, nothing secret). Pull requests from first-time contributors wait for approval in
 # the Actions tab. No secrets; every action pinned to a commit SHA (the comment names its
 # release), uv pinned as in the editor's workflows.
 name: Tests
@@ -78,6 +79,47 @@ jobs:
       - name: basedpyright
         if: ${{ !cancelled() }}
         run: uv run basedpyright
+
+  sql-databases:
+    # sql_client's backend against real servers: tests/sql_client with U3K_TEST_POSTGRES /
+    # U3K_TEST_MYSQL (without them those cases skip, as in the jobs above)
+    name: SQL client with PostgreSQL and MySQL (Linux)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: u3k-throwaway
+          POSTGRES_DB: u3k
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s
+          --health-retries 20
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: u3k-throwaway
+          MYSQL_DATABASE: u3k
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -pu3k-throwaway" --health-interval 5s
+          --health-timeout 5s --health-retries 30
+    env:
+      U3K_TEST_POSTGRES: postgresql://postgres:u3k-throwaway@127.0.0.1:5432/u3k
+      U3K_TEST_MYSQL: mysql://root:u3k-throwaway@127.0.0.1:3306/u3k
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked
+      - name: pytest tests/sql_client
+        run: uv run pytest tests/sql_client -ra
 
   vim-in-editor:
     # The Vim plugin inside the real editor: the editor's own GUI test fixtures (tests/ui of
