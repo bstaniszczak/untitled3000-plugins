@@ -198,4 +198,4 @@ is disabled or removed.
   uv run python -m pytest -c <this repo>/editor_tests/pytest.ini <this repo>/editor_tests
   ```
 
-  CI runs them in the **Vim in the editor** job (Windows) against a pinned editor tag.
+  CI runs them in the **Plugins in the editor** job (Windows) against a pinned editor tag.

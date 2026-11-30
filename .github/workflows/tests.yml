@@ -121,19 +121,21 @@ jobs:
       - name: pytest tests/sql_client
         run: uv run pytest tests/sql_client -ra
 
-  vim-in-editor:
-    # The Vim plugin inside the real editor: the editor's own GUI test fixtures (tests/ui of
+  plugins-in-editor:
+    # The plugins inside the real editor: the editor's own GUI test fixtures (tests/ui of
     # the editor checkout) and wxPython, so it runs from an editor checkout with the
     # editor's dev environment. Windows: wxPython wheels, and the editor's GUI tests run
-    # there in its own CI.
-    name: Vim in the editor (Windows, editor ${{ matrix.editor }})
+    # there in its own CI. The SQL client's tests skip on editors without plugin API 1.2;
+    # they create the plugin's environment with the editor's uv (on PATH here).
+    name: Plugins in the editor (Windows, editor ${{ matrix.editor }})
     strategy:
       fail-fast: false
       matrix:
-        # vim 0.2.0 needs editor 0.3.0 (plugin API 1.1)
-        editor: ["v0.3.0"]
+        # vim 0.2.0 needs editor 0.3.0 (plugin API 1.1); sql_client needs plugin API 1.2:
+        # the editor's api12 branch until v0.4.0 is tagged
+        editor: ["v0.3.0", "api12"]
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Check out with LF line endings (like the local checkouts)
         run: git config --global core.autocrlf false
