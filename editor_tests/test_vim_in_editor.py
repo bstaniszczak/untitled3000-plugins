@@ -120,7 +120,7 @@ def test_unsupported_key_message(frame: Any) -> None:
     pump(lambda: False, timeout=0.05)
     press(frame, "q", shift=True)  # Q: no Ex mode here
     assert "not supported" in frame.status.GetStatusText(0)
-    assert "not supported" in frame.ext.status.text("vim")  # visible in 0.2.x too
+    assert "not supported" in frame.ext.status.text("plugin:vim.mode")
 
 
 def test_characters_do_not_leak_in_normal_mode(frame: Any) -> None:
@@ -168,15 +168,16 @@ def test_diagnose_report(frame: Any) -> None:
     press(frame, "l")
     assert frame.run_command("vim.diagnose")
     report = frame.active_view().GetText()
-    assert "vim.mode='normal'" in report
-    assert "bindings for super+r: vim.feed" in report
-    assert "status fields (px):" in report
+    assert "mode: normal" in report
+    assert "status fields: mode='NORMAL'" in report
+    assert "vim.ctrl on: abc" in report
+    assert frame.context_keys()["vim.mode"] == "normal"
     assert "error" not in report, report
 
 
 def status_field(frame: Any) -> str:
     st = frame.ext.status
-    return st.text("vim")
+    return st.text("plugin:vim.mode")
 
 
 def test_status_field_shows_mode_and_pending_keys(frame: Any) -> None:
@@ -186,14 +187,13 @@ def test_status_field_shows_mode_and_pending_keys(frame: Any) -> None:
     pump(lambda: False, timeout=0.05)
     press(frame, "l")
     assert status_field(frame) == "NORMAL"
-    # editors up to 0.2.3 do not fit the status bar fields to the window: the extension
-    # fields come after the built-in ones (about 1000 px), so on a narrow bar (Windows' wider
-    # field gaps, a CI screen of 1024 px) they are cut off. Checked where the bar has room.
+    # the plugin's field comes after the built-in ones (about 1000 px): it must have room
+    # where the bar has some (a CI screen of 1024 px is too narrow to check).
     frame.SetSize((1700, 900))
     frame.SendSizeEvent()
     pump(lambda: False, timeout=0.05)
     bar = frame.status
-    idx = frame.ext.status.index("vim")
+    idx = frame.ext.status.index("plugin:vim.mode")
     fixed = sum(max(bar.GetStatusWidth(i), 0) for i in range(bar.GetFieldsCount()))
     if bar.GetClientSize().width >= fixed + 200:  # every fixed field fits, with gaps
         assert bar.GetFieldRect(idx).width > 100
@@ -271,10 +271,10 @@ def test_search_highlights_and_n(frame: Any) -> None:
     view.GotoPos(0)
     pump(lambda: False, timeout=0.05)
     type_keys(frame, "/fo")
-    assert frame.ext.status.text("vim_cmd") == "/fo▏"
+    assert frame.ext.status.text("plugin:vim.cmdline") == "/fo▏"
     type_keys(frame, "o\n")
     assert view.GetCurrentPos() == 12  # "foo" on line 2
-    assert frame.ext.status.text("vim_cmd") == ""
+    assert frame.ext.status.text("plugin:vim.cmdline") == ""
     type_keys(frame, "n")
     assert view.GetCurrentPos() == 16
     type_keys(frame, ":noh\n")
@@ -289,7 +289,7 @@ def test_command_line_substitute_and_undo(frame: Any) -> None:
     type_keys(frame, ":")
     assert frame.context_keys()["vim.mode"] == "cmdline"
     type_keys(frame, "%s/-/+/g")
-    assert frame.ext.status.text("vim_cmd") == ":%s/-/+/g▏"
+    assert frame.ext.status.text("plugin:vim.cmdline") == ":%s/-/+/g▏"
     type_keys(frame, "\n")
     assert view.GetText() == "a+b+c\nx+y"
     type_keys(frame, "u")

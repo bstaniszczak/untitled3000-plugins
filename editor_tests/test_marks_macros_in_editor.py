@@ -25,7 +25,7 @@ def line_col(view: Any) -> tuple[int, int]:
 
 
 def status(frame: Any) -> str:
-    return frame.ext.status.text("vim")
+    return frame.ext.status.text("plugin:vim.mode")
 
 
 def type_insert(view: Any, text: str) -> None:

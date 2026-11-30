@@ -4,6 +4,24 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the plugin uses
 [Semantic Versioning](https://semver.org/). Releases are tagged `vim/vX.Y.Z`.
 
+## [0.2.0] - 2026-11-30
+
+### Changed
+
+- The plugin uses the editor's **plugin API 1.1** instead of `host/shim.py` (removed): context keys,
+  status fields, caret styles, undo groups, scrolling and typed text. It needs Untitled 3000
+  **0.3.0** or later.
+- Disabling or removing the plugin now restores the editor: block caret, status fields and the
+  swallowed typing.
+- `zb` puts the *last* display row of a wrapped line on the last row of the view. `Ctrl-D`,
+  `Ctrl-U`, `Ctrl-F` and `Ctrl-B` count display rows, so they work across wrapped lines and folds.
+
+### Removed
+
+- The setting `vim.debug_keys` (raw key events of the editor widgets). **Vim: Show Key Log**
+  and **Vim: Diagnose** remain.
+- The macOS Control key guard: since editor 0.2.3 the physical Control key is `super`.
+
 ## [0.1.0] - 2026-11-30
 
 ### Added

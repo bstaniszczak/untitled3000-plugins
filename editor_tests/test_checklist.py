@@ -60,11 +60,11 @@ def ctrl(frame: Any, view: Any, ch: str) -> None:
 
 
 def cmd(frame: Any) -> str:
-    return frame.ext.status.text("vim_cmd")
+    return frame.ext.status.text("plugin:vim.cmdline")
 
 
 def msg(frame: Any) -> str:
-    return frame.ext.status.text("vim")
+    return frame.ext.status.text("plugin:vim.mode")
 
 
 def mode(frame: Any) -> str:

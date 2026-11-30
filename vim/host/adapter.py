@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from untitled3000 import api
 
-from . import shim
-
 
 class ViewBuffer:
     """Line-based access to a view. Line breaks are read once per instance (one key)."""
@@ -55,7 +53,7 @@ class ViewBuffer:
             self.view.set_selections(clamp, main=len(clamp) - 1)
 
     def visible(self) -> tuple[int, int] | None:
-        return shim.visible_lines(self.view)
+        return self.view.visible_lines()
 
     def caret(self) -> int:
         sels = self.view.selections()

@@ -1,11 +1,11 @@
 {
   "name": "vim",
   "display_name": "Vim",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Vim emulation: modes, motions, operators, text objects, registers, visual (also block) mode, search, the : command line, marks, jumps and macros.",
   "author": "Piotr Stankiewicz",
   "entry": "main:activate",
-  "min_editor_version": "0.2.0",
+  "min_editor_version": "0.3.0",
   "activation": [
     "on_startup"
   ],
@@ -39,10 +39,6 @@
       "handle_keys": {
         "default": {},
         "description": "Which Ctrl keys Vim takes, e.g. {\"ctrl+c\": true, \"ctrl+r\": false}. Default on Windows / Linux: all but Ctrl+C V X S Z A F P N W Q K (they keep the editor's shortcuts); on macOS all (Command keeps the editor's)."
-      },
-      "debug_keys": {
-        "default": false,
-        "description": "Log every raw key event of the editor widgets to the Plugins log (key code, unicode, modifiers) — for key map problems"
       },
       "ignorecase": {
         "default": true,
