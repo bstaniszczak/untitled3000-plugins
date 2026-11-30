@@ -275,27 +275,29 @@ def test_a_model_too_large_for_the_page_is_logged(ctx: CadContext) -> None:
 # -- the 3D page ------------------------------------------------------------------------------
 def test_an_object_pick_jumps_to_its_show_object_line(ctx: CadContext) -> None:
     view, surface, tab = shown(ctx)
-    surface.send({"kind": "pick", "path": "/pin", "component": "/pin", "object": True})
-    assert tab.state.selected == "/pin"
+    surface.send({"kind": "pick", "path": "/Group/pin", "component": "/Group/pin", "object": True})
+    assert tab.state.selected == "/Group/pin"
     assert view.caret_line() == 5 and view.marks[plugin.OBJECT_KEY] == [5]
-    assert ctx.panes["objects"].last("selected")["path"] == "/pin"
+    assert ctx.panes["objects"].last("selected")["path"] == "/Group/pin"
     assert "pick" not in backend(ctx).methods()
     # an object of another file opens that file
     tab.state.objects[0]["file"] = "/lib/jig.py"
-    surface.send({"kind": "pick", "path": "/plate", "component": "/plate", "object": True})
+    surface.send(
+        {"kind": "pick", "path": "/Group/plate", "component": "/Group/plate", "object": True}
+    )
     window = ctx.window
     assert isinstance(window, CadWindow) and window.opened == [("/lib/jig.py", 4)]
 
 
 def test_a_face_pick_asks_the_backend(ctx: CadContext) -> None:
     _view, surface, tab = shown(ctx)
-    info = {"items": [{"path": "/plate", "kind": "face"}], "hints": [], "index_form": "x"}
+    info = {"items": [{"path": "/Group/plate", "kind": "face"}], "hints": [], "index_form": "x"}
     backend(ctx).answer("pick", info)
     surface.send(
         {
             "kind": "pick",
-            "path": "/plate",
-            "component": "/plate/faces/faces_6",
+            "path": "/Group/plate",
+            "component": "/Group/plate/faces/faces_6",
             "object": False,
             "point": [0, 0, 2],
         }
@@ -304,22 +306,24 @@ def test_a_face_pick_asks_the_backend(ctx: CadContext) -> None:
     ctx.run_all()
     assert backend(ctx).params("pick") == {
         "run": 1,
-        "picks": [{"path": "/plate", "component": "/plate/faces/faces_6"}],
+        "picks": [{"path": "/Group/plate", "component": "/Group/plate/faces/faces_6"}],
     }
     answer = surface.last("pick_info")
     assert answer["info"] == info and answer["point"] == [0, 0, 2]
     backend(ctx).answer("pick", api.BackendError(plugin.NO_RUN, "gone"))
-    surface.send({"kind": "pick", "path": "/plate", "component": "/plate/edges/edges_1"})
+    surface.send(
+        {"kind": "pick", "path": "/Group/plate", "component": "/Group/plate/edges/edges_1"}
+    )
     ctx.run_all()
     assert "run the script first" in surface.last("pick_info")["error"]
-    assert tab.state.selected == "/plate"
+    assert tab.state.selected == "/Group/plate"
 
 
 def test_selection_and_measurements(ctx: CadContext) -> None:
     _view, surface, _tab = shown(ctx)
     picks = [
-        {"path": "/plate", "component": "/plate/edges/edges_1"},
-        {"path": "/pin", "component": "/pin"},
+        {"path": "/Group/plate", "component": "/Group/plate/edges/edges_1"},
+        {"path": "/Group/pin", "component": "/Group/pin"},
     ]
     surface.send({"kind": "selection", "picks": picks})
     ctx.run_all()
@@ -421,13 +425,13 @@ def test_export_from_the_command_and_the_objects_pane(ctx: CadContext, tmp_path:
     params = backend(ctx).params("export")
     assert params == {
         "run": 1,
-        "paths": ["/plate", "/pin"],
+        "paths": ["/Group/plate", "/Group/pin"],
         "format": "stl",
         "file": str(tmp_path / "out" / "model.stl"),
         "options": {"binary": True},
     }
     assert backend(ctx).requests[-1][2] is None  # no timeout
-    ctx.panes["objects"].send({"kind": "export", "paths": ["/pin", "/nope"]})
+    ctx.panes["objects"].send({"kind": "export", "paths": ["/Group/pin", "/nope"]})
     dialog = window.dialogs[-1]
     assert dialog.data["names"] == ["pin"] and dialog.data["path"].endswith("part-pin.step")
     backend(ctx).answer("export", api.BackendError(plugin.EXPORT_FAILED, "no 3mf writer"))
@@ -447,20 +451,23 @@ def test_export_needs_a_run(ctx: CadContext) -> None:
 def test_objects_pane_styles_and_modes(ctx: CadContext) -> None:
     _view, surface, tab = shown(ctx)
     objects = ctx.panes["objects"]
-    objects.send({"kind": "style", "path": "/pin", "style": {"mode": "wireframe"}})
+    objects.send({"kind": "style", "path": "/Group/pin", "style": {"mode": "wireframe"}})
     styles = surface.last("styles")
-    assert styles["styles"] == {"/pin": {"mode": "wireframe"}} and styles["override"] is None
+    assert styles["styles"] == {"/Group/pin": {"mode": "wireframe"}} and styles["override"] is None
     assert objects.last("objects")["objects"][1]["mode"] == "wireframe"
-    objects.send({"kind": "only", "path": "/plate"})
-    assert surface.last("styles")["styles"]["/pin"] == {"mode": "hidden"}
+    objects.send({"kind": "only", "path": "/Group/plate"})
+    assert surface.last("styles")["styles"]["/Group/pin"] == {"mode": "hidden"}
     objects.send({"kind": "show_all"})
     assert surface.last("styles")["styles"] == {}
     objects.send({"kind": "override", "mode": "transparent"})
     assert surface.last("styles")["override"] == "transparent"
-    objects.send({"kind": "clear", "path": "/pin"})
-    assert surface.last("styles")["removed"] == ["/pin"]
-    objects.send({"kind": "select", "path": "/plate"})
-    assert surface.last("highlight")["paths"] == ["/plate"] and tab.state.selected == "/plate"
+    objects.send({"kind": "clear", "path": "/Group/pin"})
+    assert surface.last("styles")["removed"] == ["/Group/pin"]
+    objects.send({"kind": "select", "path": "/Group/plate"})
+    assert (
+        surface.last("highlight")["paths"] == ["/Group/plate"]
+        and tab.state.selected == "/Group/plate"
+    )
     objects.send({"kind": "action", "action": "toggle_axes"})
     assert surface.last("action")["action"] == "toggle_axes"
     count = len(surface.posted)
@@ -485,7 +492,7 @@ def test_mode_view_and_pane_commands(ctx: CadContext) -> None:
     ctx.run_cmd("cad.toggle_variables", view)
     assert ctx.executed[-1] == ("plugins.toggle_pane", {"pane": "ocp_cad_preview.variables"})
     ctx.run_cmd("cad.clear", view)
-    assert surface.last("styles")["removed"] == ["/pin", "/plate"]
+    assert surface.last("styles")["removed"] == ["/Group/pin", "/Group/plate"]
     other = script(ctx, name="other.py")
     ctx.run_cmd("cad.view_fit", other)
     window = ctx.window

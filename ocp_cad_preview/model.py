@@ -214,8 +214,18 @@ class RunState:
         return next((o for o in self.objects if o.get("path") == path), None)
 
     # -- messages ------------------------------------------------------------------------------
-    def page_model(self, *, fit: bool) -> dict[str, Any]:
-        """``{"kind": "model"}`` for the 3D page."""
+    def page_model(self, *, fit: bool, edge_color: str | None = None) -> dict[str, Any]:
+        """``{"kind": "model"}`` for the 3D page; ``edge_colors``: the objects whose edge
+        colour is not ``edge_color`` (the default; three-cad-viewer's shapes carry none)."""
+        edges = {}
+        for o in self.objects:
+            color = o.get("edge_color")
+            if (
+                isinstance(color, str)
+                and clean_style({"color": color})
+                and color.lower() != (edge_color or "").lower()
+            ):
+                edges[str(o.get("path"))] = color.lower()
         return {
             "kind": "model",
             "run": self.run,
@@ -223,6 +233,7 @@ class RunState:
             "styles": copy.deepcopy(self.styles),
             "override": self.override,
             "removed": sorted(self.removed),
+            "edge_colors": edges,
             "fit": fit,
         }
 

@@ -56,7 +56,7 @@ class StandInBackend:
     def objects(self) -> list[dict[str, Any]]:
         return [
             {
-                "path": "/plate",
+                "path": "/Group/plate",
                 "name": "plate",
                 "parent": None,
                 "kind": "cadquery.Workplane",
@@ -69,7 +69,7 @@ class StandInBackend:
                 "children": [],
             },
             {
-                "path": "/pin",
+                "path": "/Group/pin",
                 "name": "pin",
                 "parent": None,
                 "kind": "cadquery.Workplane",
@@ -131,7 +131,7 @@ class StandInBackend:
             return {
                 "items": [
                     {
-                        "path": "/plate",
+                        "path": "/Group/plate",
                         "kind": "face",
                         "index": 6,
                         "geom_type": "PLANE",
@@ -260,15 +260,17 @@ def test_picks_round_trip(frame: Any, tmp_path: Path) -> None:
         pytest.skip("no WebGL 2 in this web view")
     assert pump(lambda: tab.rendered.get("ok") is True, timeout=TIMEOUT)
     # an object, as a click in the viewer's tree: selected, the caret on its show_object line
-    tab.page.post({"kind": "probe_pick", "path": "/pin"})
-    assert pump(lambda: tab.state.selected == "/pin", timeout=TIMEOUT)
+    tab.page.post({"kind": "probe_pick", "path": "/Group/pin"})
+    assert pump(lambda: tab.state.selected == "/Group/pin", timeout=TIMEOUT)
     assert view.LineFromPosition(view.GetCurrentPos()) == 5  # 0-based: show_object(pin…)
     assert "pick" not in backend.methods()
     # a face, as a double click: the backend identifies it, the page shows the hints
-    tab.page.post({"kind": "probe_pick", "path": "/plate", "component": "/plate/faces/faces_6"})
+    tab.page.post(
+        {"kind": "probe_pick", "path": "/Group/plate", "component": "/Group/plate/faces/faces_6"}
+    )
     assert pump(lambda: "pick" in backend.methods(), timeout=TIMEOUT)
     params = dict(backend.requests)["pick"]
-    assert params["picks"] == [{"path": "/plate", "component": "/plate/faces/faces_6"}]
+    assert params["picks"] == [{"path": "/Group/plate", "component": "/Group/plate/faces/faces_6"}]
 
     def shown() -> bool:
         return '.faces(">Z")' in (probe(tab).get("info") or "")
@@ -301,3 +303,4 @@ def test_a_python_tab_without_cad_imports_is_not_run(frame: Any, tmp_path: Path)
     page = probe(tab)
     assert "not a CadQuery / build123d script" in (page.get("notice") or "")
     assert backend.methods() == []
+

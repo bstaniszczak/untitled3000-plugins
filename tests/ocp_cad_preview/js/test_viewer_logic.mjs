@@ -11,6 +11,7 @@ import {
   exactResponse,
   fromViewer,
   isComponent,
+  isInstanced,
   leafPaths,
   measurePicks,
   objectOf,
@@ -19,6 +20,7 @@ import {
   selectionPicks,
   styledModel,
   toViewer,
+  treeOf,
   viewerBox,
 } from "../../../ocp_cad_preview/web/viewer_logic.js";
 
@@ -26,32 +28,37 @@ const sample = JSON.parse(
   readFileSync(new URL("../data/sample_model.json", import.meta.url), "utf-8"),
 );
 
-test("paths map between the backend and the viewer's tree", () => {
+test("paths: the backend's are the viewer's, the inspector's go under the root", () => {
   assert.equal(rootOf(sample), "/Group");
   assert.equal(rootOf({ id: "/" }), "");
-  assert.equal(toViewer("/Group", "/plate"), "/Group/plate");
+  assert.equal(rootOf({ instances: [], shapes: { id: "/Group", parts: [] } }), "/Group");
   assert.equal(toViewer("/Group", "/Group/plate"), "/Group/plate");
-  assert.equal(toViewer("", "/plate"), "/plate");
-  assert.equal(fromViewer("/Group", "/Group/plate/faces/faces_3"), "/plate/faces/faces_3");
-  assert.equal(fromViewer("", "/plate"), "/plate");
+  assert.equal(toViewer("/Group", "/__inspect__/0_1"), "/Group/__inspect__/0_1");
+  assert.equal(toViewer("", "/__inspect__/0_1"), "/__inspect__/0_1");
+  assert.equal(fromViewer("/Group", "/Group/plate/faces/faces_3"), "/Group/plate/faces/faces_3");
+  assert.equal(fromViewer("/Group", "/Group/__inspect__/0_1/faces/faces_0"), "/__inspect__/0_1/faces/faces_0");
   assert.deepEqual(leafPaths(sample), ["/Group/plate", "/Group/pin"]);
+  const instanced = { instances: [{}], shapes: sample };
+  assert.ok(isInstanced(instanced) && !isInstanced(sample));
+  assert.equal(treeOf(instanced), sample);
+  assert.deepEqual(leafPaths(instanced), ["/Group/plate", "/Group/pin"]);
 });
 
 test("components and their objects", () => {
-  assert.equal(objectOf("/box/faces/faces_3"), "/box");
-  assert.equal(objectOf("/asm/lid/edges/edges_12"), "/asm/lid");
-  assert.equal(objectOf("/box/solids/solids_0"), "/box");
-  assert.equal(objectOf("/box"), "/box");
-  assert.ok(isComponent("/box/vertices/vertices_0"));
-  assert.ok(!isComponent("/box/solids/solids_0"));
-  assert.ok(!isComponent("/box"));
+  assert.equal(objectOf("/Group/box/faces/faces_3"), "/Group/box");
+  assert.equal(objectOf("/Group/asm/lid/edges/edges_12"), "/Group/asm/lid");
+  assert.equal(objectOf("/Group/box/solids/solids_0"), "/Group/box");
+  assert.equal(objectOf("/Group/box"), "/Group/box");
+  assert.ok(isComponent("/Group/box/vertices/vertices_0"));
+  assert.ok(!isComponent("/Group/box/solids/solids_0"));
+  assert.ok(!isComponent("/Group/box"));
 });
 
 test("a pick is an object (tree click) or a face / edge (double click)", () => {
   const tree = { path: "/Group", name: "plate", component: "/Group/plate", point: null };
   assert.deepEqual(classifyPick("/Group", tree), {
-    path: "/plate",
-    component: "/plate",
+    path: "/Group/plate",
+    component: "/Group/plate",
     object: true,
     point: null,
   });
@@ -62,11 +69,13 @@ test("a pick is an object (tree click) or a face / edge (double click)", () => {
     point: [1, 2, 3],
   };
   assert.deepEqual(classifyPick("/Group", face), {
-    path: "/plate",
-    component: "/plate/faces/faces_6",
+    path: "/Group/plate",
+    component: "/Group/plate/faces/faces_6",
     object: false,
     point: [1, 2, 3],
   });
+  const inspected = { path: "/Group/__inspect__", name: "0_1", component: "/Group/__inspect__/0_1" };
+  assert.equal(classifyPick("/Group", inspected).path, "/__inspect__/0_1");
   assert.equal(classifyPick("/Group", { path: 3 }), null);
 });
 
@@ -74,15 +83,15 @@ test("the select tool's selection and the measure ids become picks", () => {
   assert.deepEqual(
     selectionPicks("/Group", { "/Group/plate/edges": [3, 5], "/Group/pin/solids": [0] }),
     [
-      { path: "/plate", component: "/plate/edges/edges_3" },
-      { path: "/plate", component: "/plate/edges/edges_5" },
-      { path: "/pin", component: "/pin" },
+      { path: "/Group/plate", component: "/Group/plate/edges/edges_3" },
+      { path: "/Group/plate", component: "/Group/plate/edges/edges_5" },
+      { path: "/Group/pin", component: "/Group/pin" },
     ],
   );
   assert.deepEqual(measurePicks("/Group", ["/Group/plate/faces/faces_1", "/Group/pin", true]), {
     picks: [
-      { path: "/plate", component: "/plate/faces/faces_1" },
-      { path: "/pin", component: "/pin" },
+      { path: "/Group/plate", component: "/Group/plate/faces/faces_1" },
+      { path: "/Group/pin", component: "/Group/pin" },
     ],
     center: true,
   });
@@ -95,7 +104,10 @@ test("display plan: modes per object, a global override, cleared objects", () =>
   assert.deepEqual(plan.colors, {});
   plan = displayPlan(
     sample,
-    { "/plate": { mode: "wireframe" }, "/pin": { mode: "transparent", color: "#ff0000" } },
+    {
+      "/Group/plate": { mode: "wireframe" },
+      "/Group/pin": { mode: "transparent", color: "#ff0000" },
+    },
     null,
     [],
     0.4,
@@ -103,7 +115,9 @@ test("display plan: modes per object, a global override, cleared objects", () =>
   );
   assert.deepEqual(plan.states, { "/Group/plate": [0, 1], "/Group/pin": [1, 1] });
   assert.deepEqual(plan.colors, { "/Group/pin": { color: "#ff0000", alpha: 0.4 } });
-  plan = displayPlan(sample, { "/plate": { mode: "hidden" } }, "wireframe", ["/pin"], 0.5, "shaded");
+  plan = displayPlan(
+    sample, { "/Group/plate": { mode: "hidden" } }, "wireframe", ["/Group/pin"], 0.5, "shaded",
+  );
   assert.deepEqual(plan.states, { "/Group/plate": [0, 0], "/Group/pin": [0, 0] });
   plan = displayPlan(sample, {}, "transparent", [], 0.5, "shaded");
   assert.equal(plan.transparent, true);
@@ -117,6 +131,9 @@ test("styled model: a copy with colours and alphas", () => {
   assert.equal(out.parts[1].alpha, 0.3);
   assert.equal(sample.parts[1].color, "#5b9bd5");
   assert.equal(styledModel(sample, {}), sample);
+  const wrapped = styledModel({ instances: [], shapes: sample }, { "/Group/pin": { alpha: 0.5 } });
+  assert.equal(wrapped.shapes.parts[1].alpha, 0.5);
+  assert.deepEqual(wrapped.instances, []);
 });
 
 test("exact measurements replace the mesh numbers", () => {
@@ -165,6 +182,8 @@ test("bounding boxes and the pick info rows", () => {
         geom_type: "PLANE",
         center: [0, 0, 2],
         normal: [0, 0, 1],
+        axis: { origin: [1, 2, 3], direction: [0, 0, 1] },
+        radius: 2,
         size: 186.4336,
         bbox: { min: [-10, -5, 2], max: [10, 5, 2] },
       },
@@ -175,6 +194,8 @@ test("bounding boxes and the pick info rows", () => {
   assert.equal(rows.blocks.length, 1);
   assert.deepEqual(rows.blocks[0].rows[0], ["", "face · PLANE"]);
   assert.deepEqual(rows.blocks[0].rows.find((r) => r[0] === "area"), ["area", "186.434"]);
+  assert.deepEqual(rows.blocks[0].rows.find((r) => r[0] === "axis"), ["axis", "(0, 0, 1) at (1, 2, 3)"]);
+  assert.deepEqual(rows.blocks[0].rows.find((r) => r[0] === "radius"), ["radius", "2"]);
   assert.deepEqual(rows.hints, [{ code: '.faces(">Z")', library: "cadquery", count: 1 }]);
   assert.equal(rows.indexForm, ".faces()[6]");
   assert.deepEqual(pickRows(null), { blocks: [], hints: [], indexForm: "" });

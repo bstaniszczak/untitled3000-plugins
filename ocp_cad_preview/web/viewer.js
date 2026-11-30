@@ -1,6 +1,6 @@
 // The 3D preview of a CadQuery / build123d tab. Messages from the plugin (main.py):
 //   config {config}            the viewer settings (mode, ortho, control, grid, axes, …)
-//   model {run, model, styles, override, removed, fit}   show a run's objects
+//   model {run, model, styles, override, removed, edge_colors, fit}   a run's objects
 //   styles {styles, override, removed}                   the user's display choices
 //   status {state, summary, has_model}                   running / ok / error / cancelled
 //   not_cad {on, message}      a Python tab that is no CAD script
@@ -163,6 +163,7 @@ function render(fit) {
     viewer.render(styledModel(current.model, p.colors), cam);
     viewer.setStates(p.states);
     viewer.setTransparent(p.transparent);
+    viewer.setEdgeColors(current.edgeColors);
     bridge.post({ kind: "rendered", run: current.run, ok: true });
   } catch (e) {
     bridge.post({ kind: "rendered", run: current.run, ok: false, error: String(e) });
@@ -264,6 +265,7 @@ async function onMessage(msg) {
         styles: msg.styles || {},
         override: msg.override ?? null,
         removed: msg.removed || [],
+        edgeColors: msg.edge_colors || {},
       };
       $("info").hidden = true;
       if (!msg.model) {

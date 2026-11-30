@@ -541,7 +541,10 @@ class CadPreview:
             self.status(f"CAD: {tab.title} — {text} ({took})")
             self.post_page(tab, state.page_status(text))
             if tab.page is not None and not self.post_page(
-                tab, state.page_model(fit=first or settings.fit_automatically)
+                tab,
+                state.page_model(
+                    fit=first or settings.fit_automatically, edge_color=settings.edge_color
+                ),
             ):
                 self.log(tab, "error", "The model is too large for the preview page")
         else:
@@ -669,7 +672,7 @@ class CadPreview:
         settings = self.settings()
         self.post_page(tab, {"kind": "config", "config": settings.viewer_config()})
         if tab.state.model is not None:
-            self.post_page(tab, tab.state.page_model(fit=False))
+            self.post_page(tab, tab.state.page_model(fit=False, edge_color=settings.edge_color))
         if tab.running:
             self.post_page(tab, tab.state.page_status(f"Running {tab.title}…"))
         elif tab.state.status != "idle":
@@ -1051,7 +1054,8 @@ class CadPreview:
     def reload_objects(self, tab: Tab) -> None:
         def done(out: Any) -> None:
             tab.state.replace_objects(out)
-            self.post_page(tab, tab.state.page_model(fit=False))
+            edge = self.settings().edge_color
+            self.post_page(tab, tab.state.page_model(fit=False, edge_color=edge))
             if tab is self.current:
                 self.snapshot("objects")
 

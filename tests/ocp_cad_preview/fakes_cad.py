@@ -178,8 +178,8 @@ class ScriptedBackend(api.Backend):
             "library": "cadquery",
             "model": sample_model(),
             "objects": [
-                obj("/plate", params.get("file"), 5, "#e8b024"),
-                obj("/pin", params.get("file"), 6, "#5b9bd5"),
+                obj("/Group/plate", params.get("file"), 5, "#e8b024"),
+                obj("/Group/pin", params.get("file"), 6, "#5b9bd5"),
             ],
             "variables": [
                 {"name": "plate", "type": "Workplane", "value": "<Workplane>", "cad": True},

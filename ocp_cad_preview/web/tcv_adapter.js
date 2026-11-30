@@ -7,7 +7,14 @@
 // `selected` notification), the measure tools as `onMeasure` (`selectedShapeIDs`; the
 // viewer answers from the mesh at once, `applyExactMeasurement` replaces the numbers).
 
-import { Display, Viewer, logger, version } from "./vendor/three-cad-viewer/three-cad-viewer.esm.min.js";
+import {
+  Display,
+  Viewer,
+  decodeInstancedFormat,
+  isInstancedFormat,
+  logger,
+  version,
+} from "./vendor/three-cad-viewer/three-cad-viewer.esm.min.js";
 
 export const VIEWER_VERSION = version;
 
@@ -167,6 +174,27 @@ export function createViewer(container, options, callbacks) {
       if (Object.keys(changes).length) viewer.setStates(changes);
     },
 
+    /** Edge colours per object ({viewerPath: "#rrggbb"}): three-cad-viewer's shapes carry
+     * none, so they are set on the rendered groups where the viewer has one. */
+    setEdgeColors(colors) {
+      if (!rendered) return 0;
+      let done = 0;
+      for (const [path, color] of Object.entries(colors || {})) {
+        if (!/^#[0-9a-f]{6}$/i.test(color)) continue;
+        try {
+          const group = viewer.nestedGroup?.groups?.[path];
+          if (group && typeof group.setEdgeColor === "function") {
+            group.setEdgeColor(parseInt(color.slice(1), 16));
+            done += 1;
+          }
+        } catch {
+          // no edges of its own in this model
+        }
+      }
+      if (done) viewer.update(true, false);
+      return done;
+    },
+
     setTransparent(flag) {
       if (rendered && viewer.getTransparent() !== flag) viewer.setTransparent(flag);
     },
@@ -250,7 +278,8 @@ export function createViewer(container, options, callbacks) {
         if (overlay) viewer.removePart(overlay);
         overlay = null;
         if (shapes && typeof shapes === "object") {
-          const part = { ...shapes, name: shapes.name || "__inspect__" };
+          const tree = isInstancedFormat(shapes) ? decodeInstancedFormat(shapes) : shapes;
+          const part = { ...tree, name: tree.name || "__inspect__" };
           viewer.addPart(root || "/", part);
           overlay = `${root}/${part.name}`;
         }

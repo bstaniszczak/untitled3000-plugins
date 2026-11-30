@@ -2,31 +2,43 @@
 // display styles, exact measurements, the pick info. Tested under node
 // (tests/ocp_cad_preview/js/test_viewer_logic.mjs).
 //
-// Paths: the backend names objects "/<name>" ("/<name>/<part>" for assembly parts); the
-// viewer's tree puts them under the model's root group ("/Group/<name>"). These helpers map
-// between the two, so the rest of the page and the shim speak the backend's paths only.
+// Paths: the backend names objects as the viewer's tree does ("/Group/<name>",
+// "/Group/<name>/<part>", components "/Group/<name>/faces/faces_7"). The inspector's extra
+// shapes have a root of their own ("/__inspect__/<frame>_<item>"); the viewer has one tree, so
+// the page adds them under the model's root and maps their paths here.
 
 export const MODES = ["shaded", "wireframe", "transparent", "hidden"];
+export const INSPECT = "/__inspect__";
 const COMPONENT = /\/(faces|edges|vertices|solids)\/\1_(\d+)$/;
+
+/** Whether `model` is three-cad-viewer's instanced format ({instances, shapes}). */
+export function isInstanced(model) {
+  return !!model && Array.isArray(model.instances) && typeof model.shapes === "object";
+}
+
+/** The shapes tree of a model (either format). */
+export function treeOf(model) {
+  return isInstanced(model) ? model.shapes : model;
+}
 
 /** The model's root id ("/Group"), or "" when the model has none. */
 export function rootOf(model) {
-  return model && typeof model.id === "string" && model.id !== "/" ? model.id : "";
+  const tree = treeOf(model);
+  return tree && typeof tree.id === "string" && tree.id !== "/" ? tree.id : "";
 }
 
-/** A backend path as the viewer's tree path. */
+/** A backend path as the viewer's tree path (the inspector's shapes sit under the root). */
 export function toViewer(root, path) {
-  if (!root || typeof path !== "string" || path === root || path.startsWith(root + "/")) {
-    return path;
-  }
-  return root + (path.startsWith("/") ? path : "/" + path);
+  if (typeof path !== "string") return path;
+  if (root && (path === INSPECT || path.startsWith(INSPECT + "/"))) return root + path;
+  return path;
 }
 
 /** A viewer tree path as the backend's path. */
 export function fromViewer(root, path) {
-  if (root && typeof path === "string" && path.startsWith(root + "/")) {
-    return path.slice(root.length);
-  }
+  if (typeof path !== "string" || !root) return path;
+  const inspect = root + INSPECT;
+  if (path === inspect || path.startsWith(inspect + "/")) return path.slice(root.length);
   return path;
 }
 
@@ -52,7 +64,8 @@ export function leafPaths(model) {
       out.push(node.id);
     }
   };
-  if (model && Array.isArray(model.parts)) model.parts.forEach(walk);
+  const tree = treeOf(model);
+  if (tree && Array.isArray(tree.parts)) tree.parts.forEach(walk);
   return out;
 }
 
@@ -157,7 +170,7 @@ export function styledModel(model, colors) {
     }
     return out;
   };
-  return copy(model);
+  return isInstanced(model) ? { ...model, shapes: copy(model.shapes) } : copy(model);
 }
 
 const num = (v) => typeof v === "number" && Number.isFinite(v);
@@ -237,10 +250,17 @@ export function pickRows(info) {
     const kind = [it.kind, it.geom_type].filter(Boolean).join(" · ");
     if (kind) rows.push(["", kind]);
     if (vec(it.center)) rows.push(["centre", fmtVec(it.center)]);
-    if (vec(it.normal)) rows.push(["normal", fmtVec(it.normal)]);
-    if (vec(it.axis)) rows.push(["axis", fmtVec(it.axis)]);
+    for (const key of ["normal", "axis"]) {
+      const v = it[key];
+      if (vec(v)) rows.push([key, fmtVec(v)]);
+      else if (v && vec(v.direction)) {
+        rows.push([key, vec(v.origin) ? `${fmtVec(v.direction)} at ${fmtVec(v.origin)}` : fmtVec(v.direction)]);
+      }
+    }
+    if (num(it.radius)) rows.push(["radius", fmt(it.radius)]);
     if (num(it.size)) {
-      const label = it.kind === "face" ? "area" : it.kind === "edge" ? "length" : "size";
+      const label =
+        { face: "area", edge: "length", solid: "volume", object: "volume" }[it.kind] || "size";
       rows.push([label, fmt(it.size)]);
     }
     const box = viewerBox(it.bbox);

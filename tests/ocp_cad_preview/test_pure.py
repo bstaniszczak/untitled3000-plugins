@@ -318,3 +318,20 @@ def test_clean_style_and_replace_objects() -> None:
     assert state.removed == set()
     state.replace_objects("bad")
     assert [o["path"] for o in state.objects] == ["/x"]
+
+
+def test_edge_colours_other_than_the_default_go_to_the_page() -> None:
+    state = RunState()
+    state.apply(
+        ok(
+            [
+                obj("/Group/plate", "f", 1, "#e8b024"),
+                obj("/Group/pin", "f", 2, "#5b9bd5", edge_color="#FF0000"),
+                obj("/Group/odd", "f", 3, "#5b9bd5", edge_color="red"),
+            ]
+        )
+    )
+    assert state.page_model(fit=False, edge_color="#707070")["edge_colors"] == {
+        "/Group/pin": "#ff0000"
+    }
+    assert len(state.page_model(fit=False)["edge_colors"]) == 2
