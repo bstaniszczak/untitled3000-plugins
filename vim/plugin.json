@@ -1,7 +1,7 @@
 {
   "name": "vim",
   "display_name": "Vim",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Vim emulation: modes, motions, operators, text objects, registers, visual (also block) mode, search, the : command line, marks, jumps, macros, key mappings and a vimrc, shell filters and split commands.",
   "author": "Piotr Stankiewicz",
   "entry": "main:activate",

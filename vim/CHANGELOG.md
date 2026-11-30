@@ -6,6 +6,8 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-30
+
 ### Added
 
 - **Key mappings**: `:map :noremap :unmap :mapclear` with their `n`, `v` / `x` and `o`
@@ -80,3 +82,5 @@ All notable changes to this plugin are documented here. The format follows
 - **Ctrl keys**: on Windows and Linux, the editor keeps its common Ctrl shortcuts by default
   (`handle_keys`). On macOS, Vim's Ctrl is the physical Control key.
 - Commands **Vim: Toggle Emulation**, **Vim: Show Key Log**, **Vim: Diagnose**.
+
+[0.3.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/vim/v0.3.0
