@@ -32,9 +32,8 @@ override-dependencies = [
 ]
 
 [tool.uv.sources]
-# plugin API 1.1 (save participants, View.set_text) is on the editor's main (0.3.0.dev0,
-# which the manifest check counts as 0.3.0); back to a tag once v0.3.0 is released
-untitled3000 = { git = "https://github.com/mstaniszczak/untitled3000", rev = "420b3b13e721399fd1c96feef684f6d0cc015c7c" }
+# plugin API 1.1 (save participants, View.set_text): editor 0.3.0
+untitled3000 = { git = "https://github.com/mstaniszczak/untitled3000", tag = "v0.3.0" }
 
 [dependency-groups]
 dev = [

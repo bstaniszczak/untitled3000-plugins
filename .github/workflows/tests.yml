@@ -88,8 +88,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # vim 0.2.0 needs editor 0.3.0 (plugin API 1.1): main until v0.3.0 is tagged, then the tag
-        editor: ["main"]
+        # vim 0.2.0 needs editor 0.3.0 (plugin API 1.1)
+        editor: ["v0.3.0"]
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
