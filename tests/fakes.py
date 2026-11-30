@@ -1,6 +1,7 @@
 """Test doubles of the editor side of ``untitled3000.api`` 1.1 (the real ABCs, implemented
-in memory), of an editor before API 1.1 (no ``on_will_save`` / ``View.set_text``) and of
-the editor's save-participant run (``ctx.on_will_save``)."""
+in memory; the members API 1.2 added are stubs, or per-tab state), of an editor before
+API 1.1 (no ``on_will_save`` / ``View.set_text``) and of the editor's save-participant run
+(``ctx.on_will_save``)."""
 
 from __future__ import annotations
 
@@ -31,6 +32,7 @@ class FakeView(api.View):
         self.edits_outside_group = 0
         self.ops: list[tuple[str, int, int, str]] = []  # (kind, begin, end, text)
         self.set_text_calls: list[tuple[str, bool]] = []  # (text, minimal)
+        self.state: dict[str, Any] = {}  # API 1.2 per-tab state
         self._id = FakeView._next_id
         FakeView._next_id += 1
 
@@ -177,6 +179,13 @@ class FakeView(api.View):
 
     def clear_decorations(self, key: str | None = None) -> None: ...
 
+    # -- API 1.2
+    def get_state(self) -> dict[str, Any]:
+        return dict(self.state)
+
+    def set_state(self, state: dict[str, Any]) -> None:
+        self.state = dict(state)
+
 
 class LegacyView(FakeView):
     """A view of an editor before API 1.1: no ``set_text``."""
@@ -212,9 +221,15 @@ class FakeWindow(api.Window):
         raise NotImplementedError
 
     def new_file(
-        self, text: str = "", *, title: str | None = None, syntax: str | None = None
+        self,
+        text: str = "",
+        *,
+        title: str | None = None,
+        syntax: str | None = None,
+        state: dict[str, Any] | None = None,
     ) -> api.View:
         view = FakeView(text, syntax=syntax or "plain")
+        view.state = dict(state or {})
         self._views.append(view)
         return view
 
@@ -233,6 +248,26 @@ class FakeWindow(api.Window):
         on_cancel: Callable[[], None] | None = None,
     ) -> None:
         raise NotImplementedError
+
+    # -- API 1.2
+    def web_dialog(
+        self,
+        entry: str,
+        *,
+        title: str,
+        size: tuple[int, int] = (640, 480),
+        data: Any = None,
+    ) -> api.WebDialog:
+        raise NotImplementedError
+
+    def groups(self) -> list[api.TabGroup]:
+        return []
+
+    def active_group(self) -> int:
+        return 0
+
+    def focus_group(self, target: int | api.GroupDirection) -> bool:
+        return False
 
 
 class FakeLogger(api.Logger):
@@ -478,6 +513,29 @@ class FakeContext(api.PluginContext):
         self, handler: api.TextInputHandler, *, when: str | None = None
     ) -> api.Disposable:
         return api.Disposable()
+
+    # -- API 1.2 (not used by these plugins)
+    def hover_provider(self, fn: Any, **kwargs: Any) -> api.Disposable:
+        raise NotImplementedError
+
+    def definition_provider(self, fn: Any, **kwargs: Any) -> api.Disposable:
+        raise NotImplementedError
+
+    def web_pane(self, pane_id: str, **kwargs: Any) -> api.WebSurface:
+        raise NotImplementedError
+
+    def backend(self, name: str = "main", **kwargs: Any) -> api.Backend:
+        raise NotImplementedError
+
+    @property
+    def secrets(self) -> api.Secrets:
+        raise NotImplementedError
+
+    def preview_provider(self, provider_id: str, **kwargs: Any) -> api.Disposable:
+        raise NotImplementedError
+
+    def tab_toolbar(self, toolbar_id: str, **kwargs: Any) -> api.TabToolbar:
+        raise NotImplementedError
 
 
 class LegacyContext(FakeContext):
