@@ -88,7 +88,7 @@ def test_the_first_preview_runs_the_script(ctx: CadContext) -> None:
     params = backend(ctx).params("run")
     assert params["file"] == str(view.path) and params["text"] == SCRIPT
     assert params["root"] == str(view.path.parent if view.path else "")
-    assert params["settings"]["deviation"] == 0.1
+    assert params["settings"]["deviation"] == 0.3
     model = surface.last("model")
     assert model["fit"] is True and model["model"]["id"] == "/Group" and model["run"] == 1
     assert surface.last("status")["state"] == "ok"

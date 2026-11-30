@@ -128,7 +128,7 @@ def test_settings_for_the_backend_and_the_page() -> None:
     )
     assert s.run_settings() == {
         "deviation": 0.05,
-        "angular_tolerance": 0.2,
+        "angular_tolerance": 0.3,
         "edge_color": "#112233",
         "default_color": "#e8b024",
         "default_alpha": 1.0,

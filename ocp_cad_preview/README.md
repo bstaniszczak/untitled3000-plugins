@@ -225,8 +225,8 @@ In `settings.jsonc` under `"ocp_cad_preview": {…}` (or a project's `.untitled/
 | `fit_automatically` | `false` | fit the view after every run (else only the first) |
 | `default_mode` | `"shaded"` | `"shaded"`, `"wireframe"` or `"transparent"` |
 | `transparency` | `0.5` | opacity of transparent objects |
-| `deviation` | `0.1` | tessellation: largest distance mesh ↔ surface (model units) |
-| `angular_tolerance` | `0.2` | tessellation: largest angle between facets (radians) |
+| `deviation` | `0.3` | tessellation: how far the mesh may stray from the surface, relative to the object's size (0.1: finer, ~4× the data) |
+| `angular_tolerance` | `0.3` | tessellation: largest angle between facets (radians) |
 | `projection` | `"ortho"` | `"ortho"` or `"perspective"` for a new preview |
 | `control` | `"orbit"` | `"orbit"` (turntable) or `"trackball"` |
 | `grid` | `false` | the XY grid in a new preview |

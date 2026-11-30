@@ -45,8 +45,8 @@ class Settings:
     fit_automatically: bool = False
     default_mode: str = "shaded"
     transparency: float = 0.5
-    deviation: float = 0.1
-    angular_tolerance: float = 0.2
+    deviation: float = 0.3
+    angular_tolerance: float = 0.3
     projection: str = "ortho"
     control: str = "orbit"
     grid: bool = False

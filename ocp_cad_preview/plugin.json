@@ -184,12 +184,12 @@
         "description": "Opacity of transparent objects (0.05 to 1)"
       },
       "deviation": {
-        "default": 0.1,
-        "description": "Tessellation: the largest distance between the mesh and the exact surface, in model units (smaller: finer, slower)"
+        "default": 0.3,
+        "description": "Tessellation: how far the mesh may stray from the exact surface, relative to the object's size (ocp_tessellate's deviation; 0.1 is finer but about 4x the data and time, 0.5 coarser)"
       },
       "angular_tolerance": {
-        "default": 0.2,
-        "description": "Tessellation: the largest angle between neighbouring mesh facets, in radians"
+        "default": 0.3,
+        "description": "Tessellation: the largest angle between neighbouring mesh facets, in radians (smaller: smoother curves, more data)"
       },
       "projection": {
         "default": "ortho",
