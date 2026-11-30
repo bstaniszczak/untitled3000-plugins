@@ -10,23 +10,1241 @@ Surfaces (each one can be shown / hidden):
 
 * the **3D preview** of a Python tab — a preview provider (``side``, ``toggle``: Edit /
   Preview or side by side, like Markdown) with three-cad-viewer (``web/viewer.html``,
-  vendored, exact version pin);
+  vendored, exact version pin, wrapped by ``web/tcv_adapter.js``);
 * panes (web panes, dockable, in the *View* menu): **Objects**, **Inspector**,
   **Variables**, **Console**, **Log** (+ Problems);
 * commands ``cad.*`` (run, the viewer's views and modes, export, screenshot, show / hide of
   each pane) and settings ``ocp_cad_preview.*``.
 
-Picking follows three-cad-viewer's own model: a click selects an object (tree + its
-``show_object`` line), a double click identifies a face / edge (info + verified selector
-hints), the Select tool collects several.
+Picking follows three-cad-viewer's own model: a click in the viewer's tree (or the Objects
+pane) selects an object (its ``show_object`` line), a double click in 3D identifies a face /
+edge (info + verified selector hints), the Select tool collects several, the measure tools
+show the mesh value at once and the backend's exact one when it arrives.
+
+The message protocol between this module and the pages is described in
+``ocp_cad_preview/README.md`` (section *Development*).
 """
 
 from __future__ import annotations
 
+import contextlib
+import itertools
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
 from untitled3000 import api
+from untitled3000.api.backend import (
+    BACKEND_CRASHED,
+    BACKEND_STOPPED,
+    REQUEST_CANCELLED,
+    START_FAILED,
+)
+
+from .exports import FORMAT_LABELS, FORMATS, default_path, png_bytes, resolve_path, write_file
+from .model import RunState, log_line
+from .scripts import (
+    TEMPLATES,
+    detect_library,
+    error_frame,
+    error_summary,
+    identifier_at,
+    line_offsets,
+    same_file,
+    summarize_names,
+)
+from .settings import PANES, Settings
 
 NAME = "ocp_cad_preview"
+SYNTAX = "python"
+PROVIDER = "viewer"
+RUNNING_KEY = f"{NAME}.running"
+ERROR_KEY = "cad_error"
+OBJECT_KEY = "cad_object"
+PANE_TITLES = {
+    "objects": "CAD Objects",
+    "inspector": "CAD Inspector",
+    "variables": "CAD Variables",
+    "console": "CAD Console",
+    "log": "CAD Log",
+}
+REQUEST_TIMEOUT_S = 60.0
+CONSOLE_TIMEOUT_S = 120.0
+
+# the backend's own error codes (backend/server.py)
+NO_RUN = 2001
+BAD_REQUEST = 2002
+NO_LIBRARY = 2003
+EXPORT_FAILED = 2004
+
+#: commands that become an action of the 3D page (``{"kind": "action", "action": …}``)
+VIEW_ACTIONS: dict[str, str] = {
+    "cad.view_fit": "fit",
+    "cad.view_reset": "reset",
+    "cad.view_iso": "iso",
+    "cad.view_top": "top",
+    "cad.view_bottom": "bottom",
+    "cad.view_front": "front",
+    "cad.view_back": "rear",
+    "cad.view_left": "left",
+    "cad.view_right": "right",
+    "cad.toggle_projection": "toggle_ortho",
+    "cad.toggle_grid": "toggle_grid",
+    "cad.toggle_axes": "toggle_axes",
+    "cad.toggle_sections": "toggle_clipping",
+    "cad.tool_distance": "tool_distance",
+    "cad.tool_properties": "tool_properties",
+    "cad.tool_select": "tool_select",
+}
+#: commands that set the global display mode (None: every object its own)
+MODE_COMMANDS: dict[str, str | None] = {
+    "cad.mode_shaded": "shaded",
+    "cad.mode_wireframe": "wireframe",
+    "cad.mode_transparent": "transparent",
+    "cad.mode_per_object": None,
+}
+
+
+@dataclass
+class Tab:
+    """What the plugin knows about one Python tab with a CAD preview."""
+
+    view: api.View
+    state: RunState = field(default_factory=RunState)
+    page: ViewerPage | None = None
+    backend: api.Backend | None = None
+    running: bool = False
+    rerun: bool = False
+    token: int = 0
+    run_text: str = ""
+    run_file: str = ""
+    run_started: float = 0.0
+    not_cad: bool = False
+    page_info: dict[str, Any] = field(default_factory=dict)  # the page's hello (WebGL …)
+    rendered: dict[str, Any] = field(default_factory=dict)  # the page's last "rendered"
+    probe: dict[str, Any] = field(default_factory=dict)  # the page's last "probe" (tests)
+
+    @property
+    def title(self) -> str:
+        path = self.view.path if self.view.is_alive else None
+        return path.name if path is not None else "untitled"
+
+
+class ViewerPage(api.PreviewSession):
+    """The 3D preview of one tab (the preview provider's session)."""
+
+    def __init__(self, plugin: CadPreview, view: api.View, surface: api.WebSurface) -> None:
+        self.plugin = plugin
+        self.view = view
+        self.surface = surface
+        self.tab = plugin.tab(view)
+        self.tab.page = self
+        self.showing = False
+        surface.on_message(self.from_page)
+        plugin.page_created(self.tab)
+
+    def post(self, message: dict[str, Any]) -> bool:
+        try:
+            self.surface.post(message)
+        except (TypeError, ValueError) as e:
+            self.plugin.ctx.log.warning(f"CAD preview: message not sent ({e})")
+            return False
+        return True
+
+    def from_page(self, msg: Any) -> None:
+        if isinstance(msg, dict):
+            self.plugin.viewer_message(self.tab, msg)
+
+    def saved(self, view: api.View) -> None:
+        self.plugin.on_saved(self.tab)
+
+    def text_changed(self, view: api.View) -> None:
+        self.plugin.on_text_changed(self.tab)
+
+    def shown(self) -> None:
+        self.showing = True
+        self.plugin.focus_tab(self.tab)
+
+    def hidden(self) -> None:
+        self.showing = False
+
+    def dispose(self) -> None:
+        if self.tab.page is self:
+            self.tab.page = None
+        if not self.view.is_alive:
+            self.plugin.forget(self.tab)
+
+
+class CadPreview:
+    def __init__(self, ctx: api.PluginContext) -> None:
+        self.ctx = ctx
+        self.tabs: dict[int, Tab] = {}
+        self.current: Tab | None = None
+        self.panes: dict[str, api.WebSurface] = {}
+        self.auto_opened = False
+        self.screenshots: dict[int, tuple[Tab, Path]] = {}
+        self._ids = itertools.count(1)
+        self._watched: set[int] = set()
+
+    # == setup ===================================================================================
+    def activate(self) -> None:
+        ctx = self.ctx
+        commands: dict[str, Callable[..., None]] = {
+            "cad.run": self.cmd_run,
+            "cad.cancel": self.cmd_cancel,
+            "cad.show_preview": self.cmd_show_preview,
+            "cad.export": self.cmd_export,
+            "cad.screenshot": self.cmd_screenshot,
+            "cad.inspect_at_caret": self.cmd_inspect_at_caret,
+            "cad.clear": self.cmd_clear,
+            "cad.new_script": self.cmd_new_script,
+        }
+        for cid in VIEW_ACTIONS:
+            commands[cid] = self._view_command(cid)
+        for cid in MODE_COMMANDS:
+            commands[cid] = self._mode_command(cid)
+        for pane in PANES:
+            commands[f"cad.toggle_{pane}"] = self._pane_command(pane)
+        for cid, fn in commands.items():
+            ctx.commands.register(cid, fn)
+        ctx.preview_provider(
+            PROVIDER,
+            title="3D",
+            entry="web/viewer.html",
+            syntaxes=[SYNTAX],
+            placement="side",
+            mode="toggle",
+            factory=lambda view, surface: ViewerPage(self, view, surface),
+            debounce_ms=500,
+        )
+        for pane, title in PANE_TITLES.items():
+            surface = ctx.web_pane(pane, title=title, entry=f"web/{pane}.html")
+            surface.on_message(lambda msg, pane=pane: self.pane_message(pane, msg))
+            self.panes[pane] = surface
+        ctx.events.on("view_activated", self.on_view_activated)
+        ctx.events.on("settings_changed", self.on_settings_changed)
+
+    # == settings ================================================================================
+    def settings(self) -> Settings:
+        return Settings.read(lambda key, default: self.ctx.settings.get_own(key, default))
+
+    def on_settings_changed(self, event: api.Event) -> None:
+        if any(k == NAME or k.startswith(f"{NAME}.") for k in event.keys):
+            config = {"kind": "config", "config": self.settings().viewer_config()}
+            for tab in self.tabs.values():
+                self.post_page(tab, config)
+
+    # == tabs ====================================================================================
+    def tab(self, view: api.View) -> Tab:
+        tab = self.tabs.get(view.id)
+        if tab is None:
+            tab = self.tabs[view.id] = Tab(view)
+        return tab
+
+    def forget(self, tab: Tab) -> None:
+        if self.tabs.get(tab.view.id) is tab:
+            del self.tabs[tab.view.id]
+        if self.current is tab:
+            self.current = None
+
+    def gc(self) -> None:
+        for tab in [t for t in self.tabs.values() if not t.view.is_alive]:
+            self.forget(tab)
+
+    def on_view_activated(self, event: api.Event) -> None:
+        self.gc()
+        view = event.view
+        if view is None or not view.is_alive:
+            return
+        tab = self.tabs.get(view.id)
+        if tab is not None and tab is not self.current and (tab.page or tab.state.runs):
+            self.focus_tab(tab)
+
+    def focus_tab(self, tab: Tab) -> None:
+        """``tab`` becomes the one the panes show."""
+        if self.current is tab:
+            return
+        self.current = tab
+        for pane in PANES:
+            self.snapshot(pane)
+
+    def page_created(self, tab: Tab) -> None:
+        self.current = tab
+        if not self.auto_opened:
+            self.auto_opened = True
+            for pane in self.settings().auto_open_panes:
+                surface = self.panes.get(pane)
+                if surface is not None and not surface.visible:
+                    self.ctx.commands.execute("plugins.toggle_pane", {"pane": f"{NAME}.{pane}"})
+        for pane in PANES:
+            self.snapshot(pane)
+
+    def view_of(self, c: api.CommandContext, *, quiet: bool = False) -> api.View | None:
+        view = c.view or (c.window.active_view() if c.window is not None else None)
+        current = self.current
+        if (
+            (view is None or view.syntax != SYNTAX)
+            and current is not None
+            and current.view.is_alive
+        ):
+            view = current.view
+        if view is None or view.syntax != SYNTAX:
+            if not quiet:
+                self.status("CAD: no Python tab")
+            return None
+        return view
+
+    def tab_of(self, c: api.CommandContext) -> Tab | None:
+        view = self.view_of(c)
+        return self.tab(view) if view is not None else None
+
+    # == messages to the pages ==================================================================
+    def status(self, text: str, timeout: float = 6.0) -> None:
+        window = self.ctx.window
+        if window is not None:
+            window.status_message(text, timeout)
+
+    def post_page(self, tab: Tab, msg: dict[str, Any]) -> bool:
+        return tab.page.post(msg) if tab.page is not None else False
+
+    def post_pane(self, pane: str, msg: dict[str, Any]) -> None:
+        surface = self.panes.get(pane)
+        if surface is None:
+            return
+        try:
+            surface.post(msg)
+        except (TypeError, ValueError) as e:
+            self.ctx.log.warning(f"CAD {pane}: message not sent ({e})")
+
+    def snapshot(self, pane: str) -> None:
+        """Everything ``pane`` shows, for the current tab."""
+        tab = self.current
+        state = tab.state if tab is not None else RunState()
+        title = tab.title if tab is not None else ""
+        if pane == "objects":
+            self.post_pane(pane, state.objects_message(title))
+        elif pane == "variables":
+            self.post_pane(pane, state.variables_message(title))
+        elif pane == "log":
+            self.post_pane(
+                pane, {"kind": "log", "title": title, "reset": True, "lines": list(state.log)}
+            )
+            self.post_pane(pane, {"kind": "problems", "problems": state.problems()})
+        elif pane in ("console", "inspector"):
+            self.post_pane(
+                pane,
+                {
+                    "kind": "context",
+                    "title": title,
+                    "run": state.run,
+                    "ready": state.run is not None,
+                },
+            )
+
+    def log(self, tab: Tab, level: str, message: str) -> None:
+        line = log_line(level, message)
+        tab.state.log.append(line)
+        self.log_lines(tab, [line])
+
+    def log_lines(self, tab: Tab, lines: list[dict[str, Any]]) -> None:
+        if lines and tab is self.current:
+            self.post_pane("log", {"kind": "log", "reset": False, "lines": lines})
+
+    # == the backend =============================================================================
+    def backend(self, tab: Tab) -> api.Backend:
+        backend = self.ctx.backend("main", env="project")
+        tab.backend = backend
+        if id(backend) not in self._watched:
+            self._watched.add(id(backend))
+            backend.on_state(lambda state, b=backend: self.on_backend_state(b, state))
+        return backend
+
+    def on_backend_state(self, backend: api.Backend, state: str) -> None:
+        if state == "crashed":
+            for tab in self.tabs.values():
+                if tab.backend is backend and tab.running:
+                    self.log(tab, "error", "The CAD backend crashed; it restarts with the next run")
+
+    @staticmethod
+    def describe_error(e: BaseException) -> str:
+        if isinstance(e, TimeoutError):
+            return "no answer in time"
+        if isinstance(e, api.BackendError):
+            if e.code == START_FAILED:
+                return f"the project's Python could not start the CAD backend: {e.message}"
+            if e.code == NO_LIBRARY:
+                return (
+                    "neither CadQuery nor build123d can be imported in the project's Python "
+                    f"environment ({e.message})"
+                )
+            if e.code == NO_RUN:
+                return "run the script first (the last run is gone)"
+            if e.code == BACKEND_STOPPED:
+                return "stopped (the CAD backend was restarted)"
+            if e.code == BACKEND_CRASHED:
+                return f"the CAD backend crashed: {e.message}"
+            if e.code == REQUEST_CANCELLED:
+                return "cancelled"
+            return e.message
+        return str(e) or type(e).__name__
+
+    def request(
+        self,
+        tab: Tab,
+        method: str,
+        params: dict[str, Any],
+        on_done: Callable[[Any], None],
+        on_error: Callable[[BaseException], None] | None = None,
+        *,
+        timeout: float | None = REQUEST_TIMEOUT_S,
+    ) -> None:
+        backend = tab.backend or self.backend(tab)
+
+        def failed(e: BaseException) -> None:
+            if on_error is not None:
+                on_error(e)
+            else:
+                self.log(tab, "error", f"{method}: {self.describe_error(e)}")
+                self.status(f"CAD: {method} failed — {self.describe_error(e)}")
+
+        self.ctx.run_async(
+            backend.request(method, params, timeout=timeout), on_done=on_done, on_error=failed
+        )
+
+    # == running =================================================================================
+    def cmd_run(self, c: api.CommandContext) -> None:
+        """Run the script of this tab now (also unsaved changes) and show what it shows."""
+        view = self.view_of(c)
+        if view is None:
+            return
+        tab = self.tab(view)
+        self.run(tab, force=True)
+        if (tab.page is None or not tab.page.showing) and not tab.not_cad:
+            self.show_preview(view)
+
+    def cmd_show_preview(self, c: api.CommandContext) -> None:
+        """Show the 3D preview next to the editor of this Python tab."""
+        view = self.view_of(c)
+        if view is not None:
+            tab = self.tab(view)
+            if tab.page is None or not tab.page.showing:
+                self.show_preview(view)
+
+    def show_preview(self, view: api.View) -> None:
+        window = self.ctx.window
+        active = window.active_view() if window is not None else None
+        if active is not None and active.id == view.id:
+            self.ctx.commands.execute("view.toggle_preview_layout")
+
+    def on_saved(self, tab: Tab) -> None:
+        if self.settings().run_on_save:
+            self.run(tab)
+
+    def on_text_changed(self, tab: Tab) -> None:
+        if tab.not_cad and tab.view.is_alive and detect_library(tab.view.text()) is not None:
+            tab.not_cad = False
+            self.post_page(tab, {"kind": "not_cad", "on": False})
+
+    def run(self, tab: Tab, *, force: bool = False) -> None:
+        view = tab.view
+        if not view.is_alive:
+            return
+        text = view.text()
+        library = detect_library(text)
+        if library is None:
+            tab.not_cad = True
+            self.post_page(
+                tab,
+                {
+                    "kind": "not_cad",
+                    "on": True,
+                    "message": "This is not a CadQuery / build123d script: it imports "
+                    "neither cadquery nor build123d, so it is not run.",
+                },
+            )
+            if force:
+                self.status("CAD: not a CadQuery / build123d script (no import of either)")
+            return
+        tab.not_cad = False
+        if tab.running:
+            tab.rerun = True
+            return
+        settings = self.settings()
+        window = self.ctx.window
+        root = window.project_root if window is not None else None
+        path = view.path
+        file = str(path) if path is not None else str((root or Path.home()) / "untitled.py")
+        if root is None:
+            root = path.parent if path is not None else Path.home()
+        tab.token += 1
+        token = tab.token
+        tab.running, tab.rerun = True, False
+        tab.run_text, tab.run_file, tab.run_started = text, file, time.monotonic()
+        tab.state.begin()
+        self.ctx.set_context(RUNNING_KEY, True, view=view)
+        self.post_page(tab, tab.state.page_status(f"Running {tab.title}…"))
+        self.log(tab, "info", f"Run {tab.title} ({library})")
+        self.focus_tab(tab)
+        backend = self.backend(tab)
+
+        def progress(value: Any) -> None:
+            if token == tab.token:
+                line = tab.state.progress(value)
+                if line is not None:
+                    self.log_lines(tab, [line])
+
+        self.ctx.run_async(
+            backend.request(
+                "run",
+                {
+                    "file": file,
+                    "text": text,
+                    "root": str(root),
+                    "settings": settings.run_settings(),
+                },
+                timeout=settings.run_timeout or None,
+                on_progress=progress,
+            ),
+            on_done=lambda result: self.finished(tab, token, result),
+            on_error=lambda e: self.run_failed(tab, token, e),
+        )
+
+    def _end_run(self, tab: Tab) -> None:
+        tab.running = False
+        if tab.view.is_alive:
+            self.ctx.set_context(RUNNING_KEY, None, view=tab.view)
+
+    def finished(self, tab: Tab, token: int, result: Any) -> None:
+        if token != tab.token:
+            return
+        self._end_run(tab)
+        settings = self.settings()
+        first = tab.state.runs == 0
+        lines = tab.state.apply(
+            result,
+            preserve=settings.preserve_properties,
+            clear_before=settings.clear_before_run,
+        )
+        self.log_lines(tab, lines)
+        took = _duration(tab.state.duration_ms, tab.run_started)
+        state = tab.state
+        if state.status == "ok":
+            names = [str(o.get("name", "")) for o in state.objects if not o.get("parent")]
+            text = (
+                f"{len(names)} object{'s' if len(names) != 1 else ''}: {summarize_names(names)}"
+                if names
+                else "nothing shown (call show_object)"
+            )
+            self.log(tab, "info", f"Done in {took}: {text}")
+            self.status(f"CAD: {tab.title} — {text} ({took})")
+            self.post_page(tab, state.page_status(text))
+            if tab.page is not None and not self.post_page(
+                tab, state.page_model(fit=first or settings.fit_automatically)
+            ):
+                self.log(tab, "error", "The model is too large for the preview page")
+        else:
+            summary = error_summary(state.error)
+            self.log(tab, "error", summary)
+            self.status(f"CAD: {summary}")
+            self.post_page(tab, state.page_status(summary))
+        self.mark_error(tab)
+        self.refresh_panes(tab)
+        if tab.rerun:
+            tab.rerun = False
+            self.run(tab)
+
+    def run_failed(self, tab: Tab, token: int, e: BaseException) -> None:
+        if token != tab.token:
+            return
+        self._end_run(tab)
+        cancelled = isinstance(e, api.BackendError) and e.code in (
+            REQUEST_CANCELLED,
+            BACKEND_STOPPED,
+        )
+        if isinstance(e, TimeoutError):
+            text = f"The script ran longer than {self.settings().run_timeout:g} s: stopped"
+            self.restart_backend(tab)
+            cancelled = True
+        else:
+            text = f"Run failed: {self.describe_error(e)}"
+        tab.state.failed(text, cancelled=cancelled)
+        self.log(tab, "warning" if cancelled else "error", text)
+        self.status(f"CAD: {text}")
+        self.post_page(tab, tab.state.page_status(text))
+        if tab.view.is_alive:
+            tab.view.clear_decorations(ERROR_KEY)
+        self.refresh_panes(tab)
+        if tab.rerun and not cancelled:
+            tab.rerun = False
+            self.run(tab)
+
+    def restart_backend(self, tab: Tab) -> None:
+        backend = tab.backend
+        if backend is not None:
+            backend.cancel_all()
+            self.ctx.run_async(_quiet(backend.stop()))
+
+    def mark_error(self, tab: Tab) -> None:
+        view = tab.view
+        if not view.is_alive:
+            return
+        view.clear_decorations(ERROR_KEY)
+        state = tab.state
+        if state.status != "error" or state.error is None:
+            return
+        frame = error_frame(state.error, tab.run_file)
+        if frame is None or view.text() != tab.run_text:
+            return  # elsewhere, or edited meanwhile: the line may no longer fit
+        line = int(frame["line"])
+        spot = line_offsets(tab.run_text, line)
+        if spot is None:
+            return
+        view.highlight(ERROR_KEY, [api.Region(*spot)], style="squiggle", color="#e05252")
+        view.annotate(ERROR_KEY, line - 1, error_summary(state.error))
+
+    def refresh_panes(self, tab: Tab) -> None:
+        if tab is not self.current:
+            return
+        for pane in ("objects", "variables", "console", "inspector"):
+            self.snapshot(pane)
+        self.post_pane("log", {"kind": "problems", "problems": tab.state.problems()})
+
+    # -- cancel -----------------------------------------------------------------------------------
+    def cmd_cancel(self, c: api.CommandContext) -> None:
+        """Stop the running script: its request is cancelled and the CAD backend restarted
+        (the warm state of the project's runs is lost; the next run starts fresh)."""
+        tab = self.tab_of(c)
+        if tab is None:
+            return
+        if not tab.running:
+            self.status("CAD: no script is running in this tab")
+            return
+        tab.token += 1
+        tab.rerun = False
+        self._end_run(tab)
+        tab.state.failed("Cancelled: the CAD backend was restarted", cancelled=True)
+        self.log(tab, "warning", "Cancelled: the CAD backend was restarted")
+        self.post_page(tab, tab.state.page_status("Cancelled"))
+        self.restart_backend(tab)
+        self.refresh_panes(tab)
+
+    # == the 3D page ============================================================================
+    def viewer_message(self, tab: Tab, msg: dict[str, Any]) -> None:
+        kind = msg.get("kind")
+        if kind == "hello":
+            tab.page_info = dict(msg)
+            if msg.get("webgl2") is False:
+                self.log(tab, "error", "The 3D preview needs WebGL 2, which this web view lacks")
+            self.replay(tab)
+        elif kind == "rendered":
+            tab.rendered = dict(msg)
+            if msg.get("error"):
+                self.log(tab, "error", f"The viewer could not show the model: {msg['error']}")
+        elif kind == "pick":
+            self.on_pick(tab, msg)
+        elif kind == "selection":
+            self.on_selection(tab, msg)
+        elif kind == "measure":
+            self.on_measure(tab, msg)
+        elif kind == "insert":
+            self.insert_code(tab, str(msg.get("code") or ""))
+        elif kind == "copied":
+            self.status(f"CAD: copied {msg.get('code', '')}")
+        elif kind == "screenshot":
+            self.screenshot_taken(msg)
+        elif kind == "run":
+            self.run(tab, force=True)
+        elif kind == "cancel":
+            self.ctx.commands.execute("cad.cancel")
+        elif kind == "probe":
+            tab.probe = dict(msg)
+        elif kind == "page_error":
+            self.ctx.log.warning(f"CAD preview page: {msg.get('message')}")
+
+    def replay(self, tab: Tab) -> None:
+        """A (re)loaded page gets the configuration and the last result; the first page of
+        a tab starts its first run."""
+        settings = self.settings()
+        self.post_page(tab, {"kind": "config", "config": settings.viewer_config()})
+        if tab.state.model is not None:
+            self.post_page(tab, tab.state.page_model(fit=False))
+        if tab.running:
+            self.post_page(tab, tab.state.page_status(f"Running {tab.title}…"))
+        elif tab.state.status != "idle":
+            summary = error_summary(tab.state.error) if tab.state.error else tab.state.message
+            self.post_page(tab, tab.state.page_status(summary))
+        if tab.state.runs == 0 and not tab.running and tab.state.status == "idle":
+            self.run(tab)
+
+    def on_pick(self, tab: Tab, msg: dict[str, Any]) -> None:
+        path = msg.get("path")
+        if not isinstance(path, str):
+            return
+        self.select_object(tab, path, jump=True)
+        component = msg.get("component")
+        if msg.get("object") or not isinstance(component, str) or component == path:
+            return
+        self.pick(tab, [{"path": path, "component": component}], msg.get("point"))
+
+    def on_selection(self, tab: Tab, msg: dict[str, Any]) -> None:
+        picks = _picks(msg.get("picks"))
+        if not picks:
+            self.post_page(tab, {"kind": "pick_info", "picks": [], "info": None})
+            return
+        self.pick(tab, picks, None)
+
+    def pick(self, tab: Tab, picks: list[dict[str, str]], point: Any) -> None:
+        state = tab.state
+        run = state.run
+        self.post_page(tab, {"kind": "pick_info", "picks": picks, "pending": True})
+
+        def done(info: Any) -> None:
+            if state.run == run:
+                self.post_page(
+                    tab, {"kind": "pick_info", "picks": picks, "info": info, "point": point}
+                )
+
+        def failed(e: BaseException) -> None:
+            self.post_page(
+                tab, {"kind": "pick_info", "picks": picks, "error": self.describe_error(e)}
+            )
+
+        self.request(tab, "pick", {"run": run, "picks": picks}, done, failed)
+
+    def on_measure(self, tab: Tab, msg: dict[str, Any]) -> None:
+        picks = _picks(msg.get("picks"))
+        if not picks or len(picks) > 2:
+            return
+        run = tab.state.run
+        base = {
+            "kind": "measure_result",
+            "tool": msg.get("tool"),
+            "seq": msg.get("seq"),
+            "picks": picks,
+            "center": bool(msg.get("center")),
+        }
+
+        def done(result: Any) -> None:
+            self.post_page(tab, {**base, "result": result})
+
+        def failed(e: BaseException) -> None:
+            self.post_page(tab, {**base, "error": self.describe_error(e)})
+
+        self.request(tab, "measure", {"run": run, "picks": picks}, done, failed)
+
+    def insert_code(self, tab: Tab, code: str) -> None:
+        view = tab.view
+        if not code or not view.is_alive:
+            return
+        sels = view.selections()
+        sel = sels[0] if sels else api.Region(0, 0)
+        with view.edit():
+            view.replace(sel, code)
+        end = sel.begin + len(code)
+        view.set_selections([api.Region(end, end)])
+        self.status(f"CAD: inserted {code}")
+
+    def select_object(self, tab: Tab, path: str, *, jump: bool) -> None:
+        obj = tab.state.find(path)
+        if obj is None:
+            return
+        tab.state.selected = path
+        if tab is self.current:
+            self.post_pane("objects", {"kind": "selected", "path": path})
+        if jump:
+            self.jump_to(tab, obj)
+
+    def jump_to(self, tab: Tab, obj: dict[str, Any]) -> None:
+        line = obj.get("line")
+        file = obj.get("file")
+        if not isinstance(line, int) or line < 1:
+            return
+        view = tab.view
+        if view.is_alive and (not file or same_file(str(file), tab.run_file)):
+            if line > view.line_count():
+                return
+            region = view.line_region(line - 1)
+            view.set_selections([api.Region(region.begin, region.begin)])
+            view.scroll_to_line(line - 1, at="center")
+            view.mark_lines(OBJECT_KEY, [line - 1])
+            return
+        window = self.ctx.window
+        if window is not None and file:
+            window.open_file(str(file), line=line - 1)
+
+    # -- screenshots ----------------------------------------------------------------------------
+    def cmd_screenshot(self, c: api.CommandContext) -> None:
+        """Save a PNG of the 3D preview (a dialog asks where; next to the script by default)."""
+        tab = self.tab_of(c)
+        window = self.ctx.window
+        if tab is None or window is None:
+            return
+        if tab.page is None or tab.state.model is None:
+            self.status("CAD: nothing to take a picture of — show the 3D preview first")
+            return
+        root = window.project_root
+        dialog = window.web_dialog(
+            "web/save.html",
+            title="Save Screenshot",
+            size=(560, 230),
+            data={"mode": "screenshot", "path": str(default_path(tab.view.path, root, "png"))},
+        )
+
+        def chosen(result: Any) -> None:
+            if not isinstance(result, dict) or not result.get("path"):
+                return
+            folder = default_path(tab.view.path, root, "png").parent
+            path = resolve_path(str(result["path"]), folder, "png")
+            sid = next(self._ids)
+            self.screenshots[sid] = (tab, path)
+            self.post_page(tab, {"kind": "screenshot", "id": sid})
+
+        dialog.then(chosen)
+
+    def screenshot_taken(self, msg: dict[str, Any]) -> None:
+        sid = msg.get("id")
+        entry = self.screenshots.pop(sid, None) if isinstance(sid, int) else None
+        if entry is None:
+            return
+        tab, path = entry
+        if msg.get("error"):
+            self.log(tab, "error", f"Screenshot failed: {msg['error']}")
+            return
+        try:
+            data = png_bytes(msg.get("data_url"))
+        except ValueError as e:
+            self.log(tab, "error", f"Screenshot failed: {e}")
+            return
+
+        def done(p: Path) -> None:
+            self.log(tab, "info", f"Screenshot saved to {p}")
+            self.status(f"CAD: screenshot saved to {p.name}")
+
+        self.ctx.run_async(
+            lambda: write_file(path, data),
+            on_done=done,
+            on_error=lambda e: self.log(tab, "error", f"Screenshot not saved: {e}"),
+        )
+
+    # -- export ------------------------------------------------------------------------------------
+    def cmd_export(self, c: api.CommandContext, paths: list[str] | None = None) -> None:
+        """Export the shown objects (or the ones selected in the Objects pane) to STEP, STL,
+        3MF, BREP, glTF, SVG or DXF — a dialog asks for the format and the file."""
+        tab = self.tab_of(c)
+        if tab is not None:
+            self.export(tab, paths)
+
+    def export(self, tab: Tab, paths: list[str] | None) -> None:
+        window = self.ctx.window
+        state = tab.state
+        if window is None:
+            return
+        if state.run is None or not state.objects:
+            self.status("CAD: nothing to export — run the script first")
+            return
+        known = {str(o.get("path")) for o in state.objects}
+        chosen_paths = [p for p in paths or [] if p in known] or [
+            str(o.get("path"))
+            for o in state.objects
+            if not o.get("parent") and str(o.get("path")) not in state.removed
+        ]
+        names = [str((state.find(p) or {}).get("name") or p) for p in chosen_paths]
+        root = window.project_root
+        dialog = window.web_dialog(
+            "web/save.html",
+            title="Export",
+            size=(600, 340),
+            data={
+                "mode": "export",
+                "formats": [
+                    {"id": f, "label": FORMAT_LABELS[f], "suffix": s} for f, s in FORMATS.items()
+                ],
+                "format": "step",
+                "path": str(default_path(tab.view.path, root, "step", names)),
+                "names": names,
+            },
+        )
+
+        def chosen(result: Any) -> None:
+            if not isinstance(result, dict) or not result.get("path"):
+                return
+            fmt = str(result.get("format")) if result.get("format") in FORMATS else "step"
+            folder = default_path(tab.view.path, root, fmt).parent
+            file = resolve_path(str(result["path"]), folder, fmt)
+            options = result.get("options") if isinstance(result.get("options"), dict) else {}
+            self.log(tab, "info", f"Exporting {summarize_names(names)} to {file}…")
+
+            def done(out: Any) -> None:
+                target = out.get("file") if isinstance(out, dict) else None
+                self.log(tab, "info", f"Exported to {target or file}")
+                self.status(f"CAD: exported to {Path(str(target or file)).name}")
+
+            def failed(e: BaseException) -> None:
+                self.log(tab, "error", f"Export failed: {self.describe_error(e)}")
+                self.status(f"CAD: export failed — {self.describe_error(e)}")
+
+            self.request(
+                tab,
+                "export",
+                {
+                    "run": state.run,
+                    "paths": chosen_paths,
+                    "format": fmt,
+                    "file": str(file),
+                    "options": options,
+                },
+                done,
+                failed,
+                timeout=None,
+            )
+
+        dialog.then(chosen)
+
+    # == panes ==================================================================================
+    def pane_message(self, pane: str, msg: Any) -> None:
+        if not isinstance(msg, dict):
+            return
+        if msg.get("kind") == "hello":
+            self.snapshot(pane)
+            return
+        tab = self.current
+        if tab is None or not tab.view.is_alive:
+            return
+        handler = getattr(self, f"on_{pane}_message", None)
+        if handler is not None:
+            handler(tab, msg)
+
+    # -- Objects -
+    def on_objects_message(self, tab: Tab, msg: dict[str, Any]) -> None:
+        kind = msg.get("kind")
+        path = msg.get("path") if isinstance(msg.get("path"), str) else None
+        state = tab.state
+        if kind == "select" and path is not None:
+            self.select_object(tab, path, jump=bool(msg.get("jump", True)))
+            self.post_page(tab, {"kind": "highlight", "paths": [path]})
+            return
+        if kind == "style" and path is not None:
+            if not state.set_style(path, msg.get("style")):
+                return
+        elif kind == "only" and path is not None:
+            state.only(path)
+        elif kind == "show_all":
+            state.show_all()
+        elif kind == "override":
+            mode = msg.get("mode")
+            state.override = mode if mode in ("shaded", "wireframe", "transparent") else None
+        elif kind == "clear":
+            state.clear(path)
+        elif kind == "export":
+            paths = msg.get("paths")
+            self.export(
+                tab, [p for p in paths if isinstance(p, str)] if isinstance(paths, list) else None
+            )
+            return
+        elif kind == "action" and msg.get("action") in (
+            "toggle_axes",
+            "toggle_axes0",
+            "toggle_grid",
+            "fit",
+        ):
+            self.post_page(tab, {"kind": "action", "action": msg["action"]})
+            return
+        else:
+            return
+        self.restyle(tab)
+
+    def restyle(self, tab: Tab) -> None:
+        state = tab.state
+        self.post_page(
+            tab,
+            {
+                "kind": "styles",
+                "styles": dict(state.styles),
+                "override": state.override,
+                "removed": sorted(state.removed),
+            },
+        )
+        if tab is self.current:
+            self.snapshot("objects")
+
+    # -- Variables ------------------------------------------------------------------------------
+    def on_variables_message(self, tab: Tab, msg: dict[str, Any]) -> None:
+        name = msg.get("name")
+        if not isinstance(name, str) or not name.isidentifier():
+            return
+        if msg.get("kind") == "show":
+            self.console(tab, f"show_object({name}, name={name!r})", echo=True)
+        elif msg.get("kind") == "inspect":
+            self.inspect(tab, name)
+
+    # -- Console --------------------------------------------------------------------------------
+    def on_console_message(self, tab: Tab, msg: dict[str, Any]) -> None:
+        if msg.get("kind") == "exec":
+            self.console(tab, str(msg.get("source", "")))
+        elif msg.get("kind") == "complete":
+            self.complete(tab, msg)
+
+    def console(self, tab: Tab, source: str, *, echo: bool = False) -> None:
+        if tab.state.run is None:
+            self.post_pane(
+                "console",
+                {
+                    "kind": "output",
+                    "source": source,
+                    "error": True,
+                    "output": "Run the script first (CAD: Run).",
+                },
+            )
+            return
+        if echo:
+            self.post_pane("console", {"kind": "echo", "source": source})
+
+        def done(out: Any) -> None:
+            out = out if isinstance(out, dict) else {}
+            self.post_pane(
+                "console",
+                {
+                    "kind": "output",
+                    "source": source,
+                    "output": str(out.get("output") or ""),
+                    "more": bool(out.get("more")),
+                },
+            )
+            if out.get("changed"):
+                self.reload_objects(tab)
+
+        def failed(e: BaseException) -> None:
+            self.post_pane(
+                "console",
+                {
+                    "kind": "output",
+                    "source": source,
+                    "error": True,
+                    "output": self.describe_error(e),
+                },
+            )
+
+        self.request(tab, "console", {"source": source}, done, failed, timeout=CONSOLE_TIMEOUT_S)
+
+    def complete(self, tab: Tab, msg: dict[str, Any]) -> None:
+        source = str(msg.get("source", ""))
+        cursor = msg.get("cursor")
+        cursor = cursor if isinstance(cursor, int) else len(source)
+        rid = msg.get("id")
+
+        def done(out: Any) -> None:
+            items = out.get("items") if isinstance(out, dict) else None
+            self.post_pane(
+                "console",
+                {"kind": "completions", "id": rid, "items": [str(i) for i in items or []][:200]},
+            )
+
+        def failed(_e: BaseException) -> None:
+            self.post_pane("console", {"kind": "completions", "id": rid, "items": []})
+
+        self.request(
+            tab, "complete", {"source": source, "cursor": cursor}, done, failed, timeout=10.0
+        )
+
+    def reload_objects(self, tab: Tab) -> None:
+        def done(out: Any) -> None:
+            tab.state.replace_objects(out)
+            self.post_page(tab, tab.state.page_model(fit=False))
+            if tab is self.current:
+                self.snapshot("objects")
+
+        self.request(tab, "objects", {"run": tab.state.run}, done)
+
+    # -- Inspector ------------------------------------------------------------------------------
+    def on_inspector_message(self, tab: Tab, msg: dict[str, Any]) -> None:
+        kind = msg.get("kind")
+        if kind == "inspect" and isinstance(msg.get("variable"), str):
+            self.inspect(tab, msg["variable"].strip())
+        elif kind == "inspect_caret":
+            self.inspect_at_caret(tab)
+        elif kind == "highlight":
+            paths = [p for p in msg.get("paths") or [] if isinstance(p, str)]
+            self.post_page(tab, {"kind": "highlight", "paths": paths})
+        elif kind == "clear":
+            self.post_page(tab, {"kind": "overlay", "model": None})
+            self.post_page(tab, {"kind": "highlight", "paths": []})
+
+    def cmd_inspect_at_caret(self, c: api.CommandContext) -> None:
+        """Inspect the variable at the caret (a CadQuery Workplane's stack, a build123d
+        ShapeList or builder) in the Inspector pane."""
+        tab = self.tab_of(c)
+        if tab is not None:
+            self.inspect_at_caret(tab)
+
+    def inspect_at_caret(self, tab: Tab) -> None:
+        view = tab.view
+        sels = view.selections()
+        pos = sels[0].b if sels else 0
+        name = identifier_at(view.text(), pos)
+        if name is None:
+            self.status("CAD: no variable at the caret")
+            return
+        self.inspect(tab, name)
+
+    def inspect(self, tab: Tab, variable: str) -> None:
+        if not variable:
+            return
+        surface = self.panes.get("inspector")
+        if surface is not None and not surface.visible:
+            self.ctx.commands.execute("plugins.toggle_pane", {"pane": f"{NAME}.inspector"})
+        if tab.state.run is None:
+            self.post_pane(
+                "inspector",
+                {
+                    "kind": "frames",
+                    "variable": variable,
+                    "frames": [],
+                    "error": "Run the script first (CAD: Run).",
+                },
+            )
+            return
+        self.post_pane("inspector", {"kind": "frames", "variable": variable, "pending": True})
+
+        def done(out: Any) -> None:
+            out = out if isinstance(out, dict) else {}
+            frames = out.get("frames") if isinstance(out.get("frames"), list) else []
+            self.post_pane("inspector", {"kind": "frames", "variable": variable, "frames": frames})
+            self.post_page(tab, {"kind": "overlay", "model": out.get("model")})
+
+        def failed(e: BaseException) -> None:
+            self.post_pane(
+                "inspector",
+                {
+                    "kind": "frames",
+                    "variable": variable,
+                    "frames": [],
+                    "error": self.describe_error(e),
+                },
+            )
+
+        self.request(tab, "inspect", {"run": tab.state.run, "variable": variable}, done, failed)
+
+    # -- Log --------------------------------------------------------------------------------------
+    def on_log_message(self, tab: Tab, msg: dict[str, Any]) -> None:
+        kind = msg.get("kind")
+        if kind == "clear":
+            tab.state.log.clear()
+            self.snapshot("log")
+        elif kind == "open":
+            file, line = msg.get("file"), msg.get("line")
+            if not isinstance(file, str) or not file:
+                return
+            line0 = line - 1 if isinstance(line, int) and line >= 1 else None
+            view = tab.view
+            if same_file(file, tab.run_file) and view.is_alive and line0 is not None:
+                region = view.line_region(min(line0, view.line_count() - 1))
+                view.set_selections([api.Region(region.begin, region.begin)])
+                view.scroll_to_line(line0, at="center")
+                return
+            window = self.ctx.window
+            if window is not None:
+                window.open_file(file, line=line0)
+
+    # == other commands ===========================================================================
+    def _view_command(self, cid: str) -> Callable[[api.CommandContext], None]:
+        action = VIEW_ACTIONS[cid]
+
+        def command(c: api.CommandContext) -> None:
+            tab = self.tab_of(c)
+            if tab is not None and not self.post_page(tab, {"kind": "action", "action": action}):
+                self.status("CAD: show the 3D preview first (CAD: Show 3D Preview)")
+
+        command.__doc__ = f"The 3D preview: {action.replace('_', ' ')}."
+        return command
+
+    def _mode_command(self, cid: str) -> Callable[[api.CommandContext], None]:
+        mode = MODE_COMMANDS[cid]
+
+        def command(c: api.CommandContext) -> None:
+            tab = self.tab_of(c)
+            if tab is not None:
+                tab.state.override = mode
+                self.restyle(tab)
+
+        command.__doc__ = (
+            f"Show every object {mode} in the 3D preview."
+            if mode
+            else "Show every object in its own display mode (Objects pane)."
+        )
+        return command
+
+    def _pane_command(self, pane: str) -> Callable[[api.CommandContext], None]:
+        def command(c: api.CommandContext) -> None:
+            self.ctx.commands.execute("plugins.toggle_pane", {"pane": f"{NAME}.{pane}"})
+
+        command.__doc__ = f"Show or hide the {PANE_TITLES[pane]} pane."
+        return command
+
+    def cmd_clear(self, c: api.CommandContext) -> None:
+        """Clear the 3D preview of this tab (every object, until the next run)."""
+        tab = self.tab_of(c)
+        if tab is not None:
+            tab.state.clear()
+            self.restyle(tab)
+
+    def cmd_new_script(self, c: api.CommandContext, library: str | None = None) -> None:
+        """Open a new tab with a small CadQuery or build123d script to start from."""
+        window = c.window or self.ctx.window
+        if window is None:
+            return
+
+        def open_for(lib: str) -> None:
+            view = window.new_file(TEMPLATES[lib], title=f"{lib}_part.py", syntax=SYNTAX)
+            self.tab(view)
+
+        if library in TEMPLATES:
+            open_for(library)
+            return
+        window.quick_panel(
+            [
+                api.QuickItem("CadQuery", "import cadquery as cq", "cadquery"),
+                api.QuickItem("build123d", "from build123d import *", "build123d"),
+            ],
+            lambda item: open_for(str(item.payload)),
+            placeholder="New CAD script for…",
+        )
+
+
+def _picks(raw: Any) -> list[dict[str, str]]:
+    out = []
+    for p in raw if isinstance(raw, list) else []:
+        if isinstance(p, dict) and isinstance(p.get("path"), str):
+            component = p.get("component")
+            out.append(
+                {
+                    "path": p["path"],
+                    "component": component if isinstance(component, str) else p["path"],
+                }
+            )
+    return out
+
+
+def _duration(ms: Any, started: float) -> str:
+    seconds = ms / 1000 if isinstance(ms, int | float) else time.monotonic() - started
+    return f"{seconds * 1000:.0f} ms" if seconds < 1 else f"{seconds:.1f} s"
+
+
+async def _quiet(coro: Any) -> None:
+    with contextlib.suppress(Exception):
+        await coro
+
+
+PLUGIN: CadPreview | None = None
 
 
 def activate(ctx: api.PluginContext) -> None:
-    """Register the preview provider, panes and commands (filled in by the 0.1.0 work)."""
+    global PLUGIN
+    PLUGIN = CadPreview(ctx)
+    PLUGIN.activate()
+
+
+def deactivate() -> None:
+    global PLUGIN
+    PLUGIN = None

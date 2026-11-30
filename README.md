@@ -17,6 +17,7 @@ with tags `<plugin>/vX.Y.Z`.
 | **isort** | [`isort_format`](isort_format/README.md) | Sorts the imports of Python files with the project's isort, by command or **on save** (before black) | [mstaniszczak](https://github.com/mstaniszczak) | `isort_format/v0.2.0` |
 | **Vim** | [`vim`](vim/README.md) | Vim emulation: modes, motions, operators, text objects, registers, visual block, search, Ex commands, marks, macros | [pstankiewicz](https://github.com/pstankiewicz) | `vim/v0.3.0` |
 | **SQL Client** | [`sql_client`](sql_client/README.md) | PostgreSQL, MySQL / MariaDB and SQLite from `.sql` files and consoles: results below the editor (paging, CSV), a connection toolbar, read-only connections, a confirmation before risky statements; needs editor 0.4.0 | [mstaniszczak](https://github.com/mstaniszczak) | `sql_client/v0.1.0` |
+| **OCP CAD Preview** | [`ocp_cad_preview`](ocp_cad_preview/README.md) | A live 3D preview for CadQuery and build123d scripts: objects, inspector, variables, console, log, selector hints for picked faces / edges, exact measurements, export; runs in the project's environment; needs editor 0.4.0 | [mstaniszczak](https://github.com/mstaniszczak) | not released yet |
 
 The formatters run the **project's** tool as an external process (the project interpreter, its
 `.venv`, `PATH`, or `uvx`), so the project's tool version and configuration apply. They
