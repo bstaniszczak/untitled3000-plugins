@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>CAD Preview</title>
+  <link rel="stylesheet" href="vendor/three-cad-viewer/three-cad-viewer.css">
+  <link rel="stylesheet" href="viewer.css">
+  <script type="module" src="viewer.js"></script>
+</head>
+<body>
+  <div id="stage">
+    <div id="cad"></div>
+    <div id="notice" hidden>
+      <div class="notice-title" id="notice-title"></div>
+      <div class="notice-text" id="notice-text"></div>
+    </div>
+    <aside id="info" hidden>
+      <header>
+        <span id="info-title">Pick</span>
+        <button type="button" id="info-close" title="Close">×</button>
+      </header>
+      <div id="info-body"></div>
+    </aside>
+  </div>
+  <footer id="statusbar">
+    <span id="state" class="dot"></span>
+    <span id="status">Waiting for the first run…</span>
+    <span class="spacer"></span>
+    <button type="button" id="run" title="Run the script (CAD: Run)">Run</button>
+    <button type="button" id="cancel" title="Stop the running script (CAD: Cancel)" hidden>Cancel</button>
+  </footer>
+</body>
+</html>

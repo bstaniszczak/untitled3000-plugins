@@ -1,0 +1,164 @@
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--u3k-panel-bg, var(--u3k-bg, #fff));
+  color: var(--u3k-panel-fg, var(--u3k-fg, #222));
+  font-family: var(--u3k-font, system-ui, sans-serif);
+  font-size: var(--u3k-font-size, 13px);
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.bar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--u3k-border, #ddd);
+}
+
+.bar .title {
+  font-weight: 600;
+  margin-right: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.main {
+  flex: 1 1 auto;
+  overflow: auto;
+  min-height: 0;
+}
+
+button, select, input {
+  font: inherit;
+  color: var(--u3k-input-fg, inherit);
+  background: var(--u3k-input-bg, #fff);
+  border: 1px solid var(--u3k-border, #bbb);
+  border-radius: 3px;
+}
+
+button {
+  padding: 0 7px;
+  cursor: pointer;
+}
+
+button:hover {
+  background: var(--u3k-hover, #eee);
+}
+
+button.small {
+  padding: 0 4px;
+  font-size: 11px;
+}
+
+input[type="text"] {
+  padding: 1px 4px;
+}
+
+input[type="color"] {
+  width: 22px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  background: none;
+}
+
+input[type="range"] {
+  width: 60px;
+  padding: 0;
+  border: none;
+  background: none;
+}
+
+.empty {
+  padding: 10px;
+  color: var(--u3k-muted, #888);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  cursor: default;
+  white-space: nowrap;
+}
+
+.row:hover {
+  background: var(--u3k-hover, #f0f0f0);
+}
+
+.row.selected {
+  background: var(--u3k-selection, #cde);
+}
+
+.row .name {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row .kind,
+.muted {
+  color: var(--u3k-muted, #888);
+}
+
+.row .stale {
+  font-style: italic;
+}
+
+.mono {
+  font-family: var(--u3k-mono, monospace);
+  font-size: var(--u3k-mono-size, 12px);
+}
+
+.err {
+  color: var(--u3k-error, #e05252);
+}
+
+.warn {
+  color: var(--u3k-warning, #b7791f);
+}
+
+.tabs {
+  display: flex;
+  gap: 2px;
+}
+
+.tabs button.on {
+  background: var(--u3k-selection, #cde);
+}
+
+table.grid {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+table.grid th,
+table.grid td {
+  text-align: left;
+  padding: 1px 6px;
+  border-bottom: 1px solid var(--u3k-border, #eee);
+  vertical-align: top;
+}
+
+table.grid th {
+  font-weight: 600;
+  position: sticky;
+  top: 0;
+  background: var(--u3k-panel-bg, #fafafa);
+}
+
+a.link {
+  color: var(--u3k-accent, #2563eb);
+  cursor: pointer;
+  text-decoration: underline;
+}

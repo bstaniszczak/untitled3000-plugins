@@ -11,5 +11,214 @@
   "backends": {
     "main": { "module": "backend.server", "envs": ["project"] }
   },
-  "contributes": {}
+  "contributes": {
+    "commands": [
+      {
+        "id": "cad.run",
+        "title": "CAD: Run",
+        "description": "Run this tab's CadQuery / build123d script in the project's Python environment (unsaved changes too) and show what it shows in the 3D preview. A script also runs when it is saved (ocp_cad_preview.run_on_save)."
+      },
+      {
+        "id": "cad.cancel",
+        "title": "CAD: Cancel",
+        "description": "Stop the script running in this tab: the request is cancelled and the CAD backend restarted (the next run starts fresh, the shown model stays)."
+      },
+      {
+        "id": "cad.show_preview",
+        "title": "CAD: Show 3D Preview",
+        "description": "Show the 3D preview next to the editor of this Python tab (View: Toggle Preview switches between them)."
+      },
+      {
+        "id": "cad.export",
+        "title": "CAD: Export…",
+        "description": "Export the shown objects (or those selected in the Objects pane) to STEP, STL, 3MF, BREP, glTF, SVG or DXF; a dialog asks for the format and the file (next to the script by default)."
+      },
+      {
+        "id": "cad.screenshot",
+        "title": "CAD: Save Screenshot…",
+        "description": "Save a PNG of the 3D preview as it is shown; a dialog asks for the file (next to the script by default)."
+      },
+      {
+        "id": "cad.inspect_at_caret",
+        "title": "CAD: Inspect Variable at Caret",
+        "description": "Show the variable at the caret in the Inspector pane: a CadQuery Workplane's stack (each step's objects and plane) or a build123d ShapeList / builder; a click on an entry highlights it in 3D."
+      },
+      {
+        "id": "cad.clear",
+        "title": "CAD: Clear Preview",
+        "description": "Remove every object from this tab's 3D preview until the next run."
+      },
+      {
+        "id": "cad.new_script",
+        "title": "CAD: New Script…",
+        "description": "Open a new tab with a small CadQuery or build123d script to start from."
+      },
+      {
+        "id": "cad.view_fit",
+        "title": "CAD: Fit View",
+        "description": "Zoom the 3D preview so that every shown object fits."
+      },
+      {
+        "id": "cad.view_reset",
+        "title": "CAD: Reset View",
+        "description": "Back to the 3D preview's initial camera."
+      },
+      { "id": "cad.view_iso", "title": "CAD: View Isometric", "description": "Look at the model from the isometric direction." },
+      { "id": "cad.view_top", "title": "CAD: View Top", "description": "Look at the model from the top (+Z)." },
+      { "id": "cad.view_bottom", "title": "CAD: View Bottom", "description": "Look at the model from the bottom (−Z)." },
+      { "id": "cad.view_front", "title": "CAD: View Front", "description": "Look at the model from the front (−Y)." },
+      { "id": "cad.view_back", "title": "CAD: View Back", "description": "Look at the model from the back (+Y)." },
+      { "id": "cad.view_left", "title": "CAD: View Left", "description": "Look at the model from the left (−X)." },
+      { "id": "cad.view_right", "title": "CAD: View Right", "description": "Look at the model from the right (+X)." },
+      {
+        "id": "cad.mode_shaded",
+        "title": "CAD: Display Shaded",
+        "description": "Show every object shaded with its edges (overrides the per-object modes of the Objects pane)."
+      },
+      {
+        "id": "cad.mode_wireframe",
+        "title": "CAD: Display Wireframe",
+        "description": "Show every object as its edges only (overrides the per-object modes)."
+      },
+      {
+        "id": "cad.mode_transparent",
+        "title": "CAD: Display Transparent",
+        "description": "Show every object transparent (ocp_cad_preview.transparency; overrides the per-object modes)."
+      },
+      {
+        "id": "cad.mode_per_object",
+        "title": "CAD: Display per Object",
+        "description": "Show each object in its own mode again (hidden / wireframe / transparent / shaded, set in the Objects pane)."
+      },
+      {
+        "id": "cad.toggle_projection",
+        "title": "CAD: Toggle Orthographic / Perspective",
+        "description": "Switch the 3D preview's camera between orthographic and perspective projection."
+      },
+      { "id": "cad.toggle_grid", "title": "CAD: Toggle Grid", "description": "Show or hide the grids of the 3D preview." },
+      { "id": "cad.toggle_axes", "title": "CAD: Toggle Axes", "description": "Show or hide the X / Y / Z axes in the 3D preview." },
+      {
+        "id": "cad.toggle_sections",
+        "title": "CAD: Toggle Section Planes",
+        "description": "Show or hide the section (clipping) planes panel of the 3D preview: three planes with sliders, their normals and helpers."
+      },
+      {
+        "id": "cad.tool_distance",
+        "title": "CAD: Measure Distance",
+        "description": "Switch the distance tool on or off: click two faces, edges or vertices; the mesh value shows at once and is replaced by the exact one from the B-rep."
+      },
+      {
+        "id": "cad.tool_properties",
+        "title": "CAD: Measure Properties",
+        "description": "Switch the properties tool on or off: click a face, edge, vertex or solid for its area, length, volume, centre and bounding box (exact, from the B-rep)."
+      },
+      {
+        "id": "cad.tool_select",
+        "title": "CAD: Select Tool",
+        "description": "Switch the select tool on or off: click faces / edges / vertices to collect several; the preview shows their info and selector hints for all of them."
+      },
+      { "id": "cad.toggle_objects", "title": "CAD: Toggle Objects Pane", "description": "Show or hide the Objects pane (the shown objects, their display modes, colours, export)." },
+      { "id": "cad.toggle_inspector", "title": "CAD: Toggle Inspector Pane", "description": "Show or hide the Inspector pane (a Workplane's stack or a ShapeList, highlighted in 3D)." },
+      { "id": "cad.toggle_variables", "title": "CAD: Toggle Variables Pane", "description": "Show or hide the Variables pane (the script's variables after the last run)." },
+      { "id": "cad.toggle_console", "title": "CAD: Toggle Console Pane", "description": "Show or hide the Console pane (Python in the namespace of the last run)." },
+      { "id": "cad.toggle_log", "title": "CAD: Toggle Log Pane", "description": "Show or hide the Log pane (the script's output and log, and the Problems of the last run)." }
+    ],
+    "keymap": [
+      { "keys": ["ctrl+alt+r"], "command": "cad.run", "when": "syntax == 'python'" },
+      { "keys": ["ctrl+alt+k"], "command": "cad.cancel", "when": "ocp_cad_preview.running" }
+    ],
+    "menu": [
+      { "menu": "CAD", "command": "cad.run" },
+      { "menu": "CAD", "command": "cad.cancel" },
+      { "menu": "CAD", "command": "cad.show_preview" },
+      { "menu": "CAD", "command": "cad.new_script" },
+      { "menu": "CAD", "command": "cad.export" },
+      { "menu": "CAD", "command": "cad.screenshot" },
+      { "menu": "CAD", "command": "cad.inspect_at_caret" },
+      { "menu": "CAD", "command": "cad.view_fit" },
+      { "menu": "CAD", "command": "cad.view_iso" },
+      { "menu": "CAD", "command": "cad.toggle_projection" },
+      { "menu": "CAD", "command": "cad.toggle_sections" },
+      { "menu": "CAD", "command": "cad.tool_distance" },
+      { "menu": "CAD", "command": "cad.tool_select" },
+      { "menu": "CAD", "command": "cad.toggle_objects" },
+      { "menu": "CAD", "command": "cad.toggle_inspector" },
+      { "menu": "CAD", "command": "cad.toggle_variables" },
+      { "menu": "CAD", "command": "cad.toggle_console" },
+      { "menu": "CAD", "command": "cad.toggle_log" }
+    ],
+    "panes": [
+      { "id": "objects", "title": "CAD Objects", "entry": "web/objects.html", "placement": "right" },
+      { "id": "inspector", "title": "CAD Inspector", "entry": "web/inspector.html", "placement": "right" },
+      { "id": "variables", "title": "CAD Variables", "entry": "web/variables.html", "placement": "right" },
+      { "id": "console", "title": "CAD Console", "entry": "web/console.html", "placement": "bottom" },
+      { "id": "log", "title": "CAD Log", "entry": "web/log.html", "placement": "bottom" }
+    ],
+    "settings": {
+      "run_on_save": {
+        "default": true,
+        "description": "Run the script each time its tab is saved while its 3D preview is open (CAD: Run runs it any time)"
+      },
+      "run_timeout": {
+        "default": 120,
+        "description": "Seconds a run may take before it is stopped and the CAD backend restarted (0: no limit; CAD: Cancel stops one at once)"
+      },
+      "clear_before_run": {
+        "default": true,
+        "description": "Each run replaces the shown objects; false keeps the objects of earlier runs that the new run does not show again (marked as stale)"
+      },
+      "preserve_properties": {
+        "default": true,
+        "description": "Keep each object's display mode, colour and alpha set in the Objects pane across runs (by object name)"
+      },
+      "fit_automatically": {
+        "default": false,
+        "description": "Fit the view to the model after every run; false keeps the camera across runs (the first run of a tab always fits)"
+      },
+      "default_mode": {
+        "default": "shaded",
+        "description": "How objects are shown at first: \"shaded\", \"wireframe\" or \"transparent\""
+      },
+      "transparency": {
+        "default": 0.5,
+        "description": "Opacity of transparent objects (0.05 to 1)"
+      },
+      "deviation": {
+        "default": 0.3,
+        "description": "Tessellation: how far the mesh may stray from the exact surface, relative to the object's size (ocp_tessellate's deviation; 0.1 is finer but about 4x the data and time, 0.5 coarser)"
+      },
+      "angular_tolerance": {
+        "default": 0.3,
+        "description": "Tessellation: the largest angle between neighbouring mesh facets, in radians (smaller: smoother curves, more data)"
+      },
+      "projection": {
+        "default": "ortho",
+        "description": "The camera of a new preview: \"ortho\" (orthographic) or \"perspective\""
+      },
+      "control": {
+        "default": "orbit",
+        "description": "Mouse rotation: \"orbit\" (turntable, the up axis stays up) or \"trackball\" (free)"
+      },
+      "grid": {
+        "default": false,
+        "description": "Show the XY grid in a new preview"
+      },
+      "axes": {
+        "default": false,
+        "description": "Show the X / Y / Z axes in a new preview"
+      },
+      "edge_color": {
+        "default": "#707070",
+        "description": "Colour of the edges (\"#rrggbb\")"
+      },
+      "default_color": {
+        "default": "#e8b024",
+        "description": "Colour of objects shown without one (\"#rrggbb\")"
+      },
+      "auto_open_panes": {
+        "default": ["objects", "log"],
+        "description": "Panes that open by themselves the first time a CAD preview is shown in an editor session (any of \"objects\", \"inspector\", \"variables\", \"console\", \"log\"; [] for none)"
+      }
+    }
+  }
 }
