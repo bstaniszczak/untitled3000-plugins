@@ -9,8 +9,10 @@ version and its configuration (`pyproject.toml` `[tool.black]`, including
   (`black -q --stdin-filename <file> -`). The file name lets black find the project's
   configuration next to the file.
 - The result is applied as a **minimal edit**: only the changed lines are replaced, all in
-  **one undo step**, and carets and selections move with the text (a caret on a line that
-  was only re-spaced stays next to the same character).
+  **one undo step**, and carets, selections, folds and the scroll position stay where they
+  were.
+- **On save** too, when you switch it on (`black_format.on_save`, see
+  [Format on save](#format-on-save)).
 - It runs **in the background**. If you type while black runs, the result is dropped and
   your text stays as it is. Run the command again.
 - Failures change nothing: a syntax error (black's exit code 123), a timeout, a missing
@@ -30,12 +32,12 @@ Bind it to a key in your keymap, e.g.
 
 Set them in `settings.jsonc` (`"black_format": { "timeout_s": 10 }`). To set them for one
 project, use the `"settings"` object of `.untitled/project.json`:
-`"settings": { "black_format": { "on_save": false } }`.
+`"settings": { "black_format": { "on_save": true } }`.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `black_format.on_save` | `true` | Format before each save. Needs an editor with save participants (see below). |
-| `black_format.timeout_s` | `5` | Seconds black may run. After that it is stopped and nothing changes. |
+| `black_format.on_save` | `false` | Format before each save (after isort). Off by default. See [Format on save](#format-on-save). |
+| `black_format.timeout_s` | `5` | Seconds black may run. After that it is stopped and nothing changes. On save the editor's save budget caps it too. |
 | `black_format.extra_args` | `[]` | Extra arguments, e.g. `["--preview"]`, or one string split like a shell would. |
 | `black_format.tool_path` | `""` | The black to run instead of the lookup: a path (relative to the project), a command, or a list like `["python", "-m", "black"]`. |
 
@@ -68,15 +70,32 @@ Inside the distribution the lookup is `tool_path`, then the project interpreter,
 
 ## Format on save
 
-Formatting on save needs an editor version with **save participants** (plugin API 1.1, a
-planned "before save, wait for the result" hook). With that version the plugin registers
-itself with order 20, after **isort** (order 10), so imports are sorted first and black
-has the last word. The save always happens: if black fails or times out, the file is saved
-as it is and a message tells you why.
+Needs **Untitled 3000 0.3.0** or newer (plugin API 1.1, save participants). It is **off by
+default**; switch it on in `settings.jsonc`:
 
-The current editor (plugin API 1.0) has no such hook, so only the command works there.
-The plugin does not imitate on-save by re-saving after each save, because that would loop
-and fight your edits.
+```jsonc
+"black_format": { "on_save": true }
+```
+
+or for one project in its `.untitled/project.json`:
+`"settings": { "black_format": { "on_save": true } }` (a project can also switch it off).
+
+- The plugin is a save participant with order 20, after **isort** (order 10), so imports
+  are sorted first and black has the last word. The editor's setting `plugins.save_order`
+  can change the order.
+- On save, black runs the same way as the command: the project's black, the buffer through
+  stdin, the project's configuration, WSL projects inside the distribution. The editor
+  applies the result as one undo step that touches only the changed lines, then writes the
+  file. If you type while black runs, the editor drops the result and saves your text.
+- **The save always happens.** A failure (a syntax error, a timeout, no black) leaves the
+  text as it is: the file is saved without black, the status bar says why, and the details
+  go to the Plugins log (**Plugins: Show Log**).
+- Time: `timeout_s` (default 5 s) stops black. The editor's save budget
+  (`plugins.save_budget_ms`, 10 s for all participants of one save, less while closing)
+  applies too.
+
+Editors before 0.3.0 refuse this version (`min_editor_version`); use black_format 0.1.0
+there (its command works).
 
 ## Notes
 
@@ -85,8 +104,6 @@ and fight your edits.
 - A file with a non-UTF-8 coding declaration (`# -*- coding: latin-1 -*-`) is not
   formatted.
 - Line endings follow the file's first line (as black does).
-- Plugin API 1.0 cannot read or restore the scroll position or folds. Replacing only the
-  changed lines is what keeps them in practice.
 
 ## Install
 

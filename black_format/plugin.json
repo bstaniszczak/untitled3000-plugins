@@ -1,11 +1,11 @@
 {
   "name": "black_format",
   "display_name": "Black Formatter",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Format Python files with the project's black (its version and pyproject.toml config), as one undo step that touches only the changed lines.",
   "author": "Marcin Staniszczak",
   "entry": "main:activate",
-  "min_editor_version": "0.2.0",
+  "min_editor_version": "0.3.0",
   "activation": ["on_syntax:python"],
   "contributes": {
     "commands": [

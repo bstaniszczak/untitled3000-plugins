@@ -45,13 +45,24 @@ def test_manifest_matches_the_code(name: str) -> None:
     assert all(s.description for s in manifest.settings)
 
 
+def _semver(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
+
+
 @pytest.mark.parametrize("name", PLUGINS)
 def test_docs_and_version(name: str) -> None:
     folder = REPO / name
     data = json.loads((folder / "plugin.json").read_text(encoding="utf-8"))
     changelog = (folder / "CHANGELOG.md").read_text(encoding="utf-8")
-    released = re.findall(r"^## \[(\d+\.\d+\.\d+)\]", changelog, re.MULTILINE)
-    assert released and released[0] == data["version"]
+    sections = re.findall(r"^## \[([^\]]+)\]", changelog, re.MULTILINE)
+    released = [s for s in sections if s != "Unreleased"]
+    assert released and all(re.fullmatch(r"\d+\.\d+\.\d+", s) for s in released)
+    if sections[0] == "Unreleased" and data["version"] != released[0]:
+        # the next release: plugin.json has its version before the changelog is stamped
+        # (tools/release_plugin.py)
+        assert _semver(data["version"]) > _semver(released[0])
+    else:
+        assert released[0] == data["version"]
     readme = (folder / "README.md").read_text(encoding="utf-8")
     for key in ToolSettings.__dataclass_fields__:
         assert f"{name}.{key}" in readme or f"`{key}`" in readme
