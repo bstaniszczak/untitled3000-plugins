@@ -13,8 +13,8 @@ with tags `<plugin>/vX.Y.Z`.
 
 | Plugin | Folder | What it does | Author | Latest |
 |---|---|---|---|---|
-| **Black Formatter** | [`black_format`](black_format/README.md) | Formats Python files with the project's black: the buffer, one undo step, only changed lines | [mstaniszczak](https://github.com/mstaniszczak) | `black_format/v0.1.0` |
-| **isort** | [`isort_format`](isort_format/README.md) | Sorts the imports of Python files with the project's isort, the same way | [mstaniszczak](https://github.com/mstaniszczak) | `isort_format/v0.1.0` |
+| **Black Formatter** | [`black_format`](black_format/README.md) | Formats Python files with the project's black, by command or **on save**: the buffer, one undo step, only changed lines | [mstaniszczak](https://github.com/mstaniszczak) | `black_format/v0.1.0` |
+| **isort** | [`isort_format`](isort_format/README.md) | Sorts the imports of Python files with the project's isort, by command or **on save** (before black) | [mstaniszczak](https://github.com/mstaniszczak) | `isort_format/v0.1.0` |
 | **Vim** | [`vim`](vim/README.md) | Vim emulation: modes, motions, operators, text objects, registers, visual block, search, Ex commands, marks, macros | [pstankiewicz](https://github.com/pstankiewicz) | `vim/v0.1.0` |
 
 The formatters run the **project's** tool as an external process (the project interpreter, its
@@ -22,15 +22,21 @@ The formatters run the **project's** tool as an external process (the project in
 work in WSL projects too, running the tool inside the distribution. The plugin code itself
 uses only the Python standard library and the editor's plugin API (`untitled3000.api`).
 
-Format / sort **on save** needs an editor version with save participants (plugin API 1.1,
-planned). The current editor, with plugin API 1.0, offers the commands **Python: Format
-with black** and **Python: Sort imports (isort)**. Each plugin's README has the details.
+Both offer a command (**Python: Format with black**, **Python: Sort imports (isort)**) and
+**format on save**: with Untitled 3000 0.3.0 (plugin API 1.1, save participants) they run
+before each save of a Python file, isort first, then black, and the editor applies the
+result as one undo step. On save is **off by default**; switch it on per plugin
+(`"black_format": { "on_save": true }`, `"isort_format": { "on_save": true }`) in
+`settings.jsonc`, or for one project in `.untitled/project.json` (`"settings"`). A failure
+(no tool, a syntax error, a timeout) never blocks the save: the file is saved as it is and
+the status bar says why. Version 0.2.0 of the formatters needs editor 0.3.0; on editor
+0.2.x use their 0.1.0 (the commands only). Each plugin's README has the details.
 
 ## Install
 
-### With the next editor version (subfolder install)
+### Untitled 3000 0.3.0 and newer (subfolder install)
 
-The editor's **Plugins: Install from URL…** (`plugins.install_from_url`) will accept a
+The editor's **Plugins: Install from URL…** (`plugins.install_from_url`) accepts a
 repository URL plus the plugin's folder and tag:
 
 ```
@@ -41,13 +47,13 @@ https://github.com/mstaniszczak/untitled3000-plugins path:isort_format tag:isort
 `<url>#black_format` is the short form. Without `tag:`, the newest tag with the folder's
 prefix (`black_format/`) is installed, and updates compare those tags only.
 
-> **This needs the next editor version.** Untitled 3000 0.2.0 installs a plugin only from
-> the root of a repository, with tags `vX.Y.Z`, so it cannot install from this monorepo
-> yet.
+> Untitled 3000 0.2.x installs a plugin only from the root of a repository, with tags
+> `vX.Y.Z`, so it cannot install from this monorepo: install by hand (below).
 
-### Today (Untitled 3000 0.2.0): by hand
+### Untitled 3000 0.2.x: by hand
 
-1. Download this repository (or the archive of a plugin's tag) and copy the plugin's
+1. Download the archive of a plugin's tag that supports your editor (see its
+   `min_editor_version`; for 0.2.x the formatters' 0.1.0 tags) and copy the plugin's
    folder, e.g. `black_format/`, into the editor's user plugins folder
    (**Plugins: Open Plugins Folder**, on Windows `%APPDATA%\Untitled3000\plugins\`). The
    folder name must stay `black_format`.
@@ -66,40 +72,70 @@ uv run ruff check . ; uv run ruff format .
 uv run basedpyright
 uv run python tools/sync_formatkit.py     # after editing shared/formatkit/
 uv run python tools/vim_keymap.py         # after changing the keys the Vim plugin binds
+uv run python tools/release_plugin.py <plugin> X.Y.Z [--tag]   # release one plugin (below)
 git config core.hooksPath .githooks       # once per clone: the commit-msg history guard
 ```
 
 **CI**: the *Tests* workflow (`.github/workflows/tests.yml`) runs pytest, ruff and
-basedpyright on Windows and Linux for every push and pull request. Its *Vim in the editor*
-job runs `editor_tests/` (the Vim plugin inside the real editor, wxPython) on Windows from
-a checkout of the editor at a pinned tag. Pull requests from
-first-time contributors run after a maintainer approves them in the Actions tab.
+basedpyright on Windows and Linux for every push and pull request, and for a pushed plugin
+tag; on a tag its *Plugin tag matches plugin.json* job checks that `<plugin>/vX.Y.Z` is
+the version in `<plugin>/plugin.json` and that the CHANGELOG has the release. Its *Vim in
+the editor* job runs `editor_tests/` (the Vim plugin inside the real editor, wxPython) on
+Windows from a checkout of the editor at a pinned tag. Pull requests from first-time
+contributors run after a maintainer approves them in the Actions tab.
 
 - **Shared code**: the formatter plugins share the package `shared/formatkit/` (tool
   lookup, WSL, subprocess with timeout, minimal edits, the API glue). A plugin is installed
   on its own, so each one ships an identical copy as `<plugin>/formatkit/`. Edit
   `shared/formatkit/` only, then run `tools/sync_formatkit.py`. A test fails while a copy
   is out of date.
-- **The editor in the tests**: the dev dependencies include the editor itself, from its git
-  tag (`[tool.uv.sources]` in `pyproject.toml`). The tests import `untitled3000.api` and run
-  the editor's own install checks on every plugin folder: the manifest validator and the
-  import lint, which allows only the standard library and `untitled3000.api`. Those modules
-  are pure Python, so the editor's runtime dependencies (wxPython and others) are switched
-  off with `override-dependencies`. Nothing GUI-related is installed.
+- **The editor in the tests**: the dev dependencies include the editor itself, from git
+  (`[tool.uv.sources]` in `pyproject.toml`: a pinned commit of its `main` with plugin API
+  1.1 until v0.3.0 is tagged; it needs Python 3.15, so does this environment). The tests
+  import `untitled3000.api` and run the editor's own install checks on every plugin
+  folder: the manifest validator and the import lint, which allows only the standard
+  library and `untitled3000.api`. Those modules are pure Python, so the editor's runtime
+  dependencies (wxPython and others) are switched off with `override-dependencies`.
+  Nothing GUI-related is installed.
 - **Vim plugin tests**: `tests/vim/` tests the engine on a fake buffer. `editor_tests/`
   runs the plugin in the real editor through the editor's own GUI test fixtures. It needs
   an editor checkout with its dev environment, so it is not part of `uv run pytest` here
   (see [`vim/README.md`](vim/README.md#tests)).
 - **Tests**: a fake tool (`tests/fake_tool.py`) covers timeouts, errors and the command
   line. The real black and isort (dev dependencies) cover the results and the project
-  config. In-memory fakes of the editor API (`tests/fakes.py`) cover the commands and the
-  planned save-participant chain. `U3K_TEST_WSL=<distro>` adds a real run inside a WSL
-  distribution (Windows; it creates and removes a folder under `/tmp` there).
+  config. In-memory fakes of the editor API 1.1 (`tests/fakes.py`) cover the commands, the
+  save participants and the editor's save run (order, timeout, failures), and an editor
+  before API 1.1. `U3K_TEST_WSL=<distro>` adds a real run inside a WSL distribution
+  (Windows; it creates and removes a folder under `/tmp` there).
 
-### Releasing a plugin
+### Releasing a plugin (maintainers)
 
-Bump `version` in the plugin's `plugin.json`, add the section to its `CHANGELOG.md`,
-commit, and tag `<plugin>/vX.Y.Z` (annotated). Tags of other plugins are not affected.
+Each plugin is released on its own with an annotated tag `<plugin>/vX.Y.Z`; tags of other
+plugins are not affected. Write the changes under `## [Unreleased]` in the plugin's
+`CHANGELOG.md` while you work, then, on a clean `main`:
+
+```
+uv run python tools/release_plugin.py black_format 0.2.0          # 1. stamp + tests
+git add black_format/plugin.json black_format/CHANGELOG.md README.md
+git commit -m "Release black_format 0.2.0"                         # 2. commit (what step 1 printed)
+uv run python tools/release_plugin.py black_format 0.2.0 --tag    # 3. check + tests + tag
+git push origin main black_format/v0.2.0                           # 4. publish
+```
+
+1. Checks the plugin folder and that the version is `X.Y.Z` and newer than the last
+   release; sets `version` in `plugin.json`, stamps the CHANGELOG (`## [Unreleased]` →
+   `## [X.Y.Z] - <today>` under a fresh `Unreleased`, plus the release link), points this
+   README at the new tag and runs the plugin's tests (`tests/<plugin>/` when it has its
+   own folder, else the whole suite).
+2. Commit exactly the files step 1 lists.
+3. Checks that `plugin.json` and the CHANGELOG name the version, runs the tests again and
+   creates the tag. Without `--tag` it only prints the `git tag -a` command.
+4. Pushing the tag runs the Tests workflow, which also checks the tag against
+   `plugin.json`.
+
+Both steps refuse a dirty working tree and a tag that already exists; the tool never
+pushes. Then update the list of plugins in the editor repository (`docs/user/plugins.md`,
+`README.md`).
 
 ## License
 
