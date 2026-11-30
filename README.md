@@ -13,7 +13,7 @@ with tags `<plugin>/vX.Y.Z`.
 
 | Plugin | Folder | What it does | Author | Latest |
 |---|---|---|---|---|
-| **Black Formatter** | [`black_format`](black_format/README.md) | Formats Python files with the project's black, by command or **on save**: the buffer, one undo step, only changed lines | [mstaniszczak](https://github.com/mstaniszczak) | `black_format/v0.1.0` |
+| **Black Formatter** | [`black_format`](black_format/README.md) | Formats Python files with the project's black, by command or **on save**: the buffer, one undo step, only changed lines | [mstaniszczak](https://github.com/mstaniszczak) | `black_format/v0.2.0` |
 | **isort** | [`isort_format`](isort_format/README.md) | Sorts the imports of Python files with the project's isort, by command or **on save** (before black) | [mstaniszczak](https://github.com/mstaniszczak) | `isort_format/v0.1.0` |
 | **Vim** | [`vim`](vim/README.md) | Vim emulation: modes, motions, operators, text objects, registers, visual block, search, Ex commands, marks, macros | [pstankiewicz](https://github.com/pstankiewicz) | `vim/v0.1.0` |
 
@@ -40,7 +40,7 @@ The editor's **Plugins: Install from URL…** (`plugins.install_from_url`) accep
 repository URL plus the plugin's folder and tag:
 
 ```
-https://github.com/mstaniszczak/untitled3000-plugins path:black_format tag:black_format/v0.1.0
+https://github.com/mstaniszczak/untitled3000-plugins path:black_format tag:black_format/v0.2.0
 https://github.com/mstaniszczak/untitled3000-plugins path:isort_format tag:isort_format/v0.1.0
 ```
 
