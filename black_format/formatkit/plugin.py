@@ -1,23 +1,32 @@
 """The glue to ``untitled3000.api``: the manual command, the save participant, applying a
 result as a minimal edit.
 
-**Manual command** (plugin API 1.0): snapshot the buffer, run :func:`engine.format_text`
-with ``ctx.run_async`` (the GUI never waits), and on the GUI thread apply the result —
-only if the tab is still open and its text is still the snapshot (anything typed in the
-meantime wins; the result is dropped, never merged). The changed line hunks are replaced
-inside one ``view.edit()`` (one undo step) and the selections are mapped through them. API
-1.0 has no scroll or fold access: touching only the changed lines is what keeps them.
+**Manual command**: snapshot the buffer, run :func:`engine.format_text` with
+``ctx.run_async`` (the GUI never waits), and on the GUI thread apply the result — only if
+the tab is still open and its text is still the snapshot (anything typed in the meantime
+wins; the result is dropped, never merged). The result goes in with ``view.set_text(text,
+minimal=True)`` (plugin API 1.1: one undo step, only the differing parts replaced; carets,
+selections, folds and scroll stay). On an older API without ``set_text``,
+:func:`apply_text` does the same with ``view.edit()`` and the selections mapped through
+the changed line hunks.
 
-**On save** (planned plugin API 1.1, "save participants"): when the context has
-``on_will_save``, a participant is registered with the tool's order (isort 10 before black
-20) for Python; it returns the new full text (the editor applies it as a minimal edit and
-saves) or None. Without it the plugin offers the command only — re-saving from a
-``file_saved`` handler would loop and fight the user, so it is deliberately not done.
+**On save** (plugin API 1.1, ``ctx.on_will_save``): a participant with the tool's order
+(isort 10 before black 20) for Python. It is off unless the setting ``<plugin>.on_save``
+is true (globally or in the project's ``.untitled/project.json``). It returns the new full
+text (the editor applies it as a minimal edit and saves) or None — also for every failure
+(a missing tool, a syntax error, a timeout): it never raises, so the file is saved as it
+is. The coroutine runs on the editor's asyncio loop, where the API must not be called, so a
+failure is queued and written to the Plugins log (with a status bar message) on the GUI
+thread: when the file has been saved (``file_saved``), or at the next save / command.
+Without ``on_will_save`` (an editor before 0.3.0) the plugin offers the command only —
+re-saving from a ``file_saved`` handler would loop and fight the user, so it is
+deliberately not done.
 """
 
 from __future__ import annotations
 
-from collections.abc import Awaitable
+import collections
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -38,20 +47,17 @@ from .textedit import line_hunks, map_selections
 #: ``when`` of the commands (also in the manifests)
 PYTHON_WHEN = "syntax == 'python'"
 
-
-class FormatError(Exception):
-    """A save participant's failure: the editor skips the participant and shows the
-    message; :attr:`detail` (command line, stderr) is for the log."""
-
-    def __init__(self, message: str, detail: str = "") -> None:
-        super().__init__(message)
-        self.detail = detail
+#: The participant's own timeout given to the editor (seconds). The tool's limit is the
+#: plugin's ``timeout_s`` setting (read at each save); this only keeps the editor's
+#: per-participant default (5 s) from cutting a longer ``timeout_s`` short. The save's
+#: overall budget (``plugins.save_budget_ms``) still caps it.
+SAVE_TIMEOUT_S = 60.0
 
 
 def apply_text(view: api.View, new_text: str) -> int:
     """Turn the view's text into ``new_text`` by replacing only the changed line hunks, in
     one undo step, with every selection mapped through the hunks. Returns the number of
-    hunks (0: nothing changed)."""
+    hunks (0: nothing changed). For editors without ``View.set_text`` (API 1.0)."""
     hunks = line_hunks(view.text(), new_text)
     if not hunks:
         return 0
@@ -67,6 +73,18 @@ def apply_text(view: api.View, new_text: str) -> int:
     return len(hunks)
 
 
+def set_text(view: api.View, new_text: str) -> int:
+    """``view.set_text(new_text, minimal=True)`` (API 1.1), else :func:`apply_text`.
+    Returns the number of changed line hunks (0: nothing changed)."""
+    setter: Callable[..., Any] | None = getattr(view, "set_text", None)
+    if not callable(setter):
+        return apply_text(view, new_text)
+    n = len(line_hunks(view.text(), new_text))
+    if n:
+        setter(new_text, minimal=True)
+    return n
+
+
 class Formatter:
     """One formatter plugin's runtime (created in ``activate``)."""
 
@@ -75,6 +93,9 @@ class Formatter:
         self.spec = spec
         self._tasks: dict[int, api.Task] = {}
         self.save_participant: bool = False
+        # on-save failures, appended on the editor's loop, written on the GUI thread
+        # (deque.append / popleft are thread-safe)
+        self._notes: collections.deque[Failed] = collections.deque()
 
     # -- lifecycle ----------------------------------------------------------------------------
     def activate(self) -> None:
@@ -82,14 +103,22 @@ class Formatter:
             self.spec.command_id, self.run_command, kind="text", when=PYTHON_WHEN
         )
         self.ctx.on_dispose(self._cancel_all)
-        hook = getattr(self.ctx, "on_will_save", None)
+        hook: Callable[..., Any] | None = getattr(self.ctx, "on_will_save", None)
         if callable(hook):
-            disposable = hook(self.will_save, order=self.spec.order, languages=["python"])
+            disposable = hook(
+                self.will_save,
+                order=self.spec.order,
+                languages=["python"],
+                timeout=SAVE_TIMEOUT_S,
+            )
             if isinstance(disposable, api.Disposable):
                 self.ctx.subscriptions.add(disposable)
+            self.ctx.events.on("file_saved", lambda _event: self.flush_notes())
             self.save_participant = True
             self.ctx.log.info(
-                f"format on save: save participant registered (order {self.spec.order})"
+                f"save participant registered (order {self.spec.order}); format on save is "
+                f"{'on' if self.settings().on_save else 'off'} "
+                f"(setting {self.spec.plugin}.on_save)"
             )
         else:
             self.ctx.log.info(
@@ -101,6 +130,7 @@ class Formatter:
         tasks, self._tasks = self._tasks, {}
         for task in tasks.values():
             task.cancel()
+        self._notes.clear()
 
     def settings(self) -> ToolSettings:
         return ToolSettings.from_lookup(self.ctx.settings.get_own)
@@ -108,6 +138,7 @@ class Formatter:
     # -- the command ----------------------------------------------------------------------
     def run_command(self, c: api.CommandContext) -> None:
         """Format the active Python file with the project's tool (one undo step)."""
+        self.flush_notes()
         view, window = c.view, c.window
         if view is None:
             return
@@ -159,7 +190,7 @@ class Formatter:
             self._status(window, f"{label}: {self.spec.unchanged_message}")
             return
         assert isinstance(outcome, Formatted)
-        n = apply_text(view, outcome.text)
+        n = set_text(view, outcome.text)
         self.ctx.log.debug(f"{label}: {n} hunk(s) via {outcome.invocation.display}")
         self._status(window, f"{label}: {self.spec.done_message} ({n} change{'s' * (n != 1)})")
 
@@ -180,8 +211,9 @@ class Formatter:
     # -- the save participant (plugin API 1.1) ---------------------------------------------
     def will_save(self, save: Any) -> Awaitable[str | None] | None:
         """``save``: the editor's ``WillSave`` (``view``, ``path``, ``text``, ``syntax``,
-        ``reason``). Called on the GUI thread: reads the settings here; the returned
-        coroutine touches no editor object. None: nothing to do."""
+        ``reason``, ``project_root``). Called on the GUI thread: reads the settings here;
+        the returned coroutine touches no editor object. None: nothing to do."""
+        self.flush_notes()
         settings = self.settings()
         if not settings.on_save:
             return None
@@ -189,14 +221,34 @@ class Formatter:
         path = Path(path) if path is not None else None
         if not is_python(getattr(save, "syntax", None), path):
             return None
-        window = self.ctx.window  # API 1.x has no view → window link: the active window
-        root = window.project_root if window is not None else None
-        return self._on_save(str(save.text), path, root, settings)
+        root = getattr(save, "project_root", None)
+        if root is None:
+            window = self.ctx.window
+            root = window.project_root if window is not None else None
+        return self.on_save(str(save.text), path, root, settings)
 
-    async def _on_save(
+    async def on_save(
         self, text: str, path: Path | None, root: Path | None, settings: ToolSettings
     ) -> str | None:
-        outcome = await format_text(self.spec, text, path=path, root=root, settings=settings)
+        """The new text, or None: unchanged or failed (queued for :meth:`flush_notes`).
+        Never raises, except ``CancelledError`` when the editor gives up waiting."""
+        try:
+            outcome = await format_text(self.spec, text, path=path, root=root, settings=settings)
+        except Exception as e:  # a bug, not a tool failure: still never block the save
+            outcome = Failed("error", f"{type(e).__name__}: {e}")
         if isinstance(outcome, Failed):
-            raise FormatError(f"{self.spec.label}: {outcome.message}", outcome.detail)
+            self._notes.append(outcome)
+            return None
         return outcome.text if isinstance(outcome, Formatted) else None
+
+    def flush_notes(self) -> None:
+        """Write the queued on-save failures to the Plugins log and show the last one in the
+        status bar (GUI thread)."""
+        label = self.spec.label
+        last: Failed | None = None
+        while self._notes:
+            last = self._notes.popleft()
+            line = f"{label} on save: {last.message}; saved without {label}"
+            self.ctx.log.warning(f"{line}\n{last.detail}" if last.detail else line)
+        if last is not None:
+            self._status(self.ctx.window, f"{label}: {last.message} (saved without {label})")

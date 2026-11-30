@@ -159,7 +159,7 @@ def test_command_with_real_black_keeps_the_caret(configured: Path) -> None:
     assert new == "x = 1\n\n\ndef f(a, b):\n    return a + b\n\n\ny = 2\n"
     assert new[view.selections()[0].b :].startswith("urn a + b")
     assert view.edit_groups == 1
-    assert all(op[3] != new for op in view.ops)  # never the whole text in one replace
+    assert view.set_text_calls == [(new, True)]  # the editor's minimal edit
 
 
 def test_save_chain_runs_isort_then_black(configured: Path) -> None:

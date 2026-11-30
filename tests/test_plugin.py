@@ -4,16 +4,25 @@ save participant."""
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 import pytest
 from untitled3000 import api
 
 from black_format import main as black_main
-from black_format.formatkit.plugin import FormatError, Formatter, apply_text
+from black_format.formatkit import plugin as formatkit_plugin
+from black_format.formatkit.plugin import SAVE_TIMEOUT_S, Formatter, apply_text
 from isort_format import main as isort_main
 from tests.conftest import fake_tool
-from tests.fakes import FakeContext, FakeView, FakeWindow, LegacyContext, SaveChain
+from tests.fakes import (
+    FakeContext,
+    FakeView,
+    FakeWindow,
+    LegacyContext,
+    LegacyView,
+    SaveChain,
+)
 
 CMD = "black_format.format_file"
 
@@ -43,11 +52,30 @@ def test_command_formats_in_one_undo_step_touching_only_changed_lines() -> None:
     assert view.text() == text  # nothing happens before the tool is back
     ctx.drain()
     assert view.text() == "import os\na = b\nkeep = 1\nc = d\n"
+    assert view.set_text_calls == [(view.text(), True)]  # API 1.1: one minimal set_text
+    assert view.edit_groups == 1
+    assert view.edits_outside_group == 0
+    caret = view.selections()[0]
+    assert caret.empty
+    assert view.text()[caret.b - 2 : caret.b + 2] == "keep"
+    assert window.statuses[-1] == "black: formatted (2 changes)"
+
+
+def test_command_without_set_text_replaces_the_hunks_itself() -> None:
+    """An editor before API 1.1: the changed line hunks, last first, in one view.edit()."""
+    text = "import os\na=b\nkeep = 1\nc=d\n"
+    window = FakeWindow()
+    ctx = LegacyContext("black_format", window, {"tool_path": fake_tool("format")})
+    black_main.activate(ctx)
+    view = LegacyView(text)
+    view.set_selections([(text.index("keep") + 2, text.index("keep") + 2)])
+    ctx.run_command(CMD, view)
+    ctx.drain()
+    assert view.text() == "import os\na = b\nkeep = 1\nc = d\n"
     assert view.edit_groups == 1
     assert view.edits_outside_group == 0
     assert [op[3] for op in view.ops] == ["c = d\n", "a = b\n"]  # last hunk first
     caret = view.selections()[0]
-    assert caret.empty
     assert view.text()[caret.b - 2 : caret.b + 2] == "keep"
     assert window.statuses[-1] == "black: formatted (2 changes)"
 
@@ -98,7 +126,7 @@ def test_already_formatted() -> None:
     ctx, window, view = setup("echo", "a = b\n")
     ctx.run_command(CMD, view)
     ctx.drain()
-    assert view.ops == []
+    assert view.ops == [] and view.set_text_calls == []
     assert window.statuses[-1] == "black: already formatted"
 
 
@@ -145,27 +173,39 @@ def test_apply_text_pure_insertion_uses_insert() -> None:
 
 
 # -- API 1.1: save participants ----------------------------------------------------------------
-def will_save(name: str, text: str, syntax: str = "python") -> api.WillSave:
-    return api.WillSave(FakeView(text), Path(name), text, syntax, "manual")
+def will_save(
+    name: str, text: str, syntax: str = "python", root: Path | None = None
+) -> api.WillSave:
+    return api.WillSave(FakeView(text), Path(name), text, syntax, "manual", root)
 
 
-def test_participant_registered_with_order_and_language() -> None:
+def participant(mode: str, **settings: object) -> tuple[FakeContext, FakeWindow, Formatter]:
+    window = FakeWindow()
+    ctx = FakeContext("black_format", window, {"tool_path": fake_tool(mode), **settings})
+    return ctx, window, Formatter(ctx, black_main.SPEC)
+
+
+def test_participant_registered_with_order_language_and_timeout() -> None:
     chain = SaveChain()
     for name, module in (("black_format", black_main), ("isort_format", isort_main)):
         ctx = FakeContext(name, FakeWindow(), {"tool_path": fake_tool("echo")}, chain=chain)
         module.activate(ctx)
-        assert "save participant registered" in ctx.log.text("info")
-    assert sorted((p.plugin, p.order, p.languages) for p in chain.participants) == [
-        ("black_format", 20, ("python",)),
-        ("isort_format", 10, ("python",)),
+        info = ctx.log.text("info")
+        assert "save participant registered" in info
+        assert f"format on save is off (setting {name}.on_save)" in info
+    assert sorted((p.plugin, p.order, p.languages, p.timeout) for p in chain.participants) == [
+        ("black_format", 20, ("python",), SAVE_TIMEOUT_S),
+        ("isort_format", 10, ("python",), SAVE_TIMEOUT_S),
     ]
 
 
+def test_participant_is_off_by_default() -> None:
+    _, _, formatter = participant("format")
+    assert formatter.will_save(will_save("a.py", "a=b\n")) is None
+
+
 def test_participant_off_by_setting_or_not_python() -> None:
-    ctx = FakeContext(
-        "black_format", FakeWindow(), {"tool_path": fake_tool("format"), "on_save": False}
-    )
-    formatter = Formatter(ctx, black_main.SPEC)
+    ctx, _, formatter = participant("format", on_save=False)
     assert formatter.will_save(will_save("a.py", "a=b\n")) is None
     ctx.settings.own["on_save"] = True
     assert formatter.will_save(will_save("a.md", "a=b\n", "markdown")) is None
@@ -174,32 +214,119 @@ def test_participant_off_by_setting_or_not_python() -> None:
     assert asyncio.run(result) == "a = b\n"  # type: ignore[arg-type]
 
 
-def test_participant_failure_raises_for_the_editor_to_skip() -> None:
+def test_participant_runs_in_the_save_project_root(project: Path) -> None:
+    ctx, _, formatter = participant("args", on_save=True)
+    assert ctx.window is not None and ctx.window.project_root is None
+    result = formatter.will_save(will_save(str(project / "pkg" / "a.py"), "x\n", root=project))
+    assert result is not None
+    out = asyncio.run(result)  # type: ignore[arg-type]
+    assert out is not None and Path(json.loads(out)["cwd"]) == project
+
+
+@pytest.mark.parametrize(
+    ("mode", "settings", "message"),
+    [
+        ("syntax", {}, "cannot parse the file (line 3, column 7)"),
+        ("sleep", {"timeout_s": 1}, "timed out after 1 s"),
+        ("fail", {}, "black failed (exit 2): boom: something broke"),
+        ("empty", {}, "returned no text"),
+    ],
+)
+def test_participant_failure_returns_none_and_logs_after_the_save(
+    mode: str, settings: dict[str, object], message: str
+) -> None:
     chain = SaveChain()
-    ctx = FakeContext("black_format", FakeWindow(), {"tool_path": fake_tool("syntax")}, chain=chain)
+    window = FakeWindow()
+    tool = {"tool_path": fake_tool(mode), "on_save": True, **settings}
+    ctx = FakeContext("black_format", window, tool, chain=chain)
     black_main.activate(ctx)
-    out = asyncio.run(chain.run("x = (\n", path=Path("a.py")))
-    assert out == "x = (\n"
-    [(plugin, why)] = chain.skipped
-    assert plugin == "black_format"
-    assert why.startswith(f"raised {FormatError.__name__}: black: cannot parse")
+    assert chain.save("x = (\n", path=Path("a.py")) == "x = (\n"
+    assert chain.skipped == []  # never raised: the editor saw "no change"
+    warning = ctx.log.text("warning")
+    assert warning.startswith("black on save: ") and message in warning
+    assert "saved without black" in warning
+    assert window.statuses[-1].startswith("black: ") and message in window.statuses[-1]
+    assert window.statuses[-1].endswith("(saved without black)")
+    assert window.errors == []
+
+
+def test_participant_missing_tool_returns_none(tmp_path: Path) -> None:
+    ctx, window, formatter = participant("format", on_save=True)
+    ctx.settings.own["tool_path"] = str(tmp_path / "no-such-black")
+    result = formatter.will_save(will_save("a.py", "a=b\n"))
+    assert result is not None
+    assert asyncio.run(result) is None  # type: ignore[arg-type]
+    assert ctx.log.lines == []  # queued: the API is not called from the loop
+    formatter.flush_notes()
+    assert "not found (setting black_format.tool_path)" in ctx.log.text("warning")
+    assert "saved without black" in window.statuses[-1]
+
+
+def test_participant_bug_returns_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def broken(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("a bug")
+
+    monkeypatch.setattr(formatkit_plugin, "format_text", broken)
+    ctx, _, formatter = participant("format", on_save=True)
+    result = formatter.will_save(will_save("a.py", "a=b\n"))
+    assert asyncio.run(result) is None  # type: ignore[arg-type]
+    formatter.flush_notes()
+    assert "RuntimeError: a bug" in ctx.log.text("warning")
+
+
+def test_queued_failures_are_written_at_the_next_save() -> None:
+    ctx, _, formatter = participant("syntax", on_save=True)
+    result = formatter.will_save(will_save("a.py", "x = (\n"))
+    assert asyncio.run(result) is None  # type: ignore[arg-type]
+    assert ctx.log.lines == []
+    formatter.will_save(will_save("a.md", "", "markdown"))
+    assert "cannot parse" in ctx.log.text("warning")
 
 
 def test_unchanged_participant_returns_none() -> None:
-    ctx = FakeContext("black_format", FakeWindow(), {"tool_path": fake_tool("echo")})
-    formatter = Formatter(ctx, black_main.SPEC)
+    ctx, _, formatter = participant("echo", on_save=True)
     result = formatter.will_save(will_save("a.py", "a = b\n"))
     assert result is not None
     assert asyncio.run(result) is None  # type: ignore[arg-type]
+    formatter.flush_notes()
+    assert ctx.log.lines == []
+
+
+def test_editor_timeout_cancels_the_tool() -> None:
+    """The editor gives up first (its save budget): the coroutine is cancelled and skipped."""
+    chain = SaveChain()
+    tool = {"tool_path": fake_tool("sleep"), "on_save": True, "timeout_s": 30}
+    ctx = FakeContext("black_format", FakeWindow(), tool, chain=chain)
+    black_main.activate(ctx)
+    chain.participants[0].timeout = 0.5
+    assert chain.save("x = 1\n", path=Path("a.py")) == "x = 1\n"
+    assert chain.skipped == [("black_format", "timed out")]
+
+
+def test_participant_is_removed_on_dispose() -> None:
+    chain = SaveChain()
+    ctx = FakeContext("black_format", FakeWindow(), {"on_save": True}, chain=chain)
+    black_main.activate(ctx)
+    assert len(chain.participants) == 1 and ctx.events.handlers
+    ctx.subscriptions.dispose_all()
+    assert chain.participants == [] and ctx.events.handlers == []
 
 
 @pytest.mark.parametrize("first", ["black_format", "isort_format"])
-def test_chain_order_is_isort_then_black_whatever_the_activation_order(first: str) -> None:
+def test_chain_runs_isort_then_black_whatever_the_activation_order(first: str) -> None:
     chain = SaveChain()
     modules = {"black_format": black_main, "isort_format": isort_main}
-    order = [first, *(n for n in modules if n != first)]
-    for name in order:
-        ctx = FakeContext(name, FakeWindow(), {"tool_path": fake_tool("args")}, chain=chain)
-        modules[name].activate(ctx)
-    ran = [p.plugin for p in sorted(chain.participants, key=lambda p: (p.order, p.plugin))]
-    assert ran == ["isort_format", "black_format"]
+    tools = {"black_format": "append-black", "isort_format": "append-isort"}
+    for name in [first, *(n for n in modules if n != first)]:
+        settings = {"tool_path": fake_tool(tools[name]), "on_save": True}
+        modules[name].activate(FakeContext(name, FakeWindow(), settings, chain=chain))
+    out = chain.save("x = 1\n", path=Path("a.py"))
+    assert out == "x = 1\n# isort\n# black\n"
+    assert chain.skipped == []
+
+
+def test_chain_skips_other_languages() -> None:
+    chain = SaveChain()
+    settings = {"tool_path": fake_tool("append-black"), "on_save": True}
+    black_main.activate(FakeContext("black_format", FakeWindow(), settings, chain=chain))
+    assert chain.save("a\n", path=Path("a.md"), syntax="markdown") == "a\n"

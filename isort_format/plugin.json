@@ -19,12 +19,12 @@
     ],
     "settings": {
       "on_save": {
-        "default": true,
-        "description": "Sort imports with isort before each save (before black when both plugins are installed). Needs an editor with save participants (plugin API 1.1); on API 1.0 only the command works. Per project: \"settings\": {\"isort_format\": {\"on_save\": false}} in .untitled/project.json"
+        "default": false,
+        "description": "Sort imports with isort before each save (before black when both plugins are installed). Off by default. A failure (no tool, an error, a timeout) saves the file as it is and tells you why. Needs Untitled 3000 0.3.0 (save participants). Per project: \"settings\": {\"isort_format\": {\"on_save\": true}} in .untitled/project.json"
       },
       "timeout_s": {
         "default": 5,
-        "description": "Seconds isort may run; after that it is stopped and nothing changes (the first uvx run downloads isort and may need more)"
+        "description": "Seconds isort may run; after that it is stopped and nothing changes (the first uvx run downloads isort and may need more). On save the editor's save budget (plugins.save_budget_ms, 10 s) caps it too"
       },
       "extra_args": {
         "default": [],

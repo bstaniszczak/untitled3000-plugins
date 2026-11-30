@@ -4,6 +4,7 @@ It reads stdin (bytes) and, per mode:
 
 * ``format`` — ``a=b`` at a line start becomes ``a = b`` (line breaks kept); exit 0
 * ``echo`` — the input unchanged
+* ``append-<word>`` — the input plus a line ``# <word>`` (to see the order of a chain)
 * ``textmode`` — the input with ``\\n`` → ``\\r\\n`` (a tool echoing in text mode on Windows)
 * ``args`` — ``{"args": [...], "cwd": ...}`` as JSON (to check the command line)
 * ``syntax`` — black's syntax error: the input echoed, a message on stderr, exit 123
@@ -33,6 +34,8 @@ def main() -> int:
         out.write(re.sub(rb"(?m)^(\w+)=(\w+)", rb"\1 = \2", data))
     elif mode == "echo":
         out.write(data)
+    elif mode.startswith("append-"):
+        out.write(data + b"# " + mode.removeprefix("append-").encode() + b"\n")
     elif mode == "textmode":
         out.write(data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
     elif mode == "args":

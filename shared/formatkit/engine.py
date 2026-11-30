@@ -62,7 +62,7 @@ class ToolSpec:
 class ToolSettings:
     """The plugin's settings (``<plugin>.<key>``), already checked."""
 
-    on_save: bool = True
+    on_save: bool = False  # format on save is opt-in
     timeout_s: float = DEFAULT_TIMEOUT
     extra_args: tuple[str, ...] = ()
     tool_path: tuple[str, ...] = ()
@@ -70,7 +70,7 @@ class ToolSettings:
     @classmethod
     def from_lookup(cls, get: Callable[[str, Any], Any]) -> ToolSettings:
         """From ``get(key, default)`` (``ctx.settings.get_own``); wrong types → defaults."""
-        on_save = get("on_save", True)
+        on_save = get("on_save", False)
         timeout = get("timeout_s", DEFAULT_TIMEOUT)
         if isinstance(timeout, bool) or not isinstance(timeout, int | float) or timeout <= 0:
             timeout = DEFAULT_TIMEOUT
@@ -82,7 +82,7 @@ class ToolSettings:
         else:
             extra_args = ()
         return cls(
-            on_save=on_save if isinstance(on_save, bool) else True,
+            on_save=on_save if isinstance(on_save, bool) else False,
             timeout_s=float(timeout),
             extra_args=extra_args,
             tool_path=lookup.parse_tool_path(get("tool_path", "")),
