@@ -3,6 +3,7 @@ own exporters."""
 
 from __future__ import annotations
 
+import copy
 import math
 import os
 from typing import Any
@@ -116,7 +117,8 @@ def _labelled(entries: list[tuple[str, Any, Any]]) -> Any:
         return to_shape(entries[0][1])
     children = []
     for name, obj, color in entries:
-        shape = to_shape(obj)
+        # a copy: becoming a child sets ``parent`` (the script's objects stay as they are)
+        shape = copy.deepcopy(to_shape(obj))
         try:
             shape.label = shape.label or name
             if color and getattr(shape, "color", None) is None:

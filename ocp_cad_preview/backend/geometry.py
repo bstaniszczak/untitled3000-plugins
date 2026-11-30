@@ -118,7 +118,9 @@ def bbox(shape: Any) -> dict[str, float] | None:
         BRepBndLib.Add_s(shape, box)
     if box.IsVoid():
         return None
-    xmin, ymin, zmin, xmax, ymax, zmax = box.Get()
+    # CornerMin / CornerMax: Get() returns a struct in OCP 8, a tuple in OCP 7
+    lo, hi = box.CornerMin(), box.CornerMax()
+    xmin, ymin, zmin, xmax, ymax, zmax = lo.X(), lo.Y(), lo.Z(), hi.X(), hi.Y(), hi.Z()
     return {"xmin": xmin, "xmax": xmax, "ymin": ymin, "ymax": ymax, "zmin": zmin, "zmax": zmax}
 
 

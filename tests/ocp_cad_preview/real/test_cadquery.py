@@ -127,8 +127,16 @@ def test_pick_maps_to_the_brep_face(handlers: Handlers, project: Path) -> None:
     assert item["center"][2] == pytest.approx(2.5)
     assert item["size"] == pytest.approx(40 * 20 - 3.141592653589793 * 2**2, rel=1e-6)
     assert item["bbox"]["zmin"] == pytest.approx(2.5)
-    assert out["index_form"]
-    assert isinstance(out["hints"], list)
+    # verified selector hints (backend/hints.py), the index form in .faces() positions
+    codes = [h["code"] for h in out["hints"]]
+    assert '.faces(">Z")' in codes and all(h["count"] == 1 for h in out["hints"])
+    wp = handlers.runner.namespace["plate"]
+    picked_face = eval("wp" + out["index_form"], {"wp": wp})
+    assert (
+        picked_face.val().isSame(wp.faces(">Z").val())
+        if hasattr(picked_face, "val")
+        else (picked_face.isSame(wp.faces(">Z").val()))
+    )
     # the translated pin: placed where the viewer draws it
     pin = handlers.pick(
         {"run": result["run"], "picks": [{"component": "/Group/pin/faces/faces_0"}]}
@@ -314,7 +322,9 @@ def test_assembly_parts_and_debug(handlers: Handlers, project: Path) -> None:
         {"run": result["run"], "picks": [{"component": f"{sphere_leaf}/faces/faces_0"}]}
     )
     assert picked["items"][0]["center"][0] == pytest.approx(20, abs=1e-6)
-    assert picked["hints"] == []  # selectors are not evaluated on assembly parts
+    # hints are evaluated on the part's own Workplane (the sphere, at its origin)
+    assert picked["index_form"]
+    assert all(h["library"] == "cadquery" for h in picked["hints"])
 
 
 def test_syntax_error(handlers: Handlers, project: Path) -> None:

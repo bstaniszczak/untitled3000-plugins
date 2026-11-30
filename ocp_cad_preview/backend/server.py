@@ -101,6 +101,14 @@ def library_available() -> list[str]:
     return [name for name in ("cadquery", "build123d") if importlib.util.find_spec(name)]
 
 
+def _hints_module() -> Any:
+    """``backend/hints.py`` (verified selector hints), None when it is not there."""
+    try:
+        return importlib.import_module(f"{__package__}.hints")
+    except ImportError:
+        return None
+
+
 def simple_index_form(library: str | None, kind: str, indices: list[int]) -> str:
     """``.faces().vals()[7]`` (CadQuery) / ``.faces()[7]`` (build123d); several joined."""
     method = _SUBS.get(kind)
@@ -123,6 +131,7 @@ class Handlers:
         self.inspect_model: Any = None
         self._built_from: tuple[int, int] = (0, 0)  # (id(registry), calls) of self.model
         self.libraries: list[str] | None = None
+        self.warm_hints = True  # describe the shown objects for hints after a run
 
     def _error(self, code: int, message: str) -> Exception:
         return self.server.Error(code, message)
@@ -170,6 +179,9 @@ class Handlers:
             self.run_id += 1
             self.settings = dict(settings)
             self.inspect_model = None
+            hints_mod = _hints_module()
+            if hints_mod is not None:
+                hints_mod.clear_cache()
             outcome = self.runner.run(file, text, root, sink=self._progress_log)
             error, model_data, tess_ms = outcome.error, None, 0.0
             if outcome.status == "ok":
@@ -185,6 +197,7 @@ class Handlers:
                     self.model = model
                     self._built_from = (id(outcome.registry), outcome.registry.calls)
                     model_data = model.data
+                    self._warm_hints(self.run_id)  # starts after this request returns
                 tess_ms = (time.perf_counter() - t) * 1000
             objects = tessellate.object_infos(self.model) if self.model is not None else []
             return {
@@ -226,10 +239,10 @@ class Handlers:
         return [self._resolve(model, p) for p in picks]
 
     def pick(self, params: dict[str, Any]) -> dict[str, Any]:
-        from . import geometry
-
         with self.lock:
             resolved = self._picks(params)
+            from . import geometry  # OCP: only with a run
+
             items = []
             for _model, r in resolved:
                 info = geometry.describe(r.shape)
@@ -250,9 +263,37 @@ class Handlers:
             hints, index_form = self._hints(resolved)
             return {"items": items, "hints": hints, "index_form": index_form}
 
-    def _hints(self, resolved: list[tuple[Any, Any]]) -> tuple[list[dict[str, Any]], str]:
-        from . import tessellate
+    def _hint_target(self, model: Any, picked: Any) -> tuple[Any, str | None]:
+        """The object selectors are evaluated on for a pick on ``picked.leaf``: the shown
+        object itself, or for an assembly part the part's own Workplane / Shape (its moved
+        copies match by ``IsPartner``); None when there is none (a container's item)."""
+        from . import libs, tessellate
 
+        shown = tessellate.shown_object(model, picked.path)
+        library = tessellate.library_of_shown(shown)
+        leaf = picked.leaf
+        if shown is None or library is None or leaf is None:
+            return None, library
+        obj, kind = shown.obj, libs.kind(shown.obj)
+        if leaf.id == leaf.top:
+            if kind == "sketch":  # a CadQuery Sketch: its faces
+                return getattr(obj, "_faces", None), library
+            return (obj, library) if kind != "list" else (None, library)
+        name = leaf.id.rsplit("/", 1)[-1]
+        if kind == "assembly":
+            part = getattr(obj, "objects", {}).get(name)
+            inner = getattr(part, "obj", None)
+            return (inner if libs.is_cad(inner) else None), library
+        if library == "build123d":
+            todo = list(getattr(obj, "children", None) or [])
+            while todo:
+                child = todo.pop(0)
+                if getattr(child, "label", None) == name:
+                    return child, library
+                todo.extend(getattr(child, "children", None) or [])
+        return None, library
+
+    def _hints(self, resolved: list[tuple[Any, Any]]) -> tuple[list[dict[str, Any]], str]:
         kinds = {r.kind for _, r in resolved}
         leaves = {r.leaf.id if r.leaf else None for _, r in resolved}
         if len(kinds) != 1 or len(leaves) != 1 or None in leaves:
@@ -261,32 +302,61 @@ class Handlers:
         if kind not in _SUBS:
             return [], ""
         model, first = resolved[0]
-        shown = tessellate.shown_object(model, first.path)
-        library = tessellate.library_of_shown(shown)
-        indices = [r.index for _, r in resolved]
-        try:  # backend/hints.py: the verified selector hints (optional)
-            hints_mod = importlib.import_module(f"{__package__}.hints")
-        except ImportError:
-            hints_mod = None
+        obj, library = self._hint_target(model, first)
+        # the viewer's numbers: the fallback when the hints module cannot place them
+        form = simple_index_form(library, kind, [r.index for _, r in resolved])
+        hints_mod = _hints_module()
+        if hints_mod is None or obj is None or library is None:
+            return [], form
+        shapes = [r.shape for _, r in resolved]
         hints: list[dict[str, Any]] = []
-        form = simple_index_form(library, kind, indices)
-        # selectors are evaluated on the shown object itself, so only when the leaf is it
-        direct = shown is not None and first.leaf is not None and first.leaf.id == first.leaf.top
-        if hints_mod is not None and shown is not None and library:
-            shapes = [r.shape for _, r in resolved]
-            try:
-                if direct:
-                    hints = list(hints_mod.selector_hints(shown.obj, library, kind, shapes))
-                form = str(hints_mod.index_form(shown.obj, library, kind, indices)) or form
-            except Exception as e:
-                self.server.log(f"selector hints failed: {type(e).__name__}: {e}")
+        try:
+            hints = list(hints_mod.selector_hints(obj, library, kind, shapes))
+            positions = hints_mod.element_indices(obj, library, kind, shapes)
+            if None not in positions:
+                form = str(hints_mod.index_form(obj, library, kind, positions)) or form
+        except Exception as e:
+            self.server.log(f"selector hints failed: {type(e).__name__}: {e}")
         return hints, form
 
-    def measure(self, params: dict[str, Any]) -> dict[str, Any]:
-        from . import geometry
+    def _warm_hints(self, run_id: int) -> None:
+        """Describe the shown objects for the hints in the background after a run (the
+        first pick on a big model is faster then); stops when a newer run starts."""
+        from . import tessellate
 
+        hints_mod = _hints_module()
+        if hints_mod is None or not self.warm_hints or self.model is None:
+            return
+        targets = []
+        for path, shown in self.model.tops.items():
+            leaf = self.model.leaves.get(path)
+            library = tessellate.library_of_shown(shown)
+            if leaf is not None and library:
+                obj, _ = self._hint_target(
+                    self.model, tessellate.Picked(path, "object", None, None, leaf)
+                )
+                if obj is not None:
+                    targets.append((obj, library))
+
+        def work() -> None:
+            for obj, library in targets:
+                for kind in ("face", "edge", "vertex"):
+                    with self.lock:
+                        if self.run_id != run_id:
+                            return
+                        try:
+                            hints_mod.warm(obj, library, (kind,))
+                        except Exception:
+                            return
+
+        if targets:
+            threading.Thread(target=work, name="cad-hints-warm", daemon=True).start()
+
+    def measure(self, params: dict[str, Any]) -> dict[str, Any]:
         with self.lock:
             resolved = self._picks(params, most=2)
+            from . import geometry  # OCP: only with a run
+
             return geometry.measure([r.shape for _, r in resolved])
 
     def inspect(self, params: dict[str, Any]) -> dict[str, Any]:

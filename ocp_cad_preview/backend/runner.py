@@ -721,7 +721,7 @@ def _complete_rl(text: str, namespace: dict[str, Any]) -> list[str]:
             break
         if c is None:
             break
-        out.append(c.rstrip("(").split(".")[-1])
+        out.append(c.removesuffix("()").rstrip("(").split(".")[-1])
     return _unique(out)[:200]
 
 

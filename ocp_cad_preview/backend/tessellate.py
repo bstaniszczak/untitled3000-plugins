@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import geometry, libs, vendored
+from . import libs, vendored
 from .runner import Shown, type_name
 
 ROOT = "Group"
@@ -53,12 +53,16 @@ class Leaf:
 
     def world(self) -> Any:
         """The leaf's whole shape where the viewer draws it."""
+        from . import geometry
+
         if isinstance(self.shape, list):
             return make_compound([geometry.placed(s, self.loc) for s in self.shape])
         return geometry.placed(self.shape, self.loc)
 
     def subs(self, kind: str) -> list[Any]:
         """The leaf's faces / edges / vertices in the viewer's numbering, placed."""
+        from . import geometry
+
         if kind not in self._subs:
             if isinstance(self.shape, list):
                 items = [geometry.placed(s, self.loc) for s in self.shape]
