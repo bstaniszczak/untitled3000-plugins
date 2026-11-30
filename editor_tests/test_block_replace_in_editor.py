@@ -38,7 +38,7 @@ def test_block_selection_and_delete(frame: Any) -> None:
     ctrl_v(frame)
     type_keys(frame, "jjl")
     assert frame.context_keys()["vim.mode"] == "visual_block"
-    assert frame.ext.status.text("vim") == "-- VISUAL BLOCK --"
+    assert frame.ext.status.text("plugin:vim.mode") == "-- VISUAL BLOCK --"
     assert selections(view) == [(1, 3), (6, 8), (11, 13)]
     type_keys(frame, "d")
     assert view.GetText() == "ad\neh\nil"
@@ -60,7 +60,7 @@ def test_block_insert_types_on_every_line(frame: Any) -> None:
 def test_replace_mode_overwrites(frame: Any) -> None:
     view = open_text(frame, "abcdef")
     type_keys(frame, "R")
-    assert frame.ext.status.text("vim") == "-- REPLACE --"
+    assert frame.ext.status.text("plugin:vim.mode") == "-- REPLACE --"
     assert view.GetOvertype()
     for ch in "XY":
         type_char(view, ch)
