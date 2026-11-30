@@ -12,7 +12,7 @@ from ocp_cad_preview import exports, scripts
 from ocp_cad_preview.model import RunState, clean_style, merge
 from ocp_cad_preview.settings import Settings
 
-from .fakes_cad import error_result, obj, sample_model
+from .cad_data import error_result, obj, sample_model
 
 
 # -- scripts ---------------------------------------------------------------------------------

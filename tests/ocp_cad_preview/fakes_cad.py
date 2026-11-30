@@ -16,11 +16,7 @@ from untitled3000 import api
 
 from tests.fakes import FakeContext, FakeView, FakeWindow
 
-SAMPLE = Path(__file__).with_name("data") / "sample_model.json"
-
-
-def sample_model() -> dict[str, Any]:
-    return json.loads(SAMPLE.read_text(encoding="utf-8"))
+from .cad_data import log, obj, sample_model
 
 
 class CadView(FakeView):
@@ -247,49 +243,6 @@ class ScriptedBackend(api.Backend):
 
     def params(self, method: str) -> Any:
         return next(p for m, p, _t in reversed(self.requests) if m == method)
-
-
-def obj(path: str, file: Any, line: int, color: str, **extra: Any) -> dict[str, Any]:
-    return {
-        "path": path,
-        "name": path.rsplit("/", 1)[-1],
-        "parent": None,
-        "kind": "cadquery.Workplane",
-        "file": file,
-        "line": line,
-        "color": color,
-        "alpha": 1.0,
-        "edge_color": "#707070",
-        "debug": False,
-        "children": [],
-        **extra,
-    }
-
-
-def log(level: str, message: str) -> dict[str, Any]:
-    return {"time": 1_700_000_000.0, "level": level, "message": message}
-
-
-def error_result(file: str, line: int, message: str = "boom") -> dict[str, Any]:
-    return {
-        "run": 9,
-        "status": "error",
-        "library": "cadquery",
-        "model": None,
-        "objects": [],
-        "variables": [],
-        "error": {
-            "type": "ValueError",
-            "message": message,
-            "frames": [
-                {"file": "/elsewhere/lib.py", "line": 40, "name": "helper", "text": "x"},
-                {"file": file, "line": line, "name": "<module>", "text": "raise"},
-                {"file": "/site-packages/cadquery/cq.py", "line": 99, "name": "f", "text": ""},
-            ],
-        },
-        "log": [log("stderr", "Traceback …")],
-        "duration_ms": 10,
-    }
 
 
 class CadWindow(FakeWindow):

@@ -15,14 +15,13 @@ from untitled3000.api.backend import BACKEND_STOPPED, REQUEST_CANCELLED, START_F
 from ocp_cad_preview import main as plugin
 from ocp_cad_preview.scripts import TEMPLATES
 
+from .cad_data import error_result, obj
 from .fakes_cad import (
     CadContext,
     CadView,
     CadWindow,
     FakeSurface,
     ScriptedBackend,
-    error_result,
-    obj,
 )
 
 SCRIPT = """import cadquery as cq
