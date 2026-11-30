@@ -41,10 +41,14 @@ def buffer_key(view: api.View) -> str:
     return str(view.path) if view.path is not None else f"#{view.id}"
 
 
+SCROLL_AT: dict[str, api.ScrollAt] = {"top": "top", "center": "center", "bottom": "bottom"}
+
+
 def scroll_view(view: api.View, kind: str, n: int, line: int) -> int:
     """Scroll ``view`` and return the line the cursor goes to (``line`` when it stays)."""
-    if kind in ("top", "center", "bottom"):
-        view.scroll_to_line(line, at=kind)  # type: ignore[arg-type]
+    at = SCROLL_AT.get(kind)
+    if at is not None:
+        view.scroll_to_line(line, at=at)
         return line
     page = view.page_lines()
     if kind == "lines":  # the cursor only moves when it would leave the screen
