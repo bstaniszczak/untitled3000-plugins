@@ -12,7 +12,10 @@ including `profile` and `skip`) apply.
   was never saved the name is left out and the configuration comes from the project
   folder.
 - The result is applied as a **minimal edit**: only the changed lines are replaced, all in
-  **one undo step**, and carets and selections move with the text.
+  **one undo step**, and carets, selections, folds and the scroll position stay where they
+  were.
+- **On save** too, when you switch it on (`isort_format.on_save`, see
+  [Sort on save](#sort-on-save)).
 - It runs **in the background**. If you type while isort runs, the result is dropped and
   your text stays as it is. Run the command again.
 - Failures change nothing: an error, a timeout or a missing isort shows a message in the
@@ -31,12 +34,12 @@ Bind it to a key in your keymap, e.g.
 
 Set them in `settings.jsonc` (`"isort_format": { "timeout_s": 10 }`). To set them for one
 project, use the `"settings"` object of `.untitled/project.json`:
-`"settings": { "isort_format": { "on_save": false } }`.
+`"settings": { "isort_format": { "on_save": true } }`.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `isort_format.on_save` | `true` | Sort imports before each save (before black). Needs an editor with save participants (see below). |
-| `isort_format.timeout_s` | `5` | Seconds isort may run. After that it is stopped and nothing changes. |
+| `isort_format.on_save` | `false` | Sort imports before each save (before black). Off by default. See [Sort on save](#sort-on-save). |
+| `isort_format.timeout_s` | `5` | Seconds isort may run. After that it is stopped and nothing changes. On save the editor's save budget caps it too. |
 | `isort_format.extra_args` | `[]` | Extra arguments, e.g. `["--profile", "black"]`, or one string split like a shell would. |
 | `isort_format.tool_path` | `""` | The isort to run instead of the lookup: a path (relative to the project), a command, or a list like `["python", "-m", "isort"]`. |
 
@@ -71,22 +74,38 @@ command.
 
 ## Sort on save
 
-Sorting on save needs an editor version with **save participants** (plugin API 1.1, a
-planned "before save, wait for the result" hook). With that version the plugin registers
-itself with order 10, before **black** (order 20). The save always happens: if isort fails
-or times out, the file is saved as it is and a message tells you why.
+Needs **Untitled 3000 0.3.0** or newer (plugin API 1.1, save participants). It is **off by
+default**; switch it on in `settings.jsonc`:
 
-The current editor (plugin API 1.0) has no such hook, so only the command works there.
-The plugin does not imitate on-save by re-saving after each save, because that would loop
-and fight your edits.
+```jsonc
+"isort_format": { "on_save": true }
+```
+
+or for one project in its `.untitled/project.json`:
+`"settings": { "isort_format": { "on_save": true } }` (a project can also switch it off).
+
+- The plugin is a save participant with order 10, before **black** (order 20), so black
+  formats the sorted imports and has the last word. The editor's setting
+  `plugins.save_order` can change the order.
+- On save, isort runs the same way as the command: the project's isort, the buffer through
+  stdin, the project's configuration, WSL projects inside the distribution. The editor
+  applies the result as one undo step that touches only the changed lines, then writes the
+  file. If you type while isort runs, the editor drops the result and saves your text.
+- **The save always happens.** A failure (an error, a timeout, no isort) leaves the text
+  as it is: the file is saved without isort, the status bar says why, and the details go
+  to the Plugins log (**Plugins: Show Log**).
+- Time: `timeout_s` (default 5 s) stops isort. The editor's save budget
+  (`plugins.save_budget_ms`, 10 s for all participants of one save, less while closing)
+  applies too.
+
+Editors before 0.3.0 refuse this version (`min_editor_version`); use isort_format 0.1.0
+there (its command works).
 
 ## Notes
 
 - Python files only (the editor's `python` syntax, or `.py`, `.pyi`, `.pyw`).
 - A file with a non-UTF-8 coding declaration is not sorted.
 - Line endings follow the file's first line.
-- Plugin API 1.0 cannot read or restore the scroll position or folds. Replacing only the
-  changed lines is what keeps them in practice.
 
 ## Install
 

@@ -4,6 +4,27 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the plugin uses
 [Semantic Versioning](https://semver.org/). Releases are tagged `isort_format/vX.Y.Z`.
 
+## [Unreleased]
+
+Needs Untitled 3000 0.3.0 (plugin API 1.1).
+
+### Added
+
+- Sort imports on save (`isort_format.on_save`): a save participant with order 10 (before
+  black, order 20), Python files only. It runs the project's isort like the command and
+  returns the new text; the editor applies it as one undo step and saves.
+- On save, a failure (no isort, an error, a timeout) never blocks the save: the file is
+  saved without isort, with a status bar message and the details in the Plugins log.
+
+### Changed
+
+- `isort_format.on_save` is **off by default** (it was on, unused before plugin API 1.1).
+  Switch it on globally or per project (`.untitled/project.json`).
+- **Python: Sort imports (isort)** applies the result with the editor's minimal edit
+  (`View.set_text`): one undo step, carets, selections, folds and the scroll position
+  kept.
+- `min_editor_version` is 0.3.0.
+
 ## [0.1.0] - 2026-11-29
 
 ### Added
