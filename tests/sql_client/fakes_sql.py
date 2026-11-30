@@ -1,0 +1,379 @@
+"""In-memory stand-ins for the editor's API 1.2 parts the SQL client uses: secrets, web
+surfaces and dialogs, the tab toolbar, preview providers, and a backend that runs the real
+backend handlers in this process (``Handlers`` with the ``FakeServer`` of ``conftest``)."""
+
+from __future__ import annotations
+
+import asyncio
+import concurrent.futures
+from collections.abc import Callable, Iterable, Sequence
+from pathlib import Path
+from typing import Any
+
+from untitled3000 import api
+from untitled3000.api.backend import BACKEND_STOPPED
+
+from sql_client.backend.server import Handlers, setup
+from tests.fakes import FakeContext, FakeView, FakeWindow
+
+from .conftest import FakeServer, RpcError
+
+
+class SqlView(FakeView):
+    """A view that remembers its decorations."""
+
+    def __init__(self, text: str = "", **kwargs: Any) -> None:
+        super().__init__(text, **kwargs)
+        self.highlights: dict[str, tuple[list[api.Region], str]] = {}
+        self.annotations: dict[str, tuple[int, str | None]] = {}
+
+    def highlight(
+        self,
+        key: str,
+        regions: Iterable[api.Region],
+        *,
+        style: api.HighlightStyle = "box",
+        color: str | None = None,
+    ) -> None:
+        self.highlights[key] = (list(regions), style)
+
+    def annotate(self, key: str, line: int, text: str | None) -> None:
+        self.annotations[key] = (line, text)
+
+    def clear_decorations(self, key: str | None = None) -> None:
+        for d in (self.highlights, self.annotations):
+            if key is None:
+                d.clear()
+            else:
+                d.pop(key, None)
+
+
+class FakeSecrets(api.Secrets):
+    def __init__(self) -> None:
+        self.values: dict[str, str] = {}
+        self.answers: list[str | None] = []  # what the next prompts return
+        self.prompts: list[tuple[str, str, str]] = []
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    async def get(self, key: str) -> str | None:
+        return self.values.get(key)
+
+    async def set(self, key: str, value: str) -> None:
+        self.values[key] = value
+
+    async def delete(self, key: str) -> bool:
+        return self.values.pop(key, None) is not None
+
+    async def prompt(
+        self, key: str, title: str, *, message: str = "", remember: bool = True
+    ) -> str | None:
+        self.prompts.append((key, title, message))
+        answer = self.answers.pop(0) if self.answers else None
+        if answer is not None and remember:
+            self.values[key] = answer
+        return answer
+
+
+class FakeSurface(api.WebSurface):
+    def __init__(self, sid: str = "sql_client.results.1") -> None:
+        self._id = sid
+        self.posted: list[Any] = []
+        self.handlers: list[Callable[[Any], None]] = []
+        self._state: Any = None
+        self.shown = True
+
+    @property
+    def id(self) -> str:
+        return self._id
+
+    def post(self, message: Any) -> None:
+        self.posted.append(message)
+
+    def on_message(self, handler: Callable[[Any], None]) -> api.Disposable:
+        self.handlers.append(handler)
+        return api.Disposable()
+
+    def send(self, message: Any) -> None:
+        """The page posts ``message`` (``u3k.post``)."""
+        for h in list(self.handlers):
+            h(message)
+
+    @property
+    def state(self) -> Any:
+        return self._state
+
+    def set_state(self, state: Any) -> None:
+        self._state = state
+
+    def reload(self) -> None: ...
+
+    def focus(self) -> None: ...
+
+    @property
+    def visible(self) -> bool:
+        return self.shown
+
+    def kinds(self) -> list[str]:
+        return [str(m.get("kind")) for m in self.posted if isinstance(m, dict)]
+
+    def of(self, kind: str) -> list[dict[str, Any]]:
+        return [m for m in self.posted if isinstance(m, dict) and m.get("kind") == kind]
+
+
+class FakeDialog(FakeSurface, api.WebDialog):
+    def __init__(self, entry: str, title: str, data: Any) -> None:
+        super().__init__(f"sql_client.dialog.{entry}")
+        self.entry = entry
+        self.title = title
+        self.data = data
+        self._done = False
+        self._result: Any = None
+        self._then: list[Callable[[Any], None]] = []
+        self._future: concurrent.futures.Future[Any] = concurrent.futures.Future()
+
+    @property
+    def done(self) -> bool:
+        return self._done
+
+    def result(self) -> Any:
+        if not self._done:
+            raise RuntimeError("open")
+        return self._result
+
+    def then(self, fn: Callable[[Any], None]) -> None:
+        if self._done:
+            fn(self._result)
+        else:
+            self._then.append(fn)
+
+    def close(self, result: Any = None) -> None:
+        if self._done:
+            return
+        self._done, self._result = True, result
+        self._future.set_result(result)
+        for fn in self._then:
+            fn(result)
+
+    def future(self) -> concurrent.futures.Future[Any]:
+        return self._future
+
+
+class FakeToolbar(api.TabToolbar):
+    def __init__(self, items: Sequence[api.ToolbarItem]) -> None:
+        self.items = list(items)
+        self.values: dict[tuple[int, str], Any] = {}
+        self.updates = 0
+
+    @property
+    def id(self) -> str:
+        return "sql_client.sql"
+
+    def update(self, view: api.View | None = None) -> None:
+        self.updates += 1
+
+    def set_value(self, view: api.View, item_id: str, value: Any) -> None:
+        if item_id not in {i.id for i in self.items}:
+            raise ValueError(item_id)
+        self.values[(view.id, item_id)] = value
+
+    def dispose(self) -> None: ...
+
+    def item(self, item_id: str) -> Any:
+        return next(i for i in self.items if i.id == item_id)
+
+
+class FakeBackend(api.Backend):
+    """The real handlers, in this process (requests run one at a time)."""
+
+    def __init__(self) -> None:
+        self.server = FakeServer()
+        self.handlers: Handlers = setup(self.server)
+        self.requests: list[tuple[str, Any]] = []
+        self.stopped = 0
+        self._state: api.BackendState = "stopped"
+        self.state_handlers: list[Callable[[api.BackendState], None]] = []
+        self.fail_with: dict[str, list[BaseException]] = {}
+
+    @property
+    def name(self) -> str:
+        return "main"
+
+    @property
+    def state(self) -> api.BackendState:
+        return self._state
+
+    async def request(
+        self,
+        method: str,
+        params: Any = None,
+        *,
+        timeout: float | None = None,
+        on_progress: Callable[[Any], None] | None = None,
+    ) -> Any:
+        self.requests.append((method, params))
+        failures = self.fail_with.get(method)
+        if failures:
+            raise failures.pop(0)
+        self.server.on_progress = on_progress
+        try:
+            return self.server.call(method, params)
+        except RpcError as e:
+            raise api.BackendError(e.code, e.message, e.data) from None
+        finally:
+            self.server.on_progress = None
+
+    def notify(self, method: str, params: Any = None) -> None: ...
+
+    def on_notification(self, method: str, fn: Callable[[Any], None]) -> api.Disposable:
+        return api.Disposable()
+
+    def on_state(self, fn: Callable[[api.BackendState], None]) -> api.Disposable:
+        self.state_handlers.append(fn)
+        return api.Disposable()
+
+    def cancel_all(self) -> None: ...
+
+    async def stop(self) -> None:
+        self.stopped += 1
+        self.handlers.sessions.close_all()
+        for fn in self.state_handlers:
+            fn("stopped")
+
+    def methods(self) -> list[str]:
+        return [m for m, _ in self.requests]
+
+
+def stopped_error() -> api.BackendError:
+    return api.BackendError(BACKEND_STOPPED, "stopped")
+
+
+class SqlWindow(FakeWindow):
+    def __init__(self, root: Path | None = None) -> None:
+        super().__init__(root)
+        self.dialogs: list[FakeDialog] = []
+        self.panels: list[tuple[list[api.QuickItem], Callable[[api.QuickItem], None]]] = []
+
+    def new_file(
+        self,
+        text: str = "",
+        *,
+        title: str | None = None,
+        syntax: str | None = None,
+        state: dict[str, Any] | None = None,
+    ) -> api.View:
+        view = SqlView(text, syntax=syntax or "plain")
+        view.state = dict(state or {})
+        self.titles = [*getattr(self, "titles", []), title]
+        self._views.append(view)
+        return view
+
+    def add(self, view: FakeView) -> FakeView:
+        self._views.append(view)
+        return view
+
+    def web_dialog(
+        self,
+        entry: str,
+        *,
+        title: str,
+        size: tuple[int, int] = (640, 480),
+        data: Any = None,
+    ) -> api.WebDialog:
+        d = FakeDialog(entry, title, data)
+        self.dialogs.append(d)
+        return d
+
+    def quick_panel(
+        self,
+        items: Sequence[api.QuickItem],
+        on_select: Callable[[api.QuickItem], None],
+        *,
+        placeholder: str = "",
+        on_cancel: Callable[[], None] | None = None,
+    ) -> None:
+        self.panels.append((list(items), on_select))
+
+    def pick(self, text: str) -> None:
+        items, fn = self.panels[-1]
+        fn(next(i for i in items if i.text == text))
+
+
+class SqlContext(FakeContext):
+    """A plugin context with the API 1.2 parts of the SQL client."""
+
+    def __init__(self, window: SqlWindow, settings: dict[str, Any] | None = None) -> None:
+        super().__init__("sql_client", window, settings)
+        self._secrets = FakeSecrets()
+        self.fake_backend = FakeBackend()
+        self.providers: dict[str, dict[str, Any]] = {}
+        self.toolbar: FakeToolbar | None = None
+        self.hovers: list[Callable[..., Any]] = []
+        self.context: dict[tuple[str, int | None], Any] = {}
+        self.executed: list[str] = []
+
+        def execute(command_id: str, args: dict[str, Any] | None = None) -> bool:
+            self.executed.append(command_id)
+            return True
+
+        self._commands.execute = execute  # type: ignore[method-assign]
+
+    def backend(self, name: str = "main", **kwargs: Any) -> api.Backend:
+        return self.fake_backend
+
+    @property
+    def secrets(self) -> FakeSecrets:
+        return self._secrets
+
+    def preview_provider(self, provider_id: str, **kwargs: Any) -> api.Disposable:
+        self.providers[provider_id] = kwargs
+        return api.Disposable()
+
+    def tab_toolbar(self, toolbar_id: str, **kwargs: Any) -> api.TabToolbar:
+        self.toolbar = FakeToolbar(kwargs["items"])
+        self.toolbar_args = kwargs
+        return self.toolbar
+
+    def hover_provider(self, fn: Any, **kwargs: Any) -> api.Disposable:
+        self.hovers.append(fn)
+        return api.Disposable()
+
+    def set_context(
+        self, key: str, value: api.ContextValue | None, *, view: api.View | None = None
+    ) -> None:
+        self.context[(key, view.id if view is not None else None)] = value
+
+    def run_all(self, limit: int = 50) -> None:
+        """Run queued work until nothing is left (callbacks may queue more)."""
+        for _ in range(limit):
+            if not self.pending:
+                return
+            self.drain()
+        raise AssertionError("work keeps coming")
+
+    def discard(self) -> None:
+        """Drop the queued work (closing coroutines that will never run)."""
+        for p in self.pending:
+            close = getattr(p.work, "close", None)
+            if close is not None:
+                close()
+        self.pending.clear()
+        self.fake_backend.handlers.sessions.close_all()
+
+    def run_cmd(self, command_id: str, view: api.View | None = None, **args: Any) -> None:
+        cmd = self._commands.registered[command_id]
+        cmd.fn(api.CommandContext(self.window, view, "palette"), **args)
+
+    def open_results(self, view: api.View) -> FakeSurface:
+        """The tab shows its results panel: the preview provider's factory runs."""
+        surface = FakeSurface(f"sql_client.results.{view.id}")
+        session = self.providers["results"]["factory"](view, surface)
+        session.shown()
+        return surface
+
+
+async def done(value: Any = None) -> Any:
+    await asyncio.sleep(0)
+    return value

@@ -1,0 +1,25 @@
+.item {
+  border: 1px solid var(--u3k-border, #444);
+  border-left: 3px solid var(--u3k-warning, #cca700);
+  border-radius: 3px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+}
+
+.item pre {
+  margin: 0 0 6px;
+  max-height: 9em;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.item ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.rows {
+  margin-top: 4px;
+  font-weight: 600;
+}

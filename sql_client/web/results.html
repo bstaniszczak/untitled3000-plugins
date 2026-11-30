@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>SQL results</title>
+    <link rel="stylesheet" href="common.css" />
+    <link rel="stylesheet" href="results.css" />
+    <script type="module" src="results.js"></script>
+  </head>
+  <body>
+    <div id="bar">
+      <div id="tabs" role="tablist"></div>
+      <div id="tools">
+        <span id="running" class="warning" hidden>Running…</span>
+        <button id="cancel" type="button" hidden>Cancel</button>
+        <span id="range" class="muted"></span>
+        <button id="prev" type="button" title="Previous page">‹</button>
+        <button id="next" type="button" title="Next page">›</button>
+        <button id="export" type="button" title="Export to a CSV file">CSV…</button>
+        <button id="clear" type="button" title="Clear the messages" hidden>Clear</button>
+      </div>
+    </div>
+    <div id="body">
+      <div id="grid" tabindex="0" hidden>
+        <div id="sizer"><div id="head" class="row head"></div><div id="rows"></div></div>
+      </div>
+      <div id="messages" hidden></div>
+      <div id="empty" class="muted">
+        Run a statement (Ctrl+Enter) or the file (Ctrl+Shift+Enter) — results appear here.
+      </div>
+    </div>
+  </body>
+</html>
