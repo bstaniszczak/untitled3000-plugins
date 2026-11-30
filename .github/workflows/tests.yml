@@ -169,3 +169,71 @@ jobs:
       - name: pytest editor_tests
         working-directory: editor
         run: env -u UV_PYTHON uv run python -m pytest -c ../editor_tests/pytest.ini ../editor_tests
+
+  cad-preview-linux:
+    # OCP CAD Preview's 3D page in the real editor on Linux: WebKitGTK under Xvfb (does it
+    # get WebGL 2? Without it the page must show its fallback message). The editor's Linux
+    # setup (its tests.yml): Ubuntu 22.04, wxPython built from its sdist, the build cached.
+    name: CAD preview in the editor (Linux, Xvfb, editor v0.4.0)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+    env:
+      NO_AT_BRIDGE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out the editor at v0.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: mstaniszczak/untitled3000
+          ref: v0.4.0
+          path: editor
+          persist-credentials: false
+      - name: System packages (wxPython source build, virtual display)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev \
+              libgl-dev libegl-dev libjpeg-dev libpng-dev libtiff-dev libsm-dev libxtst-dev \
+              libexpat1-dev xvfb xauth dbus
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - name: wxPython version and uv cache folder
+        id: wx
+        working-directory: editor
+        run: |
+          version="$(uv run --no-project python -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("uv.lock", "rb"))["package"] if p["name"] == "wxpython"))')"
+          echo "wxPython $version, uv cache $(uv cache dir)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "cache-dir=$(uv cache dir)" >> "$GITHUB_OUTPUT"
+      - name: Restore the wxPython build
+        id: wx-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.wx.outputs.cache-dir }}
+          key: wxpython-${{ steps.wx.outputs.version }}-editor-v0.4.0-uv${{ env.UV_VERSION }}-ubuntu-22.04
+      - name: The editor's dev environment (builds wxPython on a cache miss)
+        timeout-minutes: 120
+        working-directory: editor
+        run: |
+          env -u UV_PYTHON uv sync --locked
+          env -u UV_PYTHON uv run python -c "import wx, wx.html2; print('wxPython', wx.version())"
+      - name: Keep only the wheels built from source
+        if: steps.wx-cache.outputs.cache-hit != 'true'
+        run: uv cache prune --ci
+      - name: Save the wxPython build
+        if: steps.wx-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.wx.outputs.cache-dir }}
+          key: ${{ steps.wx-cache.outputs.cache-primary-key }}
+      - name: pytest the CAD preview in the editor
+        working-directory: editor
+        env:
+          U3K_HOME: ${{ runner.temp }}/u3k-home
+        run: >-
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24"
+          env -u UV_PYTHON uv run python -m pytest -c ../editor_tests/pytest.ini -rA
+          ../editor_tests/test_ocp_cad_preview_in_editor.py

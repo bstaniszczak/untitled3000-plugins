@@ -92,7 +92,9 @@ the version in `<plugin>/plugin.json` and that the CHANGELOG has the release. It
 client with PostgreSQL and MySQL* job runs `tests/sql_client/` against both databases in
 service containers (Linux). Its *Plugins in the editor* job runs `editor_tests/` (the Vim
 plugin and the SQL client inside the real editor, wxPython) on Windows from a checkout of
-the editor at its pinned tags (v0.3.0 for plugin API 1.1, v0.4.0 for 1.2). Pull requests
+the editor at its pinned tags (v0.3.0 for plugin API 1.1, v0.4.0 for 1.2). Its *CAD preview in the
+editor (Linux, Xvfb)* job runs the CAD preview's editor test with WebKitGTK (wxPython built
+from source, cached). Pull requests
 from first-time contributors run after a maintainer approves them in the Actions tab.
 
 - **Shared code**: the formatter plugins share the package `shared/formatkit/` (tool
