@@ -1,0 +1,3 @@
+# Run with the CAD environments' Python (3.11 or newer), like the backend they test.
+extend = "../../../pyproject.toml"
+target-version = "py311"
