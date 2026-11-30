@@ -6,6 +6,8 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
 Needs Untitled 3000 0.3.0 (plugin API 1.1).
 
 ### Added
@@ -42,4 +44,5 @@ Needs Untitled 3000 0.3.0 (plugin API 1.1).
 - Sort on save through save participants (order 10, before black), active only in an
   editor that provides them (plugin API 1.1). On API 1.0 the command works.
 
+[0.2.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/isort_format/v0.2.0
 [0.1.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/isort_format/v0.1.0
