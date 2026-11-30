@@ -79,6 +79,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: A desktop-sized display (the image starts at 1024x768)
+        # Windows clamps a window to the display; the status field width check needs a
+        # wider bar (the editor's CI does the same)
+        shell: pwsh
+        run: |
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop }
+          catch { Write-Warning "Set-DisplayResolution failed: $_" }
+          Add-Type -AssemblyName System.Windows.Forms
+          "display: " + [System.Windows.Forms.SystemInformation]::VirtualScreen
       - name: Check out the editor at ${{ matrix.editor }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
