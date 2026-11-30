@@ -1,5 +1,5 @@
 """The real black and isort (dev dependencies): results, the project's config found from the
-file name, and the isort → black chain of the planned save participants."""
+file name, and the isort → black chain of the save participants."""
 
 from __future__ import annotations
 
@@ -170,7 +170,8 @@ def test_save_chain_runs_isort_then_black(configured: Path) -> None:
         ("black_format", black_main, "black"),
         ("isort_format", isort_main, "isort"),
     ):
-        ctx = chain.context(name, FakeWindow(root), {"tool_path": real_tool(tool), "timeout_s": 60})
+        settings = {"tool_path": real_tool(tool), "timeout_s": 60, "on_save": True}
+        ctx = FakeContext(name, FakeWindow(root), settings, chain=chain)
         module.activate(ctx)
     out = asyncio.run(chain.run(MESSY, path=configured))
     assert chain.skipped == []

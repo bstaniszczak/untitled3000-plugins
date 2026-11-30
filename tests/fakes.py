@@ -1,17 +1,20 @@
-"""Test doubles of the editor side of ``untitled3000.api`` (the real ABCs, implemented in
-memory) and of the planned save-participant chain (plugin API 1.1, "E2")."""
+"""Test doubles of the editor side of ``untitled3000.api`` 1.1 (the real ABCs, implemented
+in memory), of an editor before API 1.1 (no ``on_will_save`` / ``View.set_text``) and of
+the editor's save-participant run (``ctx.on_will_save``)."""
 
 from __future__ import annotations
 
 import asyncio
 import inspect
-from collections.abc import Callable, Coroutine, Iterable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from untitled3000 import api
+
+from shared.formatkit.textedit import line_hunks, map_selections
 
 
 class FakeView(api.View):
@@ -27,6 +30,7 @@ class FakeView(api.View):
         self.edit_groups = 0
         self.edits_outside_group = 0
         self.ops: list[tuple[str, int, int, str]] = []  # (kind, begin, end, text)
+        self.set_text_calls: list[tuple[str, bool]] = []  # (text, minimal)
         self._id = FakeView._next_id
         FakeView._next_id += 1
 
@@ -124,6 +128,40 @@ class FakeView(api.View):
 
         return group()
 
+    def set_text(self, text: str, *, minimal: bool = True) -> bool:
+        """Like the editor: one undo step, only the changed line hunks replaced (recorded
+        as one ``set_text`` op), selections mapped through them."""
+        self.set_text_calls.append((text, minimal))
+        if text == self._text:
+            return False
+        hunks = line_hunks(self._text, text)
+        selections = [(r.a, r.b) for r in self._selections]
+        with self.edit():
+            self._record("set_text", 0, len(self._text), text)
+            self._text = text
+        self.set_selections(map_selections(selections, hunks) if minimal else [(0, 0)])
+        return True
+
+    def begin_undo_group(self) -> api.Disposable:
+        return api.Disposable()
+
+    def set_caret(
+        self, style: api.CaretStyle | None = None, *, overtype: bool | None = None
+    ) -> None: ...
+
+    def visible_lines(self) -> tuple[int, int]:
+        return (0, self.line_count() - 1)
+
+    def scroll_to_line(self, line: int, *, at: api.ScrollAt = "top") -> None: ...
+
+    def scroll_lines(self, n: int) -> None: ...
+
+    def page_lines(self) -> int:
+        return 40
+
+    def shift_line(self, line: int, n: int) -> int:
+        return max(0, min(self.line_count() - 1, line + n))
+
     def highlight(
         self,
         key: str,
@@ -138,6 +176,12 @@ class FakeView(api.View):
     def annotate(self, key: str, line: int, text: str | None) -> None: ...
 
     def clear_decorations(self, key: str | None = None) -> None: ...
+
+
+class LegacyView(FakeView):
+    """A view of an editor before API 1.1: no ``set_text``."""
+
+    set_text = None  # type: ignore[assignment]
 
 
 class FakeWindow(api.Window):
@@ -254,8 +298,19 @@ class FakeCommands(api.Commands):
 
 
 class FakeEvents(api.Events):
+    def __init__(self, subscriptions: api.Subscriptions) -> None:
+        self.handlers: list[tuple[str, Callable[[api.Event], None]]] = []
+        self._subscriptions = subscriptions
+
     def on(self, name: str, handler: Callable[[api.Event], None]) -> api.Disposable:
-        return api.Disposable()
+        entry = (name, handler)
+        self.handlers.append(entry)
+        return self._subscriptions.add(lambda: self.handlers.remove(entry))
+
+    def emit(self, event: api.Event) -> None:
+        for name, handler in list(self.handlers):
+            if name == event.name:
+                handler(event)
 
 
 class FakeSettings(api.Settings):
@@ -291,19 +346,28 @@ class _Pending:
 
 
 class FakeContext(api.PluginContext):
-    """A plugin context on API 1.0. ``run_async`` queues the work; :meth:`drain` runs it
+    """A plugin context on API 1.1. ``run_async`` queues the work; :meth:`drain` runs it
     (``asyncio.run``) and calls the callbacks — like the editor's loop + GUI thread, with
-    a point in between where a test can change the buffer."""
+    a point in between where a test can change the buffer. ``on_will_save`` registers in
+    ``chain`` (the editor's save run, :class:`SaveChain`)."""
 
     def __init__(
-        self, name: str, window: FakeWindow | None, settings: dict[str, Any] | None = None
+        self,
+        name: str,
+        window: FakeWindow | None,
+        settings: dict[str, Any] | None = None,
+        *,
+        chain: SaveChain | None = None,
     ) -> None:
         self.subscriptions = api.Subscriptions()
         self._name = name
         self._window = window
         self._commands = FakeCommands(self.subscriptions)
+        self._events = FakeEvents(self.subscriptions)
         self._settings = FakeSettings(settings)
         self._log = FakeLogger()
+        self.chain = chain if chain is not None else SaveChain()
+        self.chain.contexts.append(self)
         self.pending: list[_Pending] = []
         self.errors: list[BaseException] = []
 
@@ -313,7 +377,7 @@ class FakeContext(api.PluginContext):
 
     @property
     def version(self) -> str:
-        return "0.1.0"
+        return "0.2.0"
 
     @property
     def path(self) -> Path:
@@ -324,8 +388,8 @@ class FakeContext(api.PluginContext):
         return self._commands
 
     @property
-    def events(self) -> api.Events:
-        return FakeEvents()
+    def events(self) -> FakeEvents:
+        return self._events
 
     @property
     def settings(self) -> FakeSettings:
@@ -338,6 +402,10 @@ class FakeContext(api.PluginContext):
     @property
     def window(self) -> FakeWindow | None:
         return self._window
+
+    @property
+    def environment(self) -> api.Environment:
+        return api.Environment()
 
     def run_async[T](
         self,
@@ -375,65 +443,107 @@ class FakeContext(api.PluginContext):
         cmd = self._commands.registered[command_id]
         cmd.fn(api.CommandContext(self._window, view, "palette"))
 
+    def on_will_save(
+        self,
+        participant: api.SaveParticipant,
+        *,
+        order: int = 100,
+        languages: Sequence[str] | None = None,
+        timeout: float | None = None,
+    ) -> api.Disposable:
+        entry = Participant(
+            self._name, participant, order, tuple(languages) if languages else None, timeout
+        )
+        chain = self.chain
+        chain.participants.append(entry)
+        return self.subscriptions.add(lambda: chain.participants.remove(entry))
 
-# -- the planned save participants (plugin API 1.1, "E2") -----------------------------------
-@dataclass(frozen=True)
-class WillSave:
-    view: api.View | None
-    path: Path | None
-    text: str
-    syntax: str
-    reason: str = "manual"
+    def set_context(
+        self, key: str, value: api.ContextValue | None, *, view: api.View | None = None
+    ) -> None: ...
+
+    def status_field(
+        self,
+        name: str,
+        *,
+        width: int = 150,
+        order: int = 100,
+        collapse_when_empty: bool = False,
+        on_click: Callable[[], None] | None = None,
+        menu: Callable[[], Sequence[tuple[str, str]]] | None = None,
+    ) -> api.StatusField:
+        raise NotImplementedError
+
+    def on_text_input(
+        self, handler: api.TextInputHandler, *, when: str | None = None
+    ) -> api.Disposable:
+        return api.Disposable()
 
 
+class LegacyContext(FakeContext):
+    """A plugin context of an editor before API 1.1: no ``on_will_save``."""
+
+    on_will_save = None  # type: ignore[assignment]
+
+
+# -- the editor's save run (ctx.on_will_save, API 1.1) ------------------------------------------
 @dataclass
 class Participant:
     plugin: str
-    fn: Callable[[WillSave], Any]
+    fn: Callable[[api.WillSave], Any]
     order: int
     languages: tuple[str, ...] | None
+    timeout: float | None
 
 
 @dataclass
 class SaveChain:
-    """The editor side of E2: participants run one after another in ascending ``order``
-    (ties: plugin name), each on the previous one's output; a failing one is skipped."""
+    """The editor side of a save: the participants run one after another in ascending
+    ``order`` (ties: plugin name), each on the previous one's output; one that raises, times
+    out or returns something else than ``str`` / None is skipped. Then ``file_saved`` goes
+    to every context."""
 
     participants: list[Participant] = field(default_factory=list)
-    skipped: list[tuple[str, BaseException]] = field(default_factory=list)
+    skipped: list[tuple[str, str]] = field(default_factory=list)  # (plugin, why)
+    contexts: list[FakeContext] = field(default_factory=list)
 
-    def context(
-        self, name: str, window: FakeWindow | None, settings: dict[str, Any] | None = None
-    ) -> FakeContext:
-        chain = self
-
-        class E2Context(FakeContext):
-            def on_will_save(
-                self,
-                participant: Callable[[WillSave], Any],
-                *,
-                order: int = 100,
-                languages: Sequence[str] | None = None,
-            ) -> api.Disposable:
-                entry = Participant(
-                    name, participant, order, tuple(languages) if languages else None
-                )
-                chain.participants.append(entry)
-                return self.subscriptions.add(lambda: chain.participants.remove(entry))
-
-        return E2Context(name, window, settings)
-
-    async def run(self, text: str, *, path: Path | None, syntax: str = "python") -> str:
+    async def run(
+        self,
+        text: str,
+        *,
+        path: Path,
+        syntax: str = "python",
+        reason: api.SaveReason = "manual",
+        project_root: Path | None = None,
+    ) -> str:
+        view = FakeView(text, path=path, syntax=syntax)
         for p in sorted(self.participants, key=lambda p: (p.order, p.plugin)):
             if p.languages is not None and syntax not in p.languages:
                 continue
+            save = api.WillSave(view, path, text, syntax, reason, project_root)
             try:
-                result = p.fn(WillSave(None, path, text, syntax))
+                result = p.fn(save)
                 if inspect.isawaitable(result):
-                    result = await result
+                    result = await asyncio.wait_for(_await(result), p.timeout)
+            except TimeoutError:
+                self.skipped.append((p.plugin, "timed out"))
+                continue
             except Exception as e:
-                self.skipped.append((p.plugin, e))
+                self.skipped.append((p.plugin, f"raised {type(e).__name__}: {e}"))
                 continue
             if isinstance(result, str):
                 text = result
+            elif result is not None:
+                self.skipped.append((p.plugin, f"returned {type(result).__name__}"))
         return text
+
+    def save(self, text: str, *, path: Path, **kw: Any) -> str:
+        """:meth:`run` on a fresh loop, then ``file_saved`` (GUI thread) to every context."""
+        out = asyncio.run(self.run(text, path=path, **kw))
+        for ctx in self.contexts:
+            ctx.events.emit(api.Event("file_saved", None, path))
+        return out
+
+
+async def _await[T](awaitable: Awaitable[T]) -> T:
+    return await awaitable

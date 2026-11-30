@@ -4,7 +4,7 @@ version = "0.0.0"
 description = "Plugins for the Untitled 3000 editor (monorepo, one folder per plugin)"
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.12"
+requires-python = ">=3.15"
 # Plugins have no runtime dependencies: they import only the standard library and
 # untitled3000.api (provided by the editor at run time).
 dependencies = []
@@ -32,7 +32,9 @@ override-dependencies = [
 ]
 
 [tool.uv.sources]
-untitled3000 = { git = "https://github.com/mstaniszczak/untitled3000", tag = "v0.2.0" }
+# plugin API 1.1 (save participants, View.set_text) is on the editor's main (0.3.0.dev0,
+# which the manifest check counts as 0.3.0); back to a tag once v0.3.0 is released
+untitled3000 = { git = "https://github.com/mstaniszczak/untitled3000", rev = "420b3b13e721399fd1c96feef684f6d0cc015c7c" }
 
 [dependency-groups]
 dev = [
@@ -46,6 +48,7 @@ dev = [
 
 [tool.ruff]
 line-length = 100
+# the plugin code keeps a syntax older editors (Python 3.12) can still read
 target-version = "py312"
 
 [tool.ruff.lint]
@@ -58,7 +61,7 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 "tools/vim_keymap.py" = ["SIM905"]
 
 [tool.basedpyright]
-pythonVersion = "3.12"
+pythonVersion = "3.15"
 typeCheckingMode = "standard"
 # editor_tests/ runs inside an editor checkout (wxPython, the editor's test fixtures): CI job
 # "Vim in the editor"; this environment has neither

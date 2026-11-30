@@ -1,4 +1,5 @@
-"""The plugin glue on API 1.0 (manual command) and against the planned save participants."""
+"""The plugin glue: the manual command (API 1.1, and 1.0 without save participants) and the
+save participant."""
 
 from __future__ import annotations
 
@@ -6,12 +7,13 @@ import asyncio
 from pathlib import Path
 
 import pytest
+from untitled3000 import api
 
 from black_format import main as black_main
 from black_format.formatkit.plugin import FormatError, Formatter, apply_text
 from isort_format import main as isort_main
 from tests.conftest import fake_tool
-from tests.fakes import FakeContext, FakeView, FakeWindow, SaveChain, WillSave
+from tests.fakes import FakeContext, FakeView, FakeWindow, LegacyContext, SaveChain
 
 CMD = "black_format.format_file"
 
@@ -25,7 +27,9 @@ def setup(mode: str, text: str, *, root: Path | None = None, path: Path | None =
 
 
 def test_activation_on_api_1_0_registers_the_command_only() -> None:
-    ctx, _, _ = setup("format", "")
+    ctx = LegacyContext("black_format", FakeWindow(), {"tool_path": fake_tool("format")})
+    black_main.activate(ctx)
+    assert ctx.chain.participants == []
     cmd = ctx.commands.registered[CMD]
     assert (cmd.kind, cmd.when) == ("text", "syntax == 'python'")
     assert "save participants" in ctx.log.text("info")
@@ -140,11 +144,15 @@ def test_apply_text_pure_insertion_uses_insert() -> None:
     assert apply_text(view, "a\nb\n") == 0
 
 
-# -- planned API 1.1: save participants ------------------------------------------------------
+# -- API 1.1: save participants ----------------------------------------------------------------
+def will_save(name: str, text: str, syntax: str = "python") -> api.WillSave:
+    return api.WillSave(FakeView(text), Path(name), text, syntax, "manual")
+
+
 def test_participant_registered_with_order_and_language() -> None:
     chain = SaveChain()
     for name, module in (("black_format", black_main), ("isort_format", isort_main)):
-        ctx = chain.context(name, FakeWindow(), {"tool_path": fake_tool("echo")})
+        ctx = FakeContext(name, FakeWindow(), {"tool_path": fake_tool("echo")}, chain=chain)
         module.activate(ctx)
         assert "save participant registered" in ctx.log.text("info")
     assert sorted((p.plugin, p.order, p.languages) for p in chain.participants) == [
@@ -154,37 +162,33 @@ def test_participant_registered_with_order_and_language() -> None:
 
 
 def test_participant_off_by_setting_or_not_python() -> None:
-    chain = SaveChain()
-    ctx = chain.context(
+    ctx = FakeContext(
         "black_format", FakeWindow(), {"tool_path": fake_tool("format"), "on_save": False}
     )
     formatter = Formatter(ctx, black_main.SPEC)
-    assert formatter.will_save(WillSave(None, Path("a.py"), "a=b\n", "python")) is None
+    assert formatter.will_save(will_save("a.py", "a=b\n")) is None
     ctx.settings.own["on_save"] = True
-    assert formatter.will_save(WillSave(None, Path("a.md"), "a=b\n", "markdown")) is None
-    result = formatter.will_save(WillSave(None, Path("a.py"), "a=b\n", "python"))
+    assert formatter.will_save(will_save("a.md", "a=b\n", "markdown")) is None
+    result = formatter.will_save(will_save("a.py", "a=b\n"))
     assert result is not None
     assert asyncio.run(result) == "a = b\n"  # type: ignore[arg-type]
 
 
 def test_participant_failure_raises_for_the_editor_to_skip() -> None:
     chain = SaveChain()
-    ctx = chain.context("black_format", FakeWindow(), {"tool_path": fake_tool("syntax")})
+    ctx = FakeContext("black_format", FakeWindow(), {"tool_path": fake_tool("syntax")}, chain=chain)
     black_main.activate(ctx)
     out = asyncio.run(chain.run("x = (\n", path=Path("a.py")))
     assert out == "x = (\n"
-    [(plugin, exc)] = chain.skipped
+    [(plugin, why)] = chain.skipped
     assert plugin == "black_format"
-    assert isinstance(exc, FormatError)
-    assert str(exc).startswith("black: cannot parse")
-    assert "cannot parse" in exc.detail
+    assert why.startswith(f"raised {FormatError.__name__}: black: cannot parse")
 
 
 def test_unchanged_participant_returns_none() -> None:
-    chain = SaveChain()
-    ctx = chain.context("black_format", FakeWindow(), {"tool_path": fake_tool("echo")})
+    ctx = FakeContext("black_format", FakeWindow(), {"tool_path": fake_tool("echo")})
     formatter = Formatter(ctx, black_main.SPEC)
-    result = formatter.will_save(WillSave(None, Path("a.py"), "a = b\n", "python"))
+    result = formatter.will_save(will_save("a.py", "a = b\n"))
     assert result is not None
     assert asyncio.run(result) is None  # type: ignore[arg-type]
 
@@ -195,7 +199,7 @@ def test_chain_order_is_isort_then_black_whatever_the_activation_order(first: st
     modules = {"black_format": black_main, "isort_format": isort_main}
     order = [first, *(n for n in modules if n != first)]
     for name in order:
-        ctx = chain.context(name, FakeWindow(), {"tool_path": fake_tool("args")})
+        ctx = FakeContext(name, FakeWindow(), {"tool_path": fake_tool("args")}, chain=chain)
         modules[name].activate(ctx)
     ran = [p.plugin for p in sorted(chain.participants, key=lambda p: (p.order, p.plugin))]
     assert ran == ["isort_format", "black_format"]
