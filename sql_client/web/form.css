@@ -1,0 +1,39 @@
+.grid {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 12px;
+  align-items: center;
+}
+
+.grid > label,
+.grid > span {
+  text-align: right;
+  align-self: start;
+  padding-top: 4px;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.check {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  text-align: left !important;
+}
+
+.hint {
+  font-size: 0.9em;
+}
+
+[hidden],
+.hide {
+  display: none !important;
+}
+
+#status {
+  min-height: 1.3em;
+}

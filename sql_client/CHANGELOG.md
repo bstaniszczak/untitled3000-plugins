@@ -1,0 +1,36 @@
+# Changelog — SQL Client (`sql_client`)
+
+All notable changes to this plugin are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the plugin uses
+[Semantic Versioning](https://semver.org/). Releases are tagged `sql_client/vX.Y.Z`.
+
+## [Unreleased]
+
+The first release. Needs Untitled 3000 0.4.0 (plugin API 1.2).
+
+### Added
+
+- PostgreSQL (psycopg 3), MySQL / MariaDB (PyMySQL) and SQLite, in the plugin's own
+  environment; every database call runs in the plugin's backend process, so a stuck driver
+  never freezes the editor.
+- Connections in `sql_client.connections` (user settings and a project's
+  `.untitled/project.json`; a project entry wins by name), never with a password.
+- **SQL: Add Connection…** / **SQL: Edit Connection…**: a form with *Test connection*; it
+  writes the user or project settings in place (comments kept) and keeps the password in the
+  system keychain (`ctx.secrets`, one key per connection name). Without a saved password,
+  `PGPASSWORD` / `~/.pgpass` and `MYSQL_PWD` / `~/.my.cnf` are used before you are asked.
+- **SQL: Run Statement** (Ctrl+Enter: the statement at the caret or the selection),
+  **SQL: Run File** (Ctrl+Shift+Enter), **SQL: Cancel**, **SQL: New Console** (an untitled
+  SQL tab that keeps its connection across restarts), **SQL: Choose Connection…**.
+- The results panel below SQL tabs: a tab per result set and Messages, a virtual grid with
+  paging (PostgreSQL through a scrollable server-side cursor), NULL / binary / dates shown
+  distinctly, CSV export of a page or of all rows (streamed).
+- A toolbar above SQL tabs: connection, database / schema, read-only flag, Run / Cancel.
+- SQL errors marked in the editor (squiggle and annotation) at PostgreSQL's position,
+  MySQL's line, or the statement's first line.
+- Read-only connections enforced by the session; a confirmation before risky statements
+  (DELETE / UPDATE without WHERE with a row count, DROP, TRUNCATE, destructive ALTER,
+  unknown statements) on writable connections.
+- Hovering a table name shows its columns.
+- Settings `connections`, `default_connection`, `page_size`, `max_rows`, `csv_delimiter`;
+  context key `sql_client.running`.

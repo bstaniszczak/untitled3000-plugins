@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>SQL connection</title>
+    <link rel="stylesheet" href="common.css" />
+    <link rel="stylesheet" href="form.css" />
+    <script type="module" src="connection.js"></script>
+  </head>
+  <body>
+    <form id="form" class="dialog" novalidate>
+      <div class="content grid">
+        <label for="name">Name</label>
+        <input id="name" required autocomplete="off" spellcheck="false" />
+
+        <label for="dialect">Database</label>
+        <select id="dialect">
+          <option value="postgresql">PostgreSQL</option>
+          <option value="mysql">MySQL / MariaDB</option>
+          <option value="sqlite">SQLite</option>
+        </select>
+
+        <label for="host" class="server">Host</label>
+        <input id="host" class="server" placeholder="localhost" autocomplete="off" spellcheck="false" />
+
+        <label for="port" class="server">Port</label>
+        <input id="port" class="server" inputmode="numeric" autocomplete="off" />
+
+        <label for="database" class="server">Database</label>
+        <input id="database" class="server" autocomplete="off" spellcheck="false" />
+
+        <label for="user" class="server">User</label>
+        <input id="user" class="server" autocomplete="off" spellcheck="false" />
+
+        <label for="password" class="server">Password</label>
+        <div class="server stack">
+          <input id="password" type="password" autocomplete="new-password" />
+          <span id="password-hint" class="muted hint"></span>
+          <label id="forget-row" class="check" hidden>
+            <input id="forget" type="checkbox" /> forget the saved password
+          </label>
+        </div>
+
+        <label for="path" class="file">Database file</label>
+        <div class="file stack">
+          <input id="path" placeholder="data/app.db (relative to the project folder)" spellcheck="false" />
+          <label class="check"><input id="create" type="checkbox" /> create the file when it is missing</label>
+        </div>
+
+        <span></span>
+        <div class="stack">
+          <label class="check"><input id="read_only" type="checkbox" /> read-only (enforced by the session)</label>
+          <label class="check"
+            ><input id="confirm_risky" type="checkbox" checked /> confirm risky statements (DELETE / UPDATE
+            without WHERE, DROP, TRUNCATE …)</label
+          >
+        </div>
+
+        <label for="options">Options</label>
+        <div class="stack">
+          <input id="options" class="mono" placeholder='{"sslmode": "require"}' spellcheck="false" />
+          <span class="muted hint">driver options as JSON (optional)</span>
+        </div>
+
+        <span>Save in</span>
+        <div class="stack">
+          <label class="check"><input type="radio" name="layer" value="user" checked /> user settings</label>
+          <label class="check" id="project-row"
+            ><input type="radio" name="layer" value="project" /> this project (<span id="project-name"></span
+            >/.untitled/project.json)</label
+          >
+        </div>
+      </div>
+      <div id="status" class="muted" role="status"></div>
+      <div class="buttons">
+        <button id="test" type="button">Test connection</button>
+        <span class="grow"></span>
+        <button id="cancel" type="button">Cancel</button>
+        <button id="save" type="submit" class="primary">Save</button>
+      </div>
+    </form>
+  </body>
+</html>

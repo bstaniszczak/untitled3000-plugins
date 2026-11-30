@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Export to CSV</title>
+    <link rel="stylesheet" href="common.css" />
+    <link rel="stylesheet" href="form.css" />
+    <script type="module" src="export.js"></script>
+  </head>
+  <body>
+    <form id="form" class="dialog" novalidate>
+      <div class="content grid">
+        <label for="path">File</label>
+        <input id="path" spellcheck="false" />
+        <span>Rows</span>
+        <div class="stack">
+          <label class="check"><input type="radio" name="scope" value="all" checked /> all rows (streamed to the file)</label>
+          <label class="check"><input type="radio" name="scope" value="page" /> this page only</label>
+        </div>
+      </div>
+      <div id="status" class="muted" role="status"></div>
+      <div class="buttons">
+        <span class="grow"></span>
+        <button id="cancel" type="button">Cancel</button>
+        <button id="ok" type="submit" class="primary">Export</button>
+      </div>
+    </form>
+  </body>
+</html>

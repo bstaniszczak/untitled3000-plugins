@@ -1,0 +1,528 @@
+"""The plugin inside a fake editor (API 1.2 stand-ins) with the real backend handlers on
+SQLite: running, the results panel, the confirmation, errors in the editor, cancel, the
+toolbar, consoles, the connection form and passwords."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sqlite3
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from untitled3000 import api
+
+from sql_client import connections as cx
+from sql_client import jsonc_edit
+from sql_client import main as plugin
+
+from .fakes_sql import FakeSurface, SqlContext, SqlView, SqlWindow
+
+
+@pytest.fixture
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("U3K_HOME", str(tmp_path / "home"))
+    return tmp_path / "home"
+
+
+@pytest.fixture
+def dbfile(tmp_path: Path) -> Path:
+    path = tmp_path / "proj" / "data" / "app.db"
+    path.parent.mkdir(parents=True)
+    c = sqlite3.connect(path)
+    c.execute("create table items (id integer primary key, name text)")
+    c.executemany("insert into items (name) values (?)", [(f"n{i}",) for i in range(1, 1001)])
+    c.commit()
+    c.close()
+    return path
+
+
+def rows_in(dbfile: Path) -> tuple[int]:
+    c = sqlite3.connect(dbfile)
+    try:
+        return c.execute("select count(*) from items").fetchone()
+    finally:
+        c.close()
+
+
+def write_user(home: Path, connections: list[dict[str, Any]]) -> Path:
+    f = cx.user_settings_file({"U3K_HOME": str(home)})
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"sql_client": {"connections": connections}}), encoding="utf-8")
+    return f
+
+
+LOCAL = {"name": "local", "dialect": "sqlite", "path": "data/app.db"}
+
+
+@pytest.fixture
+def ctx(home: Path, dbfile: Path) -> Iterator[SqlContext]:
+    write_user(home, [LOCAL])
+    window = SqlWindow(dbfile.parent.parent)
+    c = SqlContext(window, {"page_size": 100})
+    plugin.activate(c)
+    c.run_all()
+    yield c
+    c.discard()
+
+
+def client(ctx: SqlContext) -> plugin.SqlClient:
+    assert plugin.CLIENT is not None and plugin.CLIENT.ctx is ctx
+    return plugin.CLIENT
+
+
+def sql_tab(ctx: SqlContext, text: str, caret: int = 0) -> tuple[SqlView, FakeSurface]:
+    window = ctx.window
+    assert isinstance(window, SqlWindow)
+    view = SqlView(text, syntax="sql")
+    window.add(view)
+    view.set_selections([(caret, caret)])
+    client(ctx).tab(view)
+    return view, ctx.open_results(view)
+
+
+def test_activation_registers_everything(ctx: SqlContext) -> None:
+    assert set(ctx.commands.registered) == {
+        "sql.run_statement",
+        "sql.run_file",
+        "sql.cancel",
+        "sql.new_console",
+        "sql.add_connection",
+        "sql.edit_connection",
+        "sql.choose_connection",
+    }
+    results = ctx.providers["results"]
+    assert results["placement"] == "bottom" and results["mode"] == "always"
+    assert results["syntaxes"] == ["sql"] and results["entry"] == "web/results.html"
+    assert ctx.toolbar is not None
+    assert [i.id for i in ctx.toolbar.items] == ["conn", "schema", "ro", "run", "cancel", "state"]
+    assert ctx.toolbar.item("run").when == "!sql_client.running"
+    assert ctx.hovers
+    assert [c.name for c in client(ctx).known_connections()] == ["local"]
+
+
+def test_run_statement_at_the_caret(ctx: SqlContext) -> None:
+    text = "select count(*) from items;\nselect id, name from items order by id"
+    view, page = sql_tab(ctx, text, caret=len(text))
+    assert page.kinds() == ["replay"]
+    tab = client(ctx).tab(view)
+    assert tab.connection == "local"  # the only connection
+    ctx.run_cmd("sql.run_statement", view)
+    assert ctx.context[("sql_client.running", view.id)] is True
+    ctx.run_all()
+    assert ctx.context[("sql_client.running", view.id)] is None
+    assert page.kinds()[1] == "reset"
+    (result,) = page.of("result")
+    assert [c["name"] for c in result["result"]["columns"]] == ["id", "name"]
+    assert len(result["result"]["rows"]) == 100 and result["result"]["has_more"]
+    texts = [m["text"] for m in page.of("message")]
+    assert texts == [
+        "select id, name from items order by id — more than 100 rows (" + texts[0].split("(")[-1]
+    ]
+    assert page.kinds()[-1] == "state"
+    assert ctx.fake_backend.methods() == ["plan", "execute", "schemas"]
+    assert not tab.running and tab.connected
+    # the next page through the panel
+    page.send({"kind": "page", "id": result["result"]["id"], "offset": 100})
+    ctx.run_all()
+    (rows,) = page.of("rows")
+    assert rows["offset"] == 100 and rows["rows"][0] == ["101", "n101"]
+
+
+def test_run_file_and_selection(ctx: SqlContext) -> None:
+    text = "select 1;\nselect 2;\nselect 3"
+    view, page = sql_tab(ctx, text)
+    ctx.run_cmd("sql.run_file", view)
+    ctx.run_all()
+    assert len(page.of("result")) == 3
+    assert page.of("message")[-1]["text"].startswith("3 statements done")
+    view.set_selections([(10, len(text))])
+    ctx.run_cmd("sql.run_statement", view)
+    ctx.run_all()
+    assert len(page.of("result")) == 5
+
+
+def test_nothing_to_run(ctx: SqlContext) -> None:
+    view, page = sql_tab(ctx, "-- just a comment")
+    ctx.run_cmd("sql.run_statement", view)
+    ctx.run_all()
+    assert page.of("message")[-1]["text"] == "Nothing to run here"
+    assert "execute" not in ctx.fake_backend.methods()
+
+
+def test_risky_statement_asks_first(ctx: SqlContext, dbfile: Path) -> None:
+    view, page = sql_tab(ctx, "delete from items")
+    ctx.run_cmd("sql.run_statement", view)
+    ctx.run_all()
+    window = ctx.window
+    assert isinstance(window, SqlWindow)
+    (dialog,) = window.dialogs
+    assert dialog.entry == "web/confirm.html"
+    (item,) = dialog.data["statements"]
+    assert item["count"] == 1000 and "WHERE" in item["reasons"][0]
+    assert "execute" not in ctx.fake_backend.methods()
+    dialog.close(None)  # Cancel / Escape
+    assert page.of("message")[-1]["text"].startswith("Not run")
+    assert not client(ctx).tab(view).running
+    assert rows_in(dbfile) == (1000,)
+    # again, and run it
+    ctx.run_cmd("sql.run_statement", view)
+    ctx.run_all()
+    window.dialogs[-1].close("run")
+    ctx.run_all()
+    assert rows_in(dbfile) == (0,)
+
+
+def test_safe_statements_and_read_only_connections_never_ask(ctx: SqlContext, home: Path) -> None:
+    window = ctx.window
+    assert isinstance(window, SqlWindow)
+    view, _ = sql_tab(ctx, "update items set name = 'x' where id = 1")
+    ctx.run_cmd("sql.run_statement", view)
+    ctx.run_all()
+    assert window.dialogs == []
+    write_user(home, [{**LOCAL, "read_only": True}])
+    client(ctx).reload_connections()
+    ctx.run_all()
+    view2, page2 = sql_tab(ctx, "delete from items")
+    assert ctx.toolbar is not None
+    assert ctx.toolbar.values[(view2.id, "ro")] == "read-only"
+    ctx.run_cmd("sql.run_statement", view2)
+    ctx.run_all()
+    assert window.dialogs == []
+    assert page2.of("message")[-1]["level"] == "error"  # mode=ro refused it
+
+
+def test_an_error_is_marked_in_the_editor(ctx: SqlContext) -> None:
+    text = "select 1;\nselect id,\n  nmae\nfrom items"
+    view, page = sql_tab(ctx, text, caret=len(text))
+    ctx.run_cmd("sql.run_statement", view)
+    ctx.run_all()
+    assert page.of("message")[-1]["level"] == "error"
+    regions, style = view.highlights[plugin.ERROR_KEY]
+    assert style == "squiggle"
+    assert text[regions[0].begin : regions[0].end] == "select id,"  # SQLite: the first line
+    line, note = view.annotations[plugin.ERROR_KEY]
+    assert line == 1 and note is not None and "nmae" in note
+    # the next run clears it
+    view.set_selections([(0, 0)])
+    ctx.run_cmd("sql.run_statement", view)
+    ctx.run_all()
+    assert plugin.ERROR_KEY not in view.highlights
+
+
+def test_no_error_marks_after_edits(ctx: SqlContext) -> None:
+    view, _ = sql_tab(ctx, "select nmae from items")
+    ctx.run_cmd("sql.run_statement", view)
+    view.type_text(0, "\n")  # the user types while it runs
+    ctx.run_all()
+    assert view.highlights == {}
+
+
+def test_cancel_stops_the_backend_when_the_database_does_not(
+    ctx: SqlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(plugin, "CANCEL_GRACE_S", 0.01)
+    view, page = sql_tab(ctx, "select 1")
+    tab = client(ctx).tab(view)
+    ctx.run_cmd("sql.cancel", view)
+    assert ctx.window is not None
+    assert "nothing is running" in ctx.window.statuses[-1]  # type: ignore[attr-defined]
+    ctx.run_cmd("sql.run_statement", view)
+    ctx.drain()  # the plan; the statement "runs" now
+    assert tab.running
+    tab.backend = ctx.fake_backend
+    ctx.discard()  # it never finishes on its own
+    ctx.run_cmd("sql.cancel", view)
+    ctx.run_all()
+    assert ("cancel", {"session": tab.session}) in ctx.fake_backend.requests
+    assert ctx.fake_backend.stopped == 1
+    assert not tab.connected
+    assert "restarting the SQL backend" in page.of("message")[-1]["text"]
+
+
+def test_toolbar_choices_and_schema(ctx: SqlContext) -> None:
+    view, _ = sql_tab(ctx, "select 1")
+    c = client(ctx)
+    assert c.connection_choices(view) == ["local", plugin.ADD_CONNECTION]
+    ctx.run_all()
+    ctx.run_cmd("sql.run_statement", view)
+    ctx.run_all()
+    assert c.schema_choices(view) == ["main"]  # loaded after the first run
+    assert ctx.toolbar is not None
+    assert ctx.toolbar.values[(view.id, "state")] == "connected"
+    c.on_schema_picked(view, "main")
+    assert view.get_state() == {"connection": "local", "schema": "main"}
+
+
+def test_a_tab_without_connection_asks_for_one(ctx: SqlContext, home: Path) -> None:
+    write_user(home, [LOCAL, {**LOCAL, "name": "other"}])
+    client(ctx).reload_connections()
+    ctx.run_all()
+    view, page = sql_tab(ctx, "select 42")
+    c = client(ctx)
+    assert c.tab(view).connection is None
+    assert c.connection_choices(view)[0] == plugin.NO_CONNECTION
+    ctx.run_cmd("sql.run_statement", view)
+    window = ctx.window
+    assert isinstance(window, SqlWindow)
+    assert [i.text for i in window.panels[-1][0]] == ["local", "other", plugin.ADD_CONNECTION]
+    window.pick("other")
+    ctx.run_all()
+    assert view.get_state() == {"connection": "other"}
+    assert page.of("result")[0]["result"]["rows"] == [["42"]]
+
+
+def test_new_console_keeps_its_connection(ctx: SqlContext) -> None:
+    ctx.run_cmd("sql.new_console", None)
+    window = ctx.window
+    assert isinstance(window, SqlWindow)
+    view = window.views()[-1]
+    assert view.syntax == "sql"
+    assert view.get_state() == {"connection": "local"}
+    assert window.titles[-1] == "SQL: local"
+    assert client(ctx).tab(view).connection == "local"
+
+
+def test_default_connection_setting(home: Path, dbfile: Path) -> None:
+    write_user(home, [LOCAL, {**LOCAL, "name": "b"}])
+    ctx = SqlContext(SqlWindow(dbfile.parent.parent), {"default_connection": "b"})
+    plugin.activate(ctx)
+    ctx.run_all()
+    view, _ = sql_tab(ctx, "select 1")
+    assert client(ctx).tab(view).connection == "b"
+    ctx.discard()
+
+
+def test_project_connections_win_by_name(home: Path, dbfile: Path) -> None:
+    write_user(home, [{**LOCAL, "read_only": True}, {**LOCAL, "name": "user_only"}])
+    root = dbfile.parent.parent
+    project = cx.project_file(root)
+    project.parent.mkdir()
+    project.write_text(
+        json.dumps({"settings": {"sql_client": {"connections": [LOCAL]}}}), encoding="utf-8"
+    )
+    ctx = SqlContext(SqlWindow(root))
+    plugin.activate(ctx)
+    ctx.run_all()
+    conns = client(ctx).known_connections()
+    assert [(c.name, c.source, c.read_only) for c in conns] == [
+        ("local", "project", False),
+        ("user_only", "user", False),
+    ]
+    ctx.discard()
+
+
+def test_add_connection_form_tests_and_saves(ctx: SqlContext, home: Path) -> None:
+    window = ctx.window
+    assert isinstance(window, SqlWindow)
+    ctx.run_cmd("sql.add_connection", None)
+    (dialog,) = window.dialogs
+    assert dialog.entry == "web/connection.html"
+    assert dialog.data["mode"] == "add" and dialog.data["names"] == ["local"]
+    assert dialog.data["project"] == str(window.project_root)
+    # Test connection: through the backend
+    dialog.send(
+        {"kind": "test", "connection": {"name": "x", "dialect": "sqlite", "path": "data/app.db"}}
+    )
+    ctx.run_all()
+    assert dialog.of("test_result")[-1]["ok"] is True
+    assert "SQLite" in dialog.of("test_result")[-1]["message"]
+    dialog.send(
+        {"kind": "test", "connection": {"name": "x", "dialect": "sqlite", "path": "nope.db"}}
+    )
+    ctx.run_all()
+    assert dialog.of("test_result")[-1]["ok"] is False
+    # Save: a PostgreSQL connection in the project, its password in the secrets
+    dialog.close(
+        {
+            "connection": {
+                "name": "Prod DB",
+                "dialect": "postgresql",
+                "host": "db1",
+                "user": "app",
+            },
+            "password": "s3cret",
+            "layer": "project",
+        }
+    )
+    ctx.run_all()
+    assert window.project_root is not None
+    text = cx.project_file(window.project_root).read_text(encoding="utf-8")
+    assert jsonc_edit.get(text, cx.PROJECT_PATH) == [
+        {"name": "Prod DB", "dialect": "postgresql", "host": "db1", "port": 5432, "user": "app"}
+    ]
+    assert "s3cret" not in text
+    assert ctx.secrets.values == {"Prod:0020DB": "s3cret"}
+    assert [c.name for c in client(ctx).known_connections()] == ["local", "Prod DB"]
+
+
+def test_edit_connection_renames_and_moves_the_password(ctx: SqlContext, home: Path) -> None:
+    write_user(home, [{"name": "pg", "dialect": "postgresql", "host": "h"}])
+    client(ctx).reload_connections()
+    ctx.run_all()
+    ctx.secrets.values["pg"] = "pw"
+    window = ctx.window
+    assert isinstance(window, SqlWindow)
+    ctx.run_cmd("sql.edit_connection", None, name="pg")
+    ctx.run_all()
+    (dialog,) = window.dialogs
+    assert dialog.data["mode"] == "edit" and dialog.data["has_password"] is True
+    assert dialog.data["connection"]["host"] == "h"
+    dialog.close(
+        {"connection": {"name": "pg2", "dialect": "postgresql", "host": "h2"}, "layer": "user"}
+    )
+    ctx.run_all()
+    text = cx.user_settings_file().read_text(encoding="utf-8")
+    assert [c["name"] for c in jsonc_edit.get(text, cx.USER_PATH)] == ["pg2"]
+    assert ctx.secrets.values == {"pg2": "pw"}
+
+
+def test_forget_password(ctx: SqlContext, home: Path) -> None:
+    write_user(home, [{"name": "pg", "dialect": "postgresql"}])
+    client(ctx).reload_connections()
+    ctx.run_all()
+    ctx.secrets.values["pg"] = "pw"
+    original = client(ctx).find_connection("pg")
+    assert original is not None
+    asyncio.run(client(ctx).store_password(original, original, None, True))
+    assert ctx.secrets.values == {}
+
+
+def test_password_is_asked_when_the_server_refuses(ctx: SqlContext) -> None:
+    conn = cx.parse({"name": "pg", "dialect": "postgresql"})[0]
+    assert conn is not None
+    backend = ctx.fake_backend
+    backend.fail_with["test"] = [
+        api.BackendError(plugin.AUTH_FAILED, "password authentication failed")
+    ]
+    calls: list[Any] = []
+
+    async def fake_request(method: str, params: Any = None, **kw: Any) -> Any:
+        calls.append(params["password"])
+        if params["password"] != "right":
+            raise api.BackendError(plugin.AUTH_FAILED, "password authentication failed")
+        return {"ok": True}
+
+    backend.request = fake_request  # type: ignore[method-assign]
+    ctx.secrets.answers = ["right"]
+    out = asyncio.run(client(ctx).call(conn, backend, "test", {}, root=None, timeout=1))
+    assert out == {"ok": True}
+    assert calls == [None, "right"]
+    assert ctx.secrets.prompts[0][:2] == ("pg", "Password for pg")
+    assert ctx.secrets.values == {"pg": "right"}  # remembered by the prompt
+    # a cancelled prompt
+    ctx.secrets.values.clear()
+    ctx.secrets.answers = [None]
+    with pytest.raises(plugin.Cancelled):
+        asyncio.run(client(ctx).call(conn, backend, "test", {}, root=None, timeout=1))
+
+
+def test_export_from_the_panel(ctx: SqlContext, tmp_path: Path) -> None:
+    view, page = sql_tab(ctx, "select id, name from items order by id")
+    ctx.run_cmd("sql.run_statement", view)
+    ctx.run_all()
+    rid = page.of("result")[0]["result"]["id"]
+    page.send({"kind": "export", "id": rid, "scope": "all", "offset": 0})
+    window = ctx.window
+    assert isinstance(window, SqlWindow)
+    dialog = window.dialogs[-1]
+    assert dialog.entry == "web/export.html"
+    assert dialog.data["path"].endswith(".csv") and dialog.data["path"].startswith(
+        str(window.project_root)
+    )
+    dialog.close({"path": "out/../items.csv", "scope": "all"})
+    ctx.run_all()
+    assert window.project_root is not None
+    out = window.project_root / "items.csv"
+    assert len(out.read_text(encoding="utf-8").splitlines()) == 1001
+    assert page.of("message")[-1]["text"].startswith("Exported 1000 rows")
+
+
+def test_hover_shows_the_columns_of_a_table(ctx: SqlContext) -> None:
+    text = "select * from items"
+    view, _ = sql_tab(ctx, text)
+    hover = ctx.hovers[0]
+    assert hover(view, 16) is None  # not connected yet
+    ctx.run_cmd("sql.run_statement", view)
+    ctx.run_all()
+    result = asyncio.run(hover(view, 16))
+    assert isinstance(result, api.Hover)
+    assert "**items** (2 columns)" in result.markdown and "`id`" in result.markdown
+    region = result.region
+    assert region is not None and text[region.begin : region.end] == "items"
+    assert asyncio.run(hover(view, 2)) is None  # "select" is no table
+
+
+def test_a_closed_tab_closes_its_session(ctx: SqlContext) -> None:
+    view, _ = sql_tab(ctx, "select 1")
+    ctx.run_cmd("sql.run_statement", view)
+    ctx.run_all()
+    tab = client(ctx).tab(view)
+    assert ctx.fake_backend.handlers.sessions.find(tab.session) is not None
+    view.close()
+    assert tab.page is not None
+    tab.page.dispose()
+    ctx.run_all()
+    assert ctx.fake_backend.handlers.sessions.find(tab.session) is None
+    assert view.id not in client(ctx).tabs
+
+
+def test_a_late_panel_gets_everything_again(ctx: SqlContext) -> None:
+    window = ctx.window
+    assert isinstance(window, SqlWindow)
+    view = SqlView("select 7", syntax="sql")
+    window.add(view)
+    ctx.run_cmd("sql.run_statement", view)
+    assert ctx.executed == ["view.toggle_preview_panel"]  # the panel was not there: show it
+    ctx.run_all()
+    page = ctx.open_results(view)
+    (replay,) = page.of("replay")
+    assert replay["results"][0]["rows"] == [["7"]]
+    assert replay["page_size"] == 100
+
+
+def test_backend_restart_marks_tabs_disconnected(ctx: SqlContext) -> None:
+    view, _ = sql_tab(ctx, "select 1")
+    ctx.run_cmd("sql.run_statement", view)
+    ctx.run_all()
+    tab = client(ctx).tab(view)
+    assert tab.connected
+    asyncio.run(ctx.fake_backend.stop())
+    assert not tab.connected
+    assert ctx.toolbar is not None and ctx.toolbar.values[(view.id, "state")] == ""
+
+
+def test_a_tab_opened_before_the_connections_were_read(home: Path, dbfile: Path) -> None:
+    write_user(home, [LOCAL])
+    window = SqlWindow(dbfile.parent.parent)
+    view = window.add(SqlView("select 1", syntax="sql"))
+    ctx = SqlContext(window)
+    plugin.activate(ctx)  # the active tab is known at once, the connections a moment later
+    assert client(ctx).tab(view).connection is None
+    ctx.run_all()
+    assert client(ctx).tab(view).connection == "local"
+    ctx.discard()
+
+
+def test_cancel_before_anything_runs_drops_the_run(ctx: SqlContext) -> None:
+    view, page = sql_tab(ctx, "select 1")
+    tab = client(ctx).tab(view)
+    ctx.run_cmd("sql.run_statement", view)
+    assert tab.running and tab.phase == "plan"
+    ctx.run_cmd("sql.cancel", view)
+    assert not tab.running
+    assert page.of("message")[-1]["text"] == "Cancelled — nothing ran"
+    ctx.run_all()  # the plan's answer comes back: ignored
+    assert "execute" not in ctx.fake_backend.methods()
+    assert ctx.fake_backend.stopped == 0
+
+
+def test_export_path_resolves_dot_dot_by_name(tmp_path: Path) -> None:
+    folder = tmp_path / "proj"
+    assert plugin.export_path("out/../items.csv", folder) == folder / "items.csv"
+    assert plugin.export_path(" a/b.csv ", folder) == folder / "a" / "b.csv"
+    absolute = tmp_path / "x" / ".." / "y.csv"
+    assert plugin.export_path(str(absolute), folder) == tmp_path / "y.csv"
+    assert plugin.export_path("~/r.csv", folder) == Path.home() / "r.csv"

@@ -1,0 +1,108 @@
+/* Shared by the SQL client's pages: the editor's theme variables (set on <html>). */
+:root {
+  color-scheme: light dark;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--u3k-bg, #1e1e1e);
+  color: var(--u3k-fg, #d4d4d4);
+  font-family: var(--u3k-font, system-ui, sans-serif);
+  font-size: var(--u3k-font-size, 13px);
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: var(--u3k-input-fg, var(--u3k-fg));
+  background: var(--u3k-input-bg, var(--u3k-bg));
+  border: 1px solid var(--u3k-border, #444);
+  border-radius: 3px;
+  padding: 3px 8px;
+}
+
+button {
+  cursor: pointer;
+  background: var(--u3k-panel-bg, var(--u3k-bg));
+  color: var(--u3k-panel-fg, var(--u3k-fg));
+}
+
+button:hover:not(:disabled) {
+  background: var(--u3k-hover, #2a2d2e);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button.primary {
+  background: var(--u3k-accent, #0e639c);
+  border-color: var(--u3k-accent, #0e639c);
+  color: #fff;
+}
+
+button.danger {
+  background: var(--u3k-error, #c53030);
+  border-color: var(--u3k-error, #c53030);
+  color: #fff;
+}
+
+:focus-visible {
+  outline: 2px solid var(--u3k-accent, #0e639c);
+  outline-offset: 1px;
+}
+
+.muted {
+  color: var(--u3k-muted, #888);
+}
+
+.error {
+  color: var(--u3k-error, #f14c4c);
+}
+
+.warning {
+  color: var(--u3k-warning, #cca700);
+}
+
+.success {
+  color: var(--u3k-success, #89d185);
+}
+
+code,
+pre,
+.mono {
+  font-family: var(--u3k-mono, ui-monospace, monospace);
+  font-size: var(--u3k-mono-size, 12px);
+}
+
+/* dialogs */
+.dialog {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 14px 16px;
+  gap: 10px;
+}
+
+.dialog .content {
+  flex: 1;
+  overflow: auto;
+}
+
+.dialog .buttons {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.dialog .buttons .grow {
+  flex: 1;
+}

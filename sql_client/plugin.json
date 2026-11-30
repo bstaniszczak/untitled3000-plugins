@@ -1,0 +1,88 @@
+{
+  "name": "sql_client",
+  "display_name": "SQL Client",
+  "version": "0.1.0",
+  "description": "Run SQL against PostgreSQL, MySQL / MariaDB and SQLite from .sql files and SQL consoles: results below the editor (paging, CSV export), a connection toolbar, read-only connections and a confirmation before risky statements.",
+  "author": "Marcin Staniszczak",
+  "entry": "main:activate",
+  "min_editor_version": "0.4.0",
+  "activation": ["on_syntax:sql"],
+  "requires": ["psycopg[binary]>=3.3.9", "pymysql>=1.2.4", "sqlparse>=0.6.1"],
+  "env": "plugin",
+  "backends": {
+    "main": { "module": "backend.server", "envs": ["plugin"] }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "id": "sql.run_statement",
+        "title": "SQL: Run Statement",
+        "description": "Run the statement at the caret, or every statement of the selection, on the tab's connection. Results and messages appear in the panel below the editor; risky statements on a writable connection ask first."
+      },
+      {
+        "id": "sql.run_file",
+        "title": "SQL: Run File",
+        "description": "Run every statement of the tab, one after another; the first error stops the run."
+      },
+      {
+        "id": "sql.cancel",
+        "title": "SQL: Cancel",
+        "description": "Cancel the statement running in this tab. One that does not stop within a few seconds ends with the plugin's backend process (every SQL tab's connection closes)."
+      },
+      {
+        "id": "sql.new_console",
+        "title": "SQL: New Console",
+        "description": "Open an untitled SQL tab for a connection you choose; the tab keeps its connection, also after a restart."
+      },
+      {
+        "id": "sql.add_connection",
+        "title": "SQL: Add Connection…",
+        "description": "Add a connection with a form (dialect, server or SQLite file, read-only, confirm risky statements, Test connection) to the user or project settings; the password goes to the system keychain."
+      },
+      {
+        "id": "sql.edit_connection",
+        "title": "SQL: Edit Connection…",
+        "description": "Edit a connection in the form: this tab's, else one you pick."
+      },
+      {
+        "id": "sql.choose_connection",
+        "title": "SQL: Choose Connection…",
+        "description": "Choose the connection this SQL tab runs against (kept with the tab)."
+      }
+    ],
+    "keymap": [
+      {
+        "keys": ["ctrl+enter"],
+        "command": "sql.run_statement",
+        "when": "editor_focus && syntax == 'sql'"
+      },
+      {
+        "keys": ["ctrl+shift+enter"],
+        "command": "sql.run_file",
+        "when": "editor_focus && syntax == 'sql'"
+      }
+    ],
+    "settings": {
+      "connections": {
+        "default": [],
+        "description": "Database connections: [{\"name\", \"dialect\" (postgresql / mysql / sqlite), \"host\", \"port\", \"database\", \"user\", \"path\" (SQLite file), \"read_only\" (false), \"confirm_risky\" (true), \"options\"}]. Never a password (those live in the system keychain). A project's .untitled/project.json \"settings\" may add more; a project entry wins by name"
+      },
+      "default_connection": {
+        "default": "",
+        "description": "The connection a new SQL tab starts with (a name from sql_client.connections); empty: the only connection when there is one"
+      },
+      "page_size": {
+        "default": 500,
+        "description": "Rows per page in the results grid (10 to 10000)"
+      },
+      "max_rows": {
+        "default": 100000,
+        "description": "Rows of a result kept for paging when the database reads forward only (MySQL, SQLite); export to CSV for all of them"
+      },
+      "csv_delimiter": {
+        "default": ",",
+        "description": "The field separator of CSV exports (one character, e.g. \";\")"
+      }
+    }
+  }
+}
