@@ -1,0 +1,15 @@
+{
+  "name": "ocp_cad_preview",
+  "display_name": "OCP CAD Preview",
+  "version": "0.1.0",
+  "description": "A live 3D preview for CadQuery and build123d scripts next to the editor: objects, workplane inspector, variables, console, log, selector hints for picked faces and edges, exact measurements, sections and export (STEP, STL, 3MF …). Runs in the project's Python environment.",
+  "author": "Marcin Staniszczak",
+  "entry": "main:activate",
+  "min_editor_version": "0.4.0",
+  "activation": ["on_syntax:python"],
+  "env": "plugin",
+  "backends": {
+    "main": { "module": "backend.server", "envs": ["project"] }
+  },
+  "contributes": {}
+}
