@@ -11,6 +11,7 @@ needed). Run from an editor checkout with API 1.2 (editor 0.4.0); older editors 
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 import time
@@ -304,3 +305,59 @@ def test_a_python_tab_without_cad_imports_is_not_run(frame: Any, tmp_path: Path)
     assert "not a CadQuery / build123d script" in (page.get("notice") or "")
     assert backend.methods() == []
 
+
+# -- the real backend (optional): U3K_TEST_CAD_PYTHON = a Python with CadQuery -------------------
+CAD_PYTHON = os.environ.get("U3K_TEST_CAD_PYTHON")
+
+
+@pytest.mark.skipif(not CAD_PYTHON, reason="U3K_TEST_CAD_PYTHON names no Python with CadQuery")
+def test_the_real_backend_end_to_end(frame: Any, tmp_path: Path) -> None:
+    from tests.ui.conftest import wait_project
+
+    root = tmp_path / "proj"
+    (root / ".untitled").mkdir(parents=True)
+    (root / ".untitled" / "project.json").write_text(json.dumps({"python": CAD_PYTHON}))
+    frame.workspace.load(root)
+    wait_project(frame)
+    path = root / "real.py"
+    path.write_text(SCRIPT, encoding="utf-8")
+    frame.open_file(path)
+    assert pump(lambda: frame.find_view(path.resolve()) is not None, timeout=TIMEOUT)
+    view = frame.find_view(path.resolve())
+    assert pump(lambda: plugin() is not None, timeout=TIMEOUT)
+    tab = show_preview(frame, view)
+    if tab.page_info.get("webgl2") is False:
+        pytest.skip("no WebGL 2 in this web view")
+    assert pump(lambda: tab.rendered.get("ok") is True, timeout=180), (
+        tab.state.status,
+        tab.state.message,
+        tab.state.error,
+        list(tab.state.log)[-5:],
+    )
+    assert [o["path"] for o in tab.state.objects] == ["/Group/plate", "/Group/pin"]
+    page = probe(tab)
+    assert page["viewer"]["leaves"] == 2
+    tab.page.post(
+        {"kind": "probe_pick", "path": "/Group/plate", "component": "/Group/plate/faces/faces_5"}
+    )
+
+    def hints() -> bool:
+        return "fragile" in (probe(tab).get("info") or "")
+
+    assert pump(hints, timeout=TIMEOUT), probe(tab)
+    print("pick info:", probe(tab)["info"])
+    # the inspector: the Workplane's stack as extra shapes under the model's root
+    errors: list[str] = []
+    plugin().viewer_message = _spy(plugin().viewer_message, errors)
+    plugin().inspect(tab, "plate")
+    assert pump(lambda: probe(tab)["viewer"]["leaves"] > 2, timeout=TIMEOUT), probe(tab)
+    assert errors == []
+
+
+def _spy(fn: Callable[..., Any], errors: list[str]) -> Callable[..., Any]:
+    def spy(tab: Any, msg: dict[str, Any]) -> Any:
+        if msg.get("kind") == "page_error":
+            errors.append(str(msg.get("message")))
+        return fn(tab, msg)
+
+    return spy
