@@ -1,0 +1,34 @@
+{
+  "comment": "written by tools/bump_cad_viewer.py --tcv; do not edit",
+  "name": "three-cad-viewer",
+  "version": "5.2.1",
+  "license": "MIT",
+  "tarball": "https://registry.npmjs.org/three-cad-viewer/-/three-cad-viewer-5.2.1.tgz",
+  "integrity": "sha512-Kf/Sa8KasGfkzJPnw4SnN9HGldLEbDe1Ir+HQjRAO5pI60EoPN1/2ddn1VCyNx3wxiis8c9dEb5Rvg2dKZmcsQ==",
+  "files": {
+    "LICENSE": "cceb6aa46fa0478b7c62fc011f19b18596393902724aaf5255c6626fd347fed4",
+    "THIRD_PARTY_LICENSES": "403a624fc9c7b9639894ebf1c896051bdebf49ea0dfa510027393c43027bb39b",
+    "three-cad-viewer.css": "2a8dae1b3710fadb86f41316c5b1f425e8c7bdb06c37ccbe2a3ae3958b2f90d1",
+    "three-cad-viewer.esm.min.js": "6b94434fd487ebcf0afaf79ca2df9f32a389b010a22ba9bbfd46c1929455cc35"
+  },
+  "bundled": [
+    {
+      "name": "three",
+      "version": "0.187.0",
+      "license": "MIT",
+      "url": "https://github.com/mrdoob/three.js"
+    },
+    {
+      "name": "postprocessing",
+      "version": "6.39.6",
+      "license": "Zlib",
+      "url": "https://github.com/pmndrs/postprocessing"
+    },
+    {
+      "name": "n8ao",
+      "version": "1.10.1",
+      "license": "CC0 1.0; package.json declares ISC",
+      "url": "https://github.com/N8python/n8ao"
+    }
+  ]
+}

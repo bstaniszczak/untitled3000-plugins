@@ -1,0 +1,89 @@
+{
+  "comment": "written by tools/bump_cad_viewer.py --tessellate; do not edit",
+  "root": "ocp-tessellate",
+  "env_provided": [
+    "cadquery-ocp",
+    "cadquery-ocp-novtk",
+    "nanocct",
+    "numpy",
+    "ocp"
+  ],
+  "packages": {
+    "ocp-tessellate": {
+      "version": "3.7.0",
+      "wheel": "ocp_tessellate-3.7.0-py3-none-any.whl",
+      "sha256": "44d5d14e67788b8249f1ff0ba74aa9959dbe0c8dbd2c5d74c85acb4322bae27f",
+      "url": "https://pypi.org/project/ocp-tessellate/3.7.0/",
+      "license": "Apache-2.0",
+      "top_level": [
+        "ocp_tessellate"
+      ],
+      "licenses": [
+        "licenses/ocp-tessellate/LICENSE"
+      ],
+      "requires": [
+        "webcolors>=24.8.0",
+        "numpy>=2.0",
+        "cachetools<8,>=5.5.0",
+        "imagesize",
+        "typing-extensions>=4.0"
+      ]
+    },
+    "webcolors": {
+      "version": "25.10.0",
+      "wheel": "webcolors-25.10.0-py3-none-any.whl",
+      "sha256": "032c727334856fc0b968f63daa252a1ac93d33db2f5267756623c210e57a4f1d",
+      "url": "https://pypi.org/project/webcolors/25.10.0/",
+      "license": "BSD-3-Clause",
+      "top_level": [
+        "webcolors"
+      ],
+      "licenses": [
+        "licenses/webcolors/LICENSE"
+      ],
+      "requires": []
+    },
+    "cachetools": {
+      "version": "7.3.5",
+      "wheel": "cachetools-7.3.5-py3-none-any.whl",
+      "sha256": "a004ca6b06dd5580c14e5654bf62cf9ccd150d331d7e9fc049d4f2e5ed4ed1bf",
+      "url": "https://pypi.org/project/cachetools/7.3.5/",
+      "license": "MIT",
+      "top_level": [
+        "cachetools"
+      ],
+      "licenses": [
+        "licenses/cachetools/LICENSE"
+      ],
+      "requires": []
+    },
+    "imagesize": {
+      "version": "2.0.1",
+      "wheel": "imagesize-2.0.1-py3-none-any.whl",
+      "sha256": "ea0c9a0384df69ed86a943a15cde37d0360b82491b3910dc2215e202e62b5b02",
+      "url": "https://pypi.org/project/imagesize/2.0.1/",
+      "license": "MIT",
+      "top_level": [
+        "imagesize"
+      ],
+      "licenses": [
+        "licenses/imagesize/LICENSE.rst"
+      ],
+      "requires": []
+    },
+    "typing-extensions": {
+      "version": "4.16.0",
+      "wheel": "typing_extensions-4.16.0-py3-none-any.whl",
+      "sha256": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
+      "url": "https://pypi.org/project/typing-extensions/4.16.0/",
+      "license": "PSF-2.0",
+      "top_level": [
+        "typing_extensions"
+      ],
+      "licenses": [
+        "licenses/typing-extensions/LICENSE"
+      ],
+      "requires": []
+    }
+  }
+}

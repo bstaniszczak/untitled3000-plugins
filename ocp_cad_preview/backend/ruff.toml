@@ -1,0 +1,4 @@
+# The backend runs in the project's Python: 3.11 or newer (OCP wheels exist for 3.11 to 3.14),
+# so its syntax stays at 3.11. Everything else as in the repository's configuration.
+extend = "../../pyproject.toml"
+target-version = "py311"
