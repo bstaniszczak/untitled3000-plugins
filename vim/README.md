@@ -76,6 +76,12 @@ Needs Untitled 3000 **0.2.0** or later (tested on 0.2.0 and 0.2.3).
 Marks do not follow edits made outside Vim commands, such as a formatter or the editor's own
 commands.
 
+**Status bar on narrow windows.** The editor puts plugin fields after its built-in fields,
+which take about 1000 px. Up to editor 0.2.3 the bar does not fit its fields to the window,
+so in a window about 1280 px wide (mostly on Windows, where the gaps between fields are
+wider) the plugin's mode field can be cut off. The next editor release shrinks the fixed fields
+to fit.
+
 ## Commands
 
 | Command | What it does |

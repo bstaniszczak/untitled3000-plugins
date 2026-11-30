@@ -340,7 +340,7 @@ def test_28_write_and_quit(frame: Any, ran: list) -> None:
 
 def test_29_edit_and_enew(frame: Any, tmp_path: Path) -> None:
     target = tmp_path / "other.txt"
-    target.write_text("from disk\n")
+    target.write_bytes(b"from disk\n")  # LF on Windows too
     open_text(frame, "x")
     before = len(frame.views())
     type_keys(frame, f":e {target}\n")

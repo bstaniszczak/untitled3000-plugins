@@ -128,15 +128,17 @@ def test_characters_do_not_leak_in_normal_mode(frame: Any) -> None:
     view.SetText("abc")
     view.GotoPos(0)
     pump(lambda: False, timeout=0.05)
-    type_char(view, "ą")
+    type_char(view, "ą")  # an Option / AltGr letter in normal mode: swallowed
     assert view.GetText() == "abc"
+    # typing in insert mode stays the editor's (ASCII: on Windows a synthesized EVT_CHAR
+    # of a non-ASCII letter does not insert it the way a real key press does)
     press(frame, "i")
-    type_char(view, "ą")
-    assert view.GetText() == "ąabc"
+    type_char(view, "x")
+    assert view.GetText() == "xabc"
     press(frame, "", code=wx.WXK_ESCAPE)
     assert frame.run_command("vim.toggle")  # off: typing works everywhere
-    type_char(view, "ę")
-    assert "ę" in view.GetText()
+    type_char(view, "z")
+    assert "z" in view.GetText()
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS Control key")
@@ -184,9 +186,15 @@ def test_status_field_shows_mode_and_pending_keys(frame: Any) -> None:
     pump(lambda: False, timeout=0.05)
     press(frame, "l")
     assert status_field(frame) == "NORMAL"
+    # editors up to 0.2.3 do not fit the status bar fields to the window: in a 1280 px window
+    # Windows' wider field gaps push the extension fields (always after the built-in ones,
+    # about 1000 px) off the bar; a wider window has room
+    frame.SetSize((1700, 900))
+    frame.SendSizeEvent()
+    pump(lambda: False, timeout=0.05)
     bar = frame.status
     idx = frame.ext.status.index("vim")
-    assert bar.GetFieldRect(idx).width > 100  # a fixed field: visible in a 1280 px window
+    assert bar.GetFieldRect(idx).width > 100
     press(frame, "2")
     press(frame, "d")
     assert status_field(frame) == "NORMAL  2d"
