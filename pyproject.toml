@@ -32,9 +32,8 @@ override-dependencies = [
 ]
 
 [tool.uv.sources]
-# plugin API 1.2 (backends, web views, secrets, preview providers, tab toolbars) for
-# sql_client: the editor's integration branch api12, until editor 0.4.0 is tagged
-untitled3000 = { git = "https://github.com/mstaniszczak/untitled3000", branch = "api12" }
+# plugin API 1.2 (backends, web views, secrets, preview providers, tab toolbars): editor 0.4.0
+untitled3000 = { git = "https://github.com/mstaniszczak/untitled3000", tag = "v0.4.0" }
 
 [dependency-groups]
 dev = [

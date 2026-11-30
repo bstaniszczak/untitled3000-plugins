@@ -91,7 +91,7 @@ the version in `<plugin>/plugin.json` and that the CHANGELOG has the release. It
 client with PostgreSQL and MySQL* job runs `tests/sql_client/` against both databases in
 service containers (Linux). Its *Plugins in the editor* job runs `editor_tests/` (the Vim
 plugin and the SQL client inside the real editor, wxPython) on Windows from a checkout of
-the editor at a pinned tag, and at its `api12` branch for plugin API 1.2. Pull requests
+the editor at its pinned tags (v0.3.0 for plugin API 1.1, v0.4.0 for 1.2). Pull requests
 from first-time contributors run after a maintainer approves them in the Actions tab.
 
 - **Shared code**: the formatter plugins share the package `shared/formatkit/` (tool
@@ -100,8 +100,8 @@ from first-time contributors run after a maintainer approves them in the Actions
   `shared/formatkit/` only, then run `tools/sync_formatkit.py`. A test fails while a copy
   is out of date.
 - **The editor in the tests**: the dev dependencies include the editor itself, from git
-  (`[tool.uv.sources]` in `pyproject.toml`: the editor's `api12` branch, plugin API 1.2,
-  until v0.4.0 is tagged; it needs Python 3.15, so does this environment). The tests
+  (`[tool.uv.sources]` in `pyproject.toml`: editor tag v0.4.0, plugin API 1.2; it needs
+  Python 3.15, so does this environment). The tests
   import `untitled3000.api` and run the editor's own install checks on every plugin
   folder: the manifest validator and the import lint, which allows only the standard
   library and `untitled3000.api`. Those modules are pure Python, so the editor's runtime

@@ -131,9 +131,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # vim 0.2.0 needs editor 0.3.0 (plugin API 1.1); sql_client needs plugin API 1.2:
-        # the editor's api12 branch until v0.4.0 is tagged
-        editor: ["v0.3.0", "api12"]
+        # vim needs editor 0.3.0 (plugin API 1.1); sql_client needs 0.4.0 (plugin API 1.2)
+        editor: ["v0.3.0", "v0.4.0"]
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
