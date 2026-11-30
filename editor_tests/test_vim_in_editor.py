@@ -186,15 +186,17 @@ def test_status_field_shows_mode_and_pending_keys(frame: Any) -> None:
     pump(lambda: False, timeout=0.05)
     press(frame, "l")
     assert status_field(frame) == "NORMAL"
-    # editors up to 0.2.3 do not fit the status bar fields to the window: in a 1280 px window
-    # Windows' wider field gaps push the extension fields (always after the built-in ones,
-    # about 1000 px) off the bar; a wider window has room
+    # editors up to 0.2.3 do not fit the status bar fields to the window: the extension
+    # fields come after the built-in ones (about 1000 px), so on a narrow bar (Windows' wider
+    # field gaps, a CI screen of 1024 px) they are cut off. Checked where the bar has room.
     frame.SetSize((1700, 900))
     frame.SendSizeEvent()
     pump(lambda: False, timeout=0.05)
     bar = frame.status
     idx = frame.ext.status.index("vim")
-    assert bar.GetFieldRect(idx).width > 100
+    fixed = sum(max(bar.GetStatusWidth(i), 0) for i in range(bar.GetFieldsCount()))
+    if bar.GetClientSize().width >= fixed + 200:  # every fixed field fits, with gaps
+        assert bar.GetFieldRect(idx).width > 100
     press(frame, "2")
     press(frame, "d")
     assert status_field(frame) == "NORMAL  2d"
