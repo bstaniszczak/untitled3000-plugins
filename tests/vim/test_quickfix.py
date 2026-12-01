@@ -30,13 +30,15 @@ BASE = os.path.abspath("proj")
 )
 def test_formats(line: str, want: tuple[str, int, int, str, str]) -> None:
     (e,) = quickfix.parse(line, BASE)
-    assert (e.path, e.line, e.col, e.text, e.kind) == (os.path.join(BASE, want[0]), *want[1:])
+    path = os.path.normpath(os.path.join(BASE, want[0]))
+    assert (e.path, e.line, e.col, e.text, e.kind) == (path, *want[1:])
 
 
 def test_noise_is_skipped_and_absolute_paths_stay() -> None:
-    out = "make: *** [all] Error 1\ngcc -o a a.c\n\n/abs/f.c:1:2: error: x\nhttps://x.y:80: no\n"
+    absolute = os.path.abspath("/abs/f.c")  # D:\\abs\\f.c on Windows
+    out = f"make: *** [all] Error 1\ngcc -o a a.c\n\n{absolute}:1:2: error: x\nhttps://x.y:80: no\n"
     entries = quickfix.parse(out, BASE)
-    assert [(e.path, e.line) for e in entries] == [("/abs/f.c", 1)]
+    assert [(e.path, e.line) for e in entries] == [(absolute, 1)]
 
 
 def test_windows_drive_letters() -> None:
