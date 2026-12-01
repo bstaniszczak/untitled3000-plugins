@@ -104,9 +104,12 @@ up when it is shown.
 
 **CAD: Export…** (or **Export…** in the Objects pane) writes the shown objects — or the
 selected ones — as **STEP**, **STL** (binary or text), **3MF**, **BREP**, **glTF** (`.glb`),
-**SVG** (a projection) or **DXF** (a section), through the library's own exporters. A small
-dialog asks for the format and the file; a relative name goes next to the script.
-**CAD: Save Screenshot…** saves a PNG of the view the same way.
+**SVG** (a projection) or **DXF** (a section), through the library's own exporters. The
+system's save dialog asks for the file; its **file type** chooses the format (a name typed
+without a suffix gets the type's). It opens next to the script — later in the folder, and
+with the format, you used last in the project. STL is written binary
+(`ocp_cad_preview.export_stl_binary`: `false` for text STL); `.glb` is binary glTF, `.gltf`
+the text form. **CAD: Save Screenshot…** saves a PNG of the view, of any size, the same way.
 
 ## The project's environment
 
@@ -245,6 +248,7 @@ In `settings.jsonc` under `"ocp_cad_preview": {…}` (or a project's `.untitled/
 | `edge_color` | `"#707070"` | colour of the edges |
 | `default_color` | `"#e8b024"` | colour of objects shown without one |
 | `auto_open_panes` | `["objects", "log"]` | panes that open the first time a preview is ever shown (once) |
+| `export_stl_binary` | `true` | *CAD: Export…* writes binary STL (`false`: text STL) |
 
 ## Development
 

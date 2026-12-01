@@ -43,7 +43,18 @@ from untitled3000.api.backend import (
     START_FAILED,
 )
 
-from .exports import FORMAT_LABELS, FORMATS, default_path, png_bytes, resolve_path, write_file
+from .exports import (
+    FORMATS,
+    PNG_FILTERS,
+    check_png,
+    default_path,
+    export_filters,
+    format_of,
+    screenshot_id,
+    screenshot_name,
+    with_suffix,
+    write_file,
+)
 from .model import RunState, log_line
 from .scripts import (
     CAD_CONTENT,
@@ -67,6 +78,9 @@ DIAGNOSTICS = "cad"
 AUTORELOAD_DEBOUNCE_MS = 300
 # ctx.storage / ctx.project_storage keys
 PANES_OPENED = "panes_opened"  # the panes of auto_open_panes were opened once (ever)
+EXPORT_FOLDER = "export_folder"
+EXPORT_FORMAT = "export_format"
+SCREENSHOT_FOLDER = "screenshot_folder"
 PANE_TITLES = {
     "objects": "CAD Objects",
     "inspector": "CAD Inspector",
@@ -151,6 +165,7 @@ class ViewerPage(api.PreviewSession):
         self.tab.page = self
         self.showing = False
         surface.on_message(self.from_page)
+        surface.on_blob(plugin.blob_received)
         plugin.page_created(self.tab)
 
     def post(self, message: dict[str, Any]) -> bool:
@@ -810,8 +825,8 @@ class CadPreview:
             self.insert_code(tab, str(msg.get("code") or ""))
         elif kind == "copied":
             self.status(f"CAD: copied {msg.get('code', '')}")
-        elif kind == "screenshot":
-            self.screenshot_taken(msg)
+        elif kind == "screenshot":  # the page could not take it (else: a blob)
+            self.screenshot_failed(msg)
         elif kind == "run":
             self.run(tab, force=True)
         elif kind == "cancel":
@@ -933,8 +948,22 @@ class CadPreview:
             window.open_file(str(file), line=line - 1)
 
     # -- screenshots ----------------------------------------------------------------------------
+    def storage_get(self, key: str) -> Any:
+        """A remembered value of the active project (``ctx.project_storage``)."""
+        storage = self.ctx.project_storage
+        return storage.get(key) if storage is not None else None
+
+    def storage_set(self, key: str, value: Any) -> None:
+        storage = self.ctx.project_storage
+        if storage is not None:
+            try:
+                storage.set(key, value)
+            except (TypeError, ValueError) as e:
+                self.ctx.log.warning(f"CAD: {key} not remembered ({e})")
+
     def cmd_screenshot(self, c: api.CommandContext) -> None:
-        """Save a PNG of the 3D preview (a dialog asks where; next to the script by default)."""
+        """Save a PNG of the 3D preview (the save dialog opens next to the script, or in the
+        folder used last)."""
         tab = self.tab_of(c)
         window = self.ctx.window
         if tab is None or window is None:
@@ -942,36 +971,36 @@ class CadPreview:
         if tab.page is None or tab.state.model is None:
             self.status("CAD: nothing to take a picture of — show the 3D preview first")
             return
-        root = window.project_root
-        dialog = window.web_dialog(
-            "web/save.html",
-            title="Save Screenshot",
-            size=(560, 230),
-            data={"mode": "screenshot", "path": str(default_path(tab.view.path, root, "png"))},
+        start = default_path(
+            tab.view.path, window.project_root, "png", folder=self.storage_get(SCREENSHOT_FOLDER)
         )
 
-        def chosen(result: Any) -> None:
-            if not isinstance(result, dict) or not result.get("path"):
+        def chosen(path: Path | None) -> None:
+            if path is None:
                 return
-            folder = default_path(tab.view.path, root, "png").parent
-            path = resolve_path(str(result["path"]), folder, "png")
+            path = with_suffix(Path(path), "png")
+            self.storage_set(SCREENSHOT_FOLDER, str(path.parent))
             sid = next(self._ids)
             self.screenshots[sid] = (tab, path)
-            self.post_page(tab, {"kind": "screenshot", "id": sid})
+            if not self.post_page(
+                tab, {"kind": "screenshot", "id": sid, "name": screenshot_name(sid)}
+            ):
+                self.screenshots.pop(sid, None)
+                self.status("CAD: the 3D preview is gone")
 
-        dialog.then(chosen)
+        window.save_file_dialog(
+            title="Save Screenshot", default_path=start, filters=PNG_FILTERS
+        ).then(chosen)
 
-    def screenshot_taken(self, msg: dict[str, Any]) -> None:
-        sid = msg.get("id")
-        entry = self.screenshots.pop(sid, None) if isinstance(sid, int) else None
+    def blob_received(self, name: str, data: bytes) -> None:
+        """The page's screenshot (``u3k.postBlob``): written to the chosen file."""
+        sid = screenshot_id(name)
+        entry = self.screenshots.pop(sid, None) if sid is not None else None
         if entry is None:
             return
         tab, path = entry
-        if msg.get("error"):
-            self.log(tab, "error", f"Screenshot failed: {msg['error']}")
-            return
         try:
-            data = png_bytes(msg.get("data_url"))
+            png = check_png(data)
         except ValueError as e:
             self.log(tab, "error", f"Screenshot failed: {e}")
             return
@@ -981,15 +1010,21 @@ class CadPreview:
             self.status(f"CAD: screenshot saved to {p.name}")
 
         self.ctx.run_async(
-            lambda: write_file(path, data),
+            lambda: write_file(path, png),
             on_done=done,
             on_error=lambda e: self.log(tab, "error", f"Screenshot not saved: {e}"),
         )
 
+    def screenshot_failed(self, msg: dict[str, Any]) -> None:
+        sid = msg.get("id")
+        entry = self.screenshots.pop(sid, None) if isinstance(sid, int) else None
+        if entry is not None:
+            self.log(entry[0], "error", f"Screenshot failed: {msg.get('error') or 'no image'}")
+
     # -- export ------------------------------------------------------------------------------------
     def cmd_export(self, c: api.CommandContext, paths: list[str] | None = None) -> None:
         """Export the shown objects (or the ones selected in the Objects pane) to STEP, STL,
-        3MF, BREP, glTF, SVG or DXF — a dialog asks for the format and the file."""
+        3MF, BREP, glTF, SVG or DXF — the save dialog's file type chooses the format."""
         tab = self.tab_of(c)
         if tab is not None:
             self.export(tab, paths)
@@ -1009,35 +1044,28 @@ class CadPreview:
             if not o.get("parent") and str(o.get("path")) not in state.removed
         ]
         names = [str((state.find(p) or {}).get("name") or p) for p in chosen_paths]
-        root = window.project_root
-        dialog = window.web_dialog(
-            "web/save.html",
-            title="Export",
-            size=(600, 340),
-            data={
-                "mode": "export",
-                "formats": [
-                    {"id": f, "label": FORMAT_LABELS[f], "suffix": s} for f, s in FORMATS.items()
-                ],
-                "format": "step",
-                "path": str(default_path(tab.view.path, root, "step", names)),
-                "names": names,
-            },
+        last = self.storage_get(EXPORT_FORMAT)
+        first = last if isinstance(last, str) and last in FORMATS else "step"
+        start = default_path(
+            tab.view.path, window.project_root, first, names, self.storage_get(EXPORT_FOLDER)
         )
+        run = state.run
 
-        def chosen(result: Any) -> None:
-            if not isinstance(result, dict) or not result.get("path"):
+        def chosen(picked: Path | None) -> None:
+            if picked is None:
                 return
-            fmt = str(result.get("format")) if result.get("format") in FORMATS else "step"
-            folder = default_path(tab.view.path, root, fmt).parent
-            file = resolve_path(str(result["path"]), folder, fmt)
-            options = result.get("options") if isinstance(result.get("options"), dict) else {}
+            fmt = format_of(picked, first)
+            file = with_suffix(Path(picked), fmt)
+            self.storage_set(EXPORT_FOLDER, str(file.parent))
+            self.storage_set(EXPORT_FORMAT, fmt)
+            options = {"binary": self.settings().export_stl_binary} if fmt == "stl" else {}
             self.log(tab, "info", f"Exporting {summarize_names(names)} to {file}…")
+            backend = tab.backend
+            remote = backend.remote_path(file) if backend is not None else None
 
             def done(out: Any) -> None:
-                target = out.get("file") if isinstance(out, dict) else None
-                self.log(tab, "info", f"Exported to {target or file}")
-                self.status(f"CAD: exported to {Path(str(target or file)).name}")
+                self.log(tab, "info", f"Exported to {file}")
+                self.status(f"CAD: exported to {file.name}")
 
             def failed(e: BaseException) -> None:
                 self.log(tab, "error", f"Export failed: {self.describe_error(e)}")
@@ -1047,10 +1075,10 @@ class CadPreview:
                 tab,
                 "export",
                 {
-                    "run": state.run,
+                    "run": run,
                     "paths": chosen_paths,
                     "format": fmt,
-                    "file": str(file),
+                    "file": remote or str(file),
                     "options": options,
                 },
                 done,
@@ -1058,7 +1086,11 @@ class CadPreview:
                 timeout=None,
             )
 
-        dialog.then(chosen)
+        window.save_file_dialog(
+            title=f"Export {summarize_names(names)}",
+            default_path=start,
+            filters=export_filters(first),
+        ).then(chosen)
 
     # == panes ==================================================================================
     def pane_message(self, pane: str, msg: Any) -> None:

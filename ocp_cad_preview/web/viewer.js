@@ -9,7 +9,7 @@
 //   overlay {model}            the inspector's extra shapes (null removes them)
 //   pick_info {picks, info | error | pending}   the backend's answer to a pick
 //   measure_result {tool, seq, picks, center, result | error}
-//   screenshot {id}            answer with screenshot {id, data_url | error}
+//   screenshot {id, name}      send the PNG with u3k.postBlob(name, …), or screenshot {id, error}
 // To the plugin: hello {webgl2, version, error}, rendered {run, ok, error}, pick, selection,
 // measure, insert {code}, copied {code}, run, cancel.
 
@@ -38,6 +38,15 @@ let colorsKey = "";
 let measureSeq = 0;
 let savedCamera = cameraOptions(bridge.state?.camera);
 let cameraTimer = 0;
+
+/** The bytes of a ``data:image/png;base64,…`` URL. */
+function pngBytes(url) {
+  const comma = url.indexOf(",");
+  const text = atob(url.slice(comma + 1));
+  const bytes = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i += 1) bytes[i] = text.charCodeAt(i);
+  return bytes;
+}
 
 // -- status line and notices ------------------------------------------------------------------
 function setStatus(state, text) {
@@ -333,14 +342,14 @@ async function onMessage(msg) {
       }
       break;
     case "screenshot": {
-      let reply;
+      // the PNG goes as a blob (u3k.postBlob: no 4 MB message limit), an error as a message
       try {
         const url = viewer ? await viewer.screenshot() : null;
-        reply = url ? { data_url: url } : { error: "no image (no 3D view)" };
+        if (!url) throw new Error("no image (no 3D view)");
+        await bridge.postBlob(msg.name, pngBytes(url));
       } catch (e) {
-        reply = { error: String(e) };
+        bridge.post({ kind: "screenshot", id: msg.id, error: String(e?.message || e) });
       }
-      bridge.post({ kind: "screenshot", id: msg.id, ...reply });
       break;
     }
     case "probe": // the editor tests: what the page shows

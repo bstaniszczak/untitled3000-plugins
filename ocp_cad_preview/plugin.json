@@ -31,12 +31,12 @@
       {
         "id": "cad.export",
         "title": "CAD: Export…",
-        "description": "Export the shown objects (or those selected in the Objects pane) to STEP, STL, 3MF, BREP, glTF, SVG or DXF; a dialog asks for the format and the file (next to the script by default)."
+        "description": "Export the shown objects (or those selected in the Objects pane) to STEP, STL, 3MF, BREP, glTF, SVG or DXF; the save dialog's file type chooses the format (it opens next to the script, or in the folder and with the format used last in the project)."
       },
       {
         "id": "cad.screenshot",
         "title": "CAD: Save Screenshot…",
-        "description": "Save a PNG of the 3D preview as it is shown; a dialog asks for the file (next to the script by default)."
+        "description": "Save a PNG of the 3D preview as it is shown, any size; the save dialog opens next to the script (or in the folder used last in the project)."
       },
       {
         "id": "cad.inspect_at_caret",
@@ -226,6 +226,10 @@
       "auto_open_panes": {
         "default": ["objects", "log"],
         "description": "Panes that open by themselves the first time a CAD preview is ever shown (once: afterwards they stay as you leave them; any of \"objects\", \"inspector\", \"variables\", \"console\", \"log\"; [] for none)"
+      },
+      "export_stl_binary": {
+        "default": true,
+        "description": "CAD: Export… writes STL files binary (false: text STL)"
       }
     }
   }

@@ -3,7 +3,6 @@ the per-tab run state (no editor API)."""
 
 from __future__ import annotations
 
-import base64
 import re
 from pathlib import Path
 
@@ -148,6 +147,7 @@ def test_settings_defaults_and_bad_values() -> None:
         "grid": "yes",
         "auto_open_panes": ["log", "nope", "objects"],
         "autoreload": "on",
+        "export_stl_binary": 0,
     }
     s = Settings.read(lambda k, d: bad.get(k, d))
     assert s.run_timeout == 0.0
@@ -156,7 +156,7 @@ def test_settings_defaults_and_bad_values() -> None:
     assert s.projection == "ortho" and s.edge_color == "#707070" and s.default_mode == "shaded"
     assert s.grid is False
     assert s.auto_open_panes == ("objects", "log")
-    assert s.autoreload is True and s.watch_imports is True
+    assert s.autoreload is True and s.watch_imports is True and s.export_stl_binary is True
     assert Settings.read(lambda k, d: False if k == "auto_open_panes" else d).auto_open_panes == ()
 
 
@@ -187,30 +187,38 @@ def test_default_paths(tmp_path: Path) -> None:
     assert exports.default_path(script, None, "gltf", ["a", "b"]).name == "bracket.glb"
     assert exports.default_path(None, tmp_path, "png") == tmp_path / "model.png"
     assert exports.default_path(None, None, "3mf").parent == Path.home()
+    # the folder used last (absolute only)
+    last = str(tmp_path / "out")
+    assert (
+        exports.default_path(script, tmp_path, "stl", folder=last)
+        == tmp_path / "out" / "bracket.stl"
+    )
+    assert exports.default_path(script, tmp_path, "stl", folder="rel").parent == script.parent
 
 
-def test_resolve_path(tmp_path: Path) -> None:
-    assert exports.resolve_path("out.step", tmp_path) == tmp_path / "out.step"
-    assert exports.resolve_path("sub/../out", tmp_path, "stl") == tmp_path / "out.stl"
-    assert exports.resolve_path(str(tmp_path / "x.png"), Path("/elsewhere")) == tmp_path / "x.png"
-    assert exports.resolve_path("pic", tmp_path, "png") == tmp_path / "pic.png"
+def test_save_dialog_filters_and_formats(tmp_path: Path) -> None:
+    filters = exports.export_filters("stl")
+    assert filters[0] == ("STL (mesh)", "*.stl") and len(filters) == 8
+    assert all(";" not in pattern for _label, pattern in filters)  # one suffix each
+    assert exports.export_filters("nope")[0][1] == "*.step"
     assert exports.format_of("a.STP") == "step" and exports.format_of("a.glb") == "gltf"
+    assert exports.format_of(tmp_path / "a.gltf") == "gltf"
     assert exports.format_of("a.txt", "stl") == "stl"
+    assert exports.with_suffix(tmp_path / "out", "stl") == tmp_path / "out.stl"
+    assert exports.with_suffix(tmp_path / "out.v2", "step") == tmp_path / "out.v2.step"
+    assert exports.with_suffix(tmp_path / "a.stp", "step") == tmp_path / "a.stp"
+    assert exports.with_suffix(tmp_path / "pic", "png") == tmp_path / "pic.png"
     assert exports.safe_stem("my part/v2") == "my_part_v2"
 
 
-def test_png_bytes_and_write(tmp_path: Path) -> None:
+def test_screenshot_blobs_and_write(tmp_path: Path) -> None:
+    assert exports.screenshot_name(12) == "screenshot-12.png"
+    assert exports.screenshot_id("screenshot-12.png") == 12
+    assert exports.screenshot_id("other.png") is None
     png = b"\x89PNG\r\n\x1a\n" + b"\0" * 8
-    url = exports.PNG_PREFIX + base64.b64encode(png).decode()
-    assert exports.png_bytes(url) == png
-    for bad in (
-        "data:image/jpeg;base64,AAAA",
-        exports.PNG_PREFIX + "!!",
-        3,
-        exports.PNG_PREFIX + base64.b64encode(b"GIF89a").decode(),
-    ):
-        with pytest.raises(ValueError):
-            exports.png_bytes(bad)
+    assert exports.check_png(png) == png
+    with pytest.raises(ValueError):
+        exports.check_png(b"GIF89a")
     out = exports.write_file(tmp_path / "a" / "b.png", png)
     assert out.read_bytes() == png
 

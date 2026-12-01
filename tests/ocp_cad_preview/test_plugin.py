@@ -6,7 +6,6 @@ diagnostics, pane visibility)."""
 
 from __future__ import annotations
 
-import base64
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -384,84 +383,110 @@ def test_a_reloaded_page_gets_the_last_result(ctx: CadContext) -> None:
 
 def test_screenshot(ctx: CadContext, tmp_path: Path) -> None:
     view, surface, _tab = shown(ctx)
-    ctx.run_cmd("cad.screenshot", view)
     window = ctx.window
     assert isinstance(window, CadWindow)
-    dialog = window.dialogs[-1]
-    assert dialog.entry == "web/save.html" and dialog.data["mode"] == "screenshot"
-    assert dialog.data["path"] == str(tmp_path / "part.png")
-    dialog.close({"path": "shots/pic"})
+    window.save_answers = [tmp_path / "shots" / "pic"]
+    ctx.run_cmd("cad.screenshot", view)
+    dialog = window.save_dialogs[-1]
+    assert dialog["filters"] == [("PNG image", "*.png")]
+    assert dialog["default_path"] == tmp_path / "part.png"
     request = surface.last("screenshot")
-    png = b"\x89PNG\r\n\x1a\n1234"
-    surface.send(
-        {
-            "kind": "screenshot",
-            "id": request["id"],
-            "data_url": "data:image/png;base64," + base64.b64encode(png).decode(),
-        }
-    )
+    assert request["name"] == f"screenshot-{request['id']}.png"
+    png = b"\x89PNG\r\n\x1a\n" + b"x" * (5 * 1024 * 1024)  # over a message's 4 MB
+    surface.send_blob(request["name"], png)
     ctx.run_all()
     assert (tmp_path / "shots" / "pic.png").read_bytes() == png
-    # a bad answer is logged, an unknown id ignored
+    # the folder is remembered for the next one
+    storage = ctx.project_storage
+    assert storage is not None
+    assert storage.get(plugin.SCREENSHOT_FOLDER) == str(tmp_path / "shots")
+    window.save_answers = [tmp_path / "x.png"]
     ctx.run_cmd("cad.screenshot", view)
-    window.dialogs[-1].close({"path": "x.png"})
+    assert window.save_dialogs[-1]["default_path"] == tmp_path / "shots" / "part.png"
+    # an error is logged, a blob that is no PNG too, an unknown one ignored
     surface.send({"kind": "screenshot", "id": surface.last("screenshot")["id"], "error": "lost"})
-    surface.send({"kind": "screenshot", "id": 999, "data_url": "x"})
+    window.save_answers = [tmp_path / "y.png"]
+    ctx.run_cmd("cad.screenshot", view)
+    surface.send_blob(surface.last("screenshot")["name"], b"GIF89a")
+    surface.send_blob("screenshot-999.png", png)
     tab = cad(ctx).tabs[view.id]
-    assert any("Screenshot failed: lost" in line["message"] for line in tab.state.log)
+    messages = [line["message"] for line in tab.state.log]
+    assert "Screenshot failed: lost" in messages
+    assert "Screenshot failed: not a PNG image" in messages
+    # cancelled: nothing asked of the page
+    count = len(surface.of("screenshot"))
+    window.save_answers = [None]
+    ctx.run_cmd("cad.screenshot", view)
+    assert len(surface.of("screenshot")) == count
 
 
 def test_screenshot_needs_a_shown_model(ctx: CadContext) -> None:
     view = script(ctx)
     ctx.run_cmd("cad.screenshot", view)
     window = ctx.window
-    assert isinstance(window, CadWindow) and not window.dialogs
+    assert isinstance(window, CadWindow) and not window.save_dialogs
     assert "nothing to take a picture of" in window.statuses[-1]
 
 
 # -- export ------------------------------------------------------------------------------------
 def test_export_from_the_command_and_the_objects_pane(ctx: CadContext, tmp_path: Path) -> None:
     view, _surface, _tab = shown(ctx)
-    ctx.run_cmd("cad.export", view)
     window = ctx.window
     assert isinstance(window, CadWindow)
-    dialog = window.dialogs[-1]
-    assert dialog.data["mode"] == "export" and dialog.data["names"] == ["plate", "pin"]
-    assert [f["id"] for f in dialog.data["formats"]] == [
-        "step",
-        "stl",
-        "3mf",
-        "brep",
-        "gltf",
-        "svg",
-        "dxf",
+    window.save_answers = [tmp_path / "out" / "model.stl"]
+    ctx.run_cmd("cad.export", view)
+    dialog = window.save_dialogs[-1]
+    assert dialog["title"] == "Export plate, pin"
+    assert [pattern for _label, pattern in dialog["filters"]] == [
+        "*.step",
+        "*.stl",
+        "*.3mf",
+        "*.brep",
+        "*.glb",
+        "*.svg",
+        "*.dxf",
+        "*.gltf",
     ]
-    assert dialog.data["path"] == str(tmp_path / "part.step")
-    dialog.close({"path": "out/model", "format": "stl", "options": {"binary": True}})
+    assert dialog["default_path"] == tmp_path / "part.step"
     ctx.run_all()
     params = backend(ctx).params("export")
     assert params == {
         "run": 1,
         "paths": ["/Group/plate", "/Group/pin"],
-        "format": "stl",
+        "format": "stl",  # the chosen file's suffix
         "file": str(tmp_path / "out" / "model.stl"),
-        "options": {"binary": True},
+        "options": {"binary": True},  # ocp_cad_preview.export_stl_binary
     }
     assert backend(ctx).requests[-1][2] is None  # no timeout
+    # the folder and the format are remembered: STL first, in out/
+    ctx.settings.own["export_stl_binary"] = False
+    window.save_answers = [tmp_path / "out" / "pin"]  # no suffix: the format's
     ctx.panes["objects"].send({"kind": "export", "paths": ["/Group/pin", "/nope"]})
-    dialog = window.dialogs[-1]
-    assert dialog.data["names"] == ["pin"] and dialog.data["path"].endswith("part-pin.step")
-    backend(ctx).answer("export", api.BackendError(plugin.EXPORT_FAILED, "no 3mf writer"))
-    dialog.close({"path": "x.3mf", "format": "3mf"})
+    dialog = window.save_dialogs[-1]
+    assert dialog["title"] == "Export pin" and dialog["filters"][0][1] == "*.stl"
+    assert dialog["default_path"] == tmp_path / "out" / "part-pin.stl"
     ctx.run_all()
+    params = backend(ctx).params("export")
+    assert params["file"] == str(tmp_path / "out" / "pin.stl")
+    assert params["options"] == {"binary": False}
+    backend(ctx).answer("export", api.BackendError(plugin.EXPORT_FAILED, "no 3mf writer"))
+    window.save_answers = [tmp_path / "x.3mf"]
+    ctx.run_cmd("cad.export", view)
+    ctx.run_all()
+    assert backend(ctx).params("export")["format"] == "3mf"
     assert "export failed — no 3mf writer" in window.statuses[-1]
+    window.save_answers = [None]  # cancelled
+    count = backend(ctx).methods().count("export")
+    ctx.run_cmd("cad.export", view)
+    ctx.run_all()
+    assert backend(ctx).methods().count("export") == count
 
 
 def test_export_needs_a_run(ctx: CadContext) -> None:
     view = script(ctx)
     ctx.run_cmd("cad.export", view)
     window = ctx.window
-    assert isinstance(window, CadWindow) and not window.dialogs
+    assert isinstance(window, CadWindow) and not window.save_dialogs
 
 
 # -- panes -------------------------------------------------------------------------------------

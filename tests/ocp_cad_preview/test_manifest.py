@@ -71,7 +71,7 @@ def test_settings_defaults_match_the_code() -> None:
 
 
 def test_web_pages_exist_and_follow_the_csp() -> None:
-    pages = ["viewer", "save", *PANES]
+    pages = ["viewer", *PANES]
     for page in pages:
         html = (WEB / f"{page}.html").read_text(encoding="utf-8")
         assert f'src="{page}.js"' in html, page

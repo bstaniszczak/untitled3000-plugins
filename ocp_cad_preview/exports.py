@@ -1,11 +1,11 @@
-"""Where exports and screenshots go: the formats, the default file next to the script, the
-path the user typed, a screenshot's PNG from the page. Pure (no editor API)."""
+"""Where exports and screenshots go: the formats and the save dialog's filters, the default
+file next to the script (or in the folder used last), the format a chosen file asks for, a
+screenshot's PNG from the page. Pure (no editor API)."""
 
 from __future__ import annotations
 
-import base64
-import binascii
 import os
+import re
 from pathlib import Path
 
 FORMATS: dict[str, str] = {
@@ -28,7 +28,15 @@ FORMAT_LABELS: dict[str, str] = {
     "svg": "SVG (2D projection)",
     "dxf": "DXF (2D section)",
 }
-PNG_PREFIX = "data:image/png;base64,"
+#: the save dialog's filters: one pattern each, so a name typed without a suffix gets the
+#: chosen filter's (``.gltf``, the text form of glTF, has its own)
+FILTERS: list[tuple[str, str, str]] = [
+    *((fmt, FORMAT_LABELS[fmt], f"*{suffix}") for fmt, suffix in FORMATS.items()),
+    ("gltf", "glTF text (.gltf)", "*.gltf"),
+]
+PNG_FILTERS = [("PNG image", "*.png")]
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_BLOB = re.compile(r"^screenshot-(\d+)\.png$")
 
 
 def safe_stem(name: str, fallback: str = "model") -> str:
@@ -45,42 +53,54 @@ def default_folder(script: Path | None, root: Path | None) -> Path:
 
 
 def default_path(
-    script: Path | None, root: Path | None, fmt: str, names: list[str] | None = None
+    script: Path | None,
+    root: Path | None,
+    fmt: str,
+    names: list[str] | None = None,
+    folder: str | None = None,
 ) -> Path:
-    """``<script stem>.<suffix>``, or ``<script stem>-<object>.<suffix>`` for one object."""
+    """``<script stem>.<suffix>``, or ``<script stem>-<object>.<suffix>`` for one object —
+    in ``folder`` (the one used last) when given, else next to the script."""
     stem = safe_stem(script.stem if script is not None else "model")
     if names and len(names) == 1:
         stem = f"{stem}-{safe_stem(names[0])}"
     suffix = FORMATS.get(fmt, ".step") if fmt != "png" else ".png"
-    return default_folder(script, root) / f"{stem}{suffix}"
+    base = Path(folder) if folder and Path(folder).is_absolute() else default_folder(script, root)
+    return base / f"{stem}{suffix}"
 
 
-def format_of(path: str, fallback: str = "step") -> str:
+def export_filters(first: str = "step") -> list[tuple[str, str]]:
+    """The export dialog's ``(label, pattern)`` filters, ``first`` (the format used last)
+    first — the dialog selects it."""
+    rows = sorted(FILTERS, key=lambda f: (f[0] != first, FILTERS.index(f)))
+    return [(label, pattern) for _fmt, label, pattern in rows]
+
+
+def format_of(path: str | Path, fallback: str = "step") -> str:
     """The format a file name asks for by its suffix (``.stp`` → step)."""
     return SUFFIXES.get(Path(path).suffix.lower(), fallback)
 
 
-def resolve_path(text: str, folder: Path, fmt: str | None = None) -> Path:
-    """The file the user typed: ``~`` expanded, a relative name taken from ``folder``,
-    ``..`` resolved by the name alone, the format's suffix added when the name has none."""
-    path = Path(text.strip()).expanduser()
-    if not path.is_absolute():
-        path = folder / path
-    path = Path(os.path.normpath(path))
-    if fmt is not None and not path.suffix:
-        path = path.with_suffix(FORMATS.get(fmt, ".png") if fmt != "png" else ".png")
-    return path
+def with_suffix(path: Path, fmt: str) -> Path:
+    """``path`` with the format's suffix when it has none of a known format."""
+    if path.suffix.lower() in SUFFIXES or (fmt == "png" and path.suffix.lower() == ".png"):
+        return path
+    return Path(os.fspath(path) + (FORMATS.get(fmt, ".step") if fmt != "png" else ".png"))
 
 
-def png_bytes(data_url: object) -> bytes:
-    """The PNG of a ``data:image/png;base64,…`` URL (``ValueError`` otherwise)."""
-    if not isinstance(data_url, str) or not data_url.startswith(PNG_PREFIX):
-        raise ValueError("not a PNG data URL")
-    try:
-        data = base64.b64decode(data_url[len(PNG_PREFIX) :], validate=True)
-    except (binascii.Error, ValueError) as e:
-        raise ValueError(f"bad PNG data: {e}") from None
-    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+def screenshot_name(sid: int) -> str:
+    """The name the page sends a screenshot under (``u3k.postBlob``)."""
+    return f"screenshot-{sid}.png"
+
+
+def screenshot_id(name: str) -> int | None:
+    m = _BLOB.match(name)
+    return int(m.group(1)) if m else None
+
+
+def check_png(data: bytes) -> bytes:
+    """``data`` when it is a PNG image (``ValueError`` otherwise)."""
+    if not data.startswith(PNG_SIGNATURE):
         raise ValueError("not a PNG image")
     return data
 
