@@ -287,10 +287,23 @@ class FakeWindow(api.Window):
         return False
 
     # -- API 1.3
-    def save_file_dialog(self, **kwargs: Any) -> api.Pending[Path | None]:
+    def save_file_dialog(
+        self,
+        *,
+        title: str = "Save As",
+        default_path: str | Path | None = None,
+        filters: Sequence[api.FileFilter] | None = None,
+    ) -> api.Pending[Path | None]:
         raise NotImplementedError
 
-    def open_file_dialog(self, **kwargs: Any) -> api.Pending[Any]:
+    def open_file_dialog(
+        self,
+        *,
+        title: str = "Open",
+        default_path: str | Path | None = None,
+        filters: Sequence[api.FileFilter] | None = None,
+        multiple: bool = False,
+    ) -> api.Pending[Any]:
         raise NotImplementedError
 
 
@@ -606,6 +619,7 @@ class FakePreviewProvider(api.PreviewProvider):
         self.kwargs = kwargs
         self.shown: list[int] = []  # view ids, per show()
         self.hidden: list[int] = []
+        self.layouts: list[Any] = []  # the layout of each show()
 
     @property
     def id(self) -> str:
@@ -616,6 +630,7 @@ class FakePreviewProvider(api.PreviewProvider):
 
     def show(self, view: api.View, *, layout: Any = None) -> bool:
         self.shown.append(view.id)
+        self.layouts.append(layout)
         return True
 
     def hide(self, view: api.View) -> bool:

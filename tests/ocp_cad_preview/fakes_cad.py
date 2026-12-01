@@ -18,6 +18,8 @@ from tests.fakes import FakeContext, FakePreviewProvider, FakeView, FakeWindow
 
 from .cad_data import log, obj, sample_model
 
+PLUGIN_DIR = Path(__file__).resolve().parents[2] / "ocp_cad_preview"
+
 
 class CadView(FakeView):
     """A view that remembers its decorations, line marks and scrolling."""
@@ -28,6 +30,11 @@ class CadView(FakeView):
         self.annotations: dict[str, tuple[int, str | None]] = {}
         self.marks: dict[str, list[int]] = {}
         self.scrolled: list[int] = []
+        self.dirty = False
+
+    @property
+    def is_dirty(self) -> bool:
+        return self.dirty
 
     def highlight(
         self,
@@ -282,6 +289,8 @@ class CadWindow(FakeWindow):
         self.panels: list[tuple[list[api.QuickItem], Callable[[api.QuickItem], None]]] = []
         self.opened: list[tuple[str, int | None]] = []
         self.titles: list[str | None] = []
+        self.save_dialogs: list[dict[str, Any]] = []
+        self.save_answers: list[Path | None] = []
 
     def add(self, view: FakeView) -> FakeView:
         self._views.append(view)
@@ -341,6 +350,306 @@ class CadWindow(FakeWindow):
         items, fn = self.panels[-1]
         fn(next(i for i in items if i.text == text))
 
+    def save_file_dialog(
+        self,
+        *,
+        title: str = "Save As",
+        default_path: str | Path | None = None,
+        filters: Sequence[api.FileFilter] | None = None,
+    ) -> api.Pending[Path | None]:
+        """Answers with the next of ``save_answers`` (None: cancelled); without one the
+        dialog stays open (``save_dialogs[-1]["pending"].resolve(…)``)."""
+        pending: FakePending[Path | None] = FakePending()
+        self.save_dialogs.append(
+            {
+                "title": title,
+                "default_path": default_path,
+                "filters": list(filters or []),
+                "pending": pending,
+            }
+        )
+        if self.save_answers:
+            pending.resolve(self.save_answers.pop(0))
+        return pending
+
+
+# -- API 1.3 -----------------------------------------------------------------------------------
+class FakePending[T](api.Pending[T]):
+    """A result that arrives when the test says so (or at once: ``FakePending.of``)."""
+
+    def __init__(self) -> None:
+        self._future: concurrent.futures.Future[T] = concurrent.futures.Future()
+        self._then: list[tuple[Callable[[T], None], Callable[[BaseException], None] | None]] = []
+
+    @classmethod
+    def of(cls, value: T) -> FakePending[T]:
+        p = cls()
+        p.resolve(value)
+        return p
+
+    @classmethod
+    def failing(cls, error: BaseException) -> FakePending[T]:
+        p: FakePending[T] = cls()
+        p.fail(error)
+        return p
+
+    @property
+    def done(self) -> bool:
+        return self._future.done()
+
+    def result(self) -> T:
+        if not self._future.done():
+            raise RuntimeError("not there yet")
+        return self._future.result()
+
+    def then(
+        self, fn: Callable[[T], None], on_error: Callable[[BaseException], None] | None = None
+    ) -> None:
+        if self._future.done():
+            self._call(fn, on_error)
+        else:
+            self._then.append((fn, on_error))
+
+    def _call(self, fn: Callable[[T], None], on_error: Callable[[BaseException], None] | None):
+        error = self._future.exception()
+        if error is None:
+            fn(self._future.result())
+        elif on_error is not None:
+            on_error(error)
+
+    def future(self) -> concurrent.futures.Future[T]:
+        return self._future
+
+    def resolve(self, value: T) -> None:
+        self._future.set_result(value)
+        for fn, on_error in self._then:
+            self._call(fn, on_error)
+
+    def fail(self, error: BaseException) -> None:
+        self._future.set_exception(error)
+        for fn, on_error in self._then:
+            self._call(fn, on_error)
+
+
+class FakeStorage(api.Storage):
+    def __init__(self) -> None:
+        self.data: dict[str, Any] = {}
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return json.loads(json.dumps(self.data[key])) if key in self.data else default
+
+    def set(self, key: str, value: Any) -> None:
+        self.data[key] = json.loads(json.dumps(value))
+
+    def delete(self, key: str) -> bool:
+        return self.data.pop(key, None) is not None
+
+    def keys(self) -> list[str]:
+        return list(self.data)
+
+
+class FakeDiagnostics(api.DiagnosticCollection):
+    """``items[target]``: a view's id or a path (str) → its diagnostics."""
+
+    def __init__(self, name: str) -> None:
+        self._name = name
+        self.items: dict[int | str, list[api.Diagnostic]] = {}
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    @staticmethod
+    def key(target: api.View | Path | str) -> int | str:
+        if isinstance(target, api.View):
+            return target.id
+        path = Path(target)
+        if not path.is_absolute():
+            raise ValueError(f"a relative path: {target}")
+        return str(path)
+
+    def set(self, target: api.View | Path | str, items: Sequence[api.Diagnostic]) -> None:
+        for d in items:
+            if (d.region is None) == (d.line is None) or (d.line is not None and d.line < 0):
+                raise ValueError("a region or a line (>= 0)")
+        if items:
+            self.items[self.key(target)] = list(items)
+        else:
+            self.items.pop(self.key(target), None)
+
+    def clear(self, target: api.View | Path | str | None = None) -> None:
+        if target is None:
+            self.items.clear()
+        else:
+            self.items.pop(self.key(target), None)
+
+    def dispose(self) -> None:
+        self.items.clear()
+
+
+class FakeWatch(api.Disposable):
+    def __init__(self, paths: list[Path], fn: Callable[[Sequence[api.FileEvent]], None], kw: dict):
+        super().__init__(lambda: None)  # disposed: after dispose()
+        self.paths = paths
+        self.fn = fn
+        self.kwargs = kw
+
+    def fire(self, *changes: tuple[Path, api.FileEventKind]) -> None:
+        """Another program changed these files (one debounced batch)."""
+        self.fn([api.FileEvent(path, kind) for path, kind in changes])
+
+
+class FakeDebugSession(api.DebugSession):
+    """A session whose answers the test scripts: ``answers`` maps an expression's start
+    (``"__u3k_cad__.snapshot"``) to a value or a callable of the expression; ``locals``
+    are the variables of the first scope."""
+
+    def __init__(self, config: dict[str, Any], started_by: str | None = "ocp_cad_preview"):
+        self._config = config
+        self._state: api.DebugSessionState = "running"
+        self._started_by = started_by
+        self.answers: dict[str, Any] = {}
+        self.locals: list[api.Variable] = []
+        self.evaluated: list[tuple[str, int | None, str]] = []
+        self.stopped_handlers: list[Callable[[api.StoppedEvent], None]] = []
+        self.continued_handlers: list[Callable[[], None]] = []
+        self.ended_handlers: list[Callable[[], None]] = []
+        self._last: api.StoppedEvent | None = None
+        self._exit: int | None = None
+        self.stop_calls = 0
+
+    @property
+    def id(self) -> str:
+        return "1"
+
+    @property
+    def name(self) -> str:
+        return str(self._config.get("name") or "debug")
+
+    @property
+    def config(self) -> dict[str, Any]:
+        return dict(self._config)
+
+    @property
+    def started_by(self) -> str | None:
+        return self._started_by
+
+    @property
+    def project_root(self) -> Path | None:
+        return None
+
+    @property
+    def state(self) -> api.DebugSessionState:
+        return self._state
+
+    @property
+    def exit_code(self) -> int | None:
+        return self._exit
+
+    @property
+    def last_stop(self) -> api.StoppedEvent | None:
+        return self._last
+
+    def on_stopped(self, fn: Callable[[api.StoppedEvent], None]) -> api.Disposable:
+        self.stopped_handlers.append(fn)
+        if self._state == "stopped" and self._last is not None:
+            fn(self._last)
+        return api.Disposable()
+
+    def on_continued(self, fn: Callable[[], None]) -> api.Disposable:
+        self.continued_handlers.append(fn)
+        return api.Disposable()
+
+    def on_ended(self, fn: Callable[[], None]) -> api.Disposable:
+        self.ended_handlers.append(fn)
+        return api.Disposable()
+
+    def stack_trace(self, thread_id: int | None = None) -> api.Pending[list[api.StackFrame]]:
+        return FakePending.of(list(self._last.frames) if self._last else [])
+
+    def evaluate(
+        self, expression: str, *, frame_id: int | None = None, context: api.EvalContext = "repl"
+    ) -> api.Pending[api.EvalResult]:
+        self.evaluated.append((expression, frame_id, context))
+        if self._state != "stopped":
+            return FakePending.failing(api.DebugError("the program is running"))
+        for start, answer in self.answers.items():
+            if expression.startswith(start):
+                value = answer(expression) if callable(answer) else answer
+                if isinstance(value, BaseException):
+                    return FakePending.failing(value)
+                return FakePending.of(
+                    api.EvalResult(repr(value) if isinstance(value, str) else str(value))
+                )
+        return FakePending.failing(api.DebugError(f"name {expression!r} is not defined"))
+
+    def scopes(self, frame_id: int | None = None) -> api.Pending[list[api.Scope]]:
+        return FakePending.of([api.Scope("Locals", 1000), api.Scope("Globals", 1001)])
+
+    def variables(self, reference: int) -> api.Pending[list[api.Variable]]:
+        return FakePending.of(list(self.locals) if reference == 1000 else [])
+
+    def stop(self) -> None:
+        self.stop_calls += 1
+        self.end(None)
+
+    # -- the test drives it
+    def stop_at(self, path: Path, line: int, reason: str = "breakpoint") -> api.StoppedEvent:
+        frame = api.StackFrame(7, "<module>", path, line)
+        stop = api.StoppedEvent(reason, 1, 7, [frame])
+        self._state, self._last = "stopped", stop
+        for fn in list(self.stopped_handlers):
+            fn(stop)
+        return stop
+
+    def go_on(self) -> None:
+        self._state = "running"
+        for fn in list(self.continued_handlers):
+            fn()
+
+    def end(self, exit_code: int | None = 0) -> None:
+        self._state, self._exit = "ended", exit_code
+        for fn in list(self.ended_handlers):
+            fn()
+
+
+class FakeDebug(api.Debug):
+    def __init__(self) -> None:
+        self.started: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        self.session: FakeDebugSession | None = None
+        self.fail: BaseException | None = None  # the next start fails (api.DebugError …)
+        self.pending: FakePending[api.DebugSession] | None = None
+
+    @property
+    def sessions(self) -> list[api.DebugSession]:
+        s = self.session
+        return [s] if s is not None and s.state != "ended" else []
+
+    def start(
+        self,
+        config: Any,
+        *,
+        name: str | None = None,
+        project_root: str | Path | None = None,
+        python_path: Sequence[str | Path] | None = None,
+    ) -> api.Pending[api.DebugSession]:
+        if not isinstance(config, dict):
+            raise TypeError("a configuration is a mapping")
+        json.dumps(config)
+        self.started.append((config, {"name": name, "python_path": list(python_path or [])}))
+        if self.fail is not None:
+            error, self.fail = self.fail, None
+            return FakePending.failing(error)
+        self.session = FakeDebugSession({**config, "name": name or config.get("name")})
+        self.pending = FakePending.of(self.session)
+        return self.pending
+
+    def on_session_started(self, fn: Callable[[api.DebugSession], None]) -> api.Disposable:
+        return api.Disposable()
+
+    def on_session_ended(self, fn: Callable[[api.DebugSession], None]) -> api.Disposable:
+        return api.Disposable()
+
 
 class CadContext(FakeContext):
     """A plugin context with the API 1.2 parts of the CAD preview."""
@@ -354,9 +663,18 @@ class CadContext(FakeContext):
         self.pane_args: dict[str, dict[str, Any]] = {}
         self.context: dict[tuple[str, int | None], Any] = {}
         self.executed: list[tuple[str, dict[str, Any] | None]] = []
+        self._storage = FakeStorage()
+        self._project_storage = FakeStorage()
+        self.collections: dict[str, FakeDiagnostics] = {}
+        self._debug = FakeDebug()
+        self.watches: list[FakeWatch] = []
 
         def execute(command_id: str, args: dict[str, Any] | None = None) -> bool:
             self.executed.append((command_id, args))
+            if command_id == "plugins.toggle_pane" and args:  # the pane shows / hides
+                pane = self.panes.get(str(args.get("pane", "")).rsplit(".", 1)[-1])
+                if pane is not None:
+                    pane.set_visible(not pane.visible)
             return True
 
         self._commands.execute = execute  # type: ignore[method-assign]
@@ -364,6 +682,42 @@ class CadContext(FakeContext):
     def backend(self, name: str = "main", **kwargs: Any) -> api.Backend:
         self.backend_args.append((name, kwargs))
         return self.fake_backend
+
+    @property
+    def path(self) -> Path:
+        return PLUGIN_DIR
+
+    @property
+    def storage(self) -> FakeStorage:
+        return self._storage
+
+    @property
+    def project_storage(self) -> FakeStorage | None:
+        return self._project_storage
+
+    def project_storage_for(self, project_root: Path) -> api.Storage:
+        return self._project_storage
+
+    def diagnostics(self, name: str) -> FakeDiagnostics:
+        return self.collections.setdefault(name, FakeDiagnostics(name))
+
+    @property
+    def debug(self) -> FakeDebug:
+        return self._debug
+
+    def watch(
+        self,
+        paths_or_globs: str | Path | Sequence[str | Path],
+        fn: Callable[[Sequence[api.FileEvent]], None],
+        **kwargs: Any,
+    ) -> api.Disposable:
+        items = [paths_or_globs] if isinstance(paths_or_globs, str | Path) else paths_or_globs
+        w = FakeWatch([Path(p) for p in items], fn, kwargs)
+        self.watches.append(w)
+        return w
+
+    def live_watches(self) -> list[FakeWatch]:
+        return [w for w in self.watches if not w.disposed]
 
     def preview_provider(self, provider_id: str, **kwargs: Any) -> api.PreviewProvider:
         self.providers[provider_id] = kwargs
