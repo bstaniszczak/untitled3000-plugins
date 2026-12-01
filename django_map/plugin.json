@@ -46,7 +46,7 @@
       {
         "id": "django.refresh",
         "title": "Django: Refresh",
-        "description": "Read the project again: restart the backend that runs the project's Django and forget the URLs, templates, models and migrations read so far (saving a project .py file does this by itself, see django_map.refresh_on_save)."
+        "description": "Read the project again: restart the backend that runs the project's Django and forget the URLs, templates, models and migrations read so far (saving a project .py file does this by itself, see django_map.refresh_on_save; so does a change of a django_map setting or of .untitled/project.json)."
       },
       {
         "id": "django.toggle_urls_pane",

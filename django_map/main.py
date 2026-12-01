@@ -8,7 +8,8 @@ reads the project runs in a **backend**:
   project's own Python and Django — on this machine, in WSL or in the project's Docker
   container. ``django.setup()`` once; no database access (only *Django: Check Applied
   Migrations* reads the applied migrations). Reading the project again = a restart of that
-  process (after a save of a project ``.py`` file, debounced).
+  process (after a save of a project ``.py`` file, a change of a ``django_map.*`` setting or
+  of ``.untitled/project.json``; debounced).
 * **static** (``django_map_backend/static.py``, ``ctx.backend("static", env="plugin")``):
   the editor's own Python and ``ast`` only, when the live one cannot start (no project
   Python, the settings fail to import, ``django.setup()`` hangs) — the panes and hovers say
@@ -42,6 +43,8 @@ URLS_PANE = "urls"
 DIAGRAM_PANE = "diagram"
 SYNTAXES = ("python", "html")
 CONTEXT_LINES = 6  # lines above the caret read for calls that span lines
+CONFIG_DELAY = 0.3  # seconds: settings / project.json changes in a burst → one re-read
+PROJECT_CONFIG = Path(".untitled", "project.json")
 
 # the backends' own error codes (django_map_backend/live.py, static.py)
 NO_SETTINGS = 1101
@@ -98,6 +101,7 @@ class Project:
     starting: bool = False
     save_token: int = 0
     announced: str = ""
+    live_backend: api.Backend | None = None  # the live handle, kept while static_only is on
 
     @property
     def is_static(self) -> bool:
@@ -135,6 +139,7 @@ class DjangoMap:
         self.shown_urls: tuple[Project, list[dict[str, Any]]] | None = None
         self.diagram: tuple[Project, diagrams.Diagram] | None = None
         self.rendered: dict[str, Any] | None = None  # the diagram page's last report
+        self.config_token = 0
 
     # == setup ===================================================================================
     def activate(self) -> None:
@@ -160,6 +165,7 @@ class DjangoMap:
         self.diagram_pane.on_message(self.from_diagram_page)
         ctx.events.on("file_saved", self.on_saved)
         ctx.events.on("view_activated", self.on_view_activated)
+        ctx.events.on("settings_changed", self.on_settings_changed)
         window = ctx.window
         view = window.active_view() if window is not None else None
         if view is not None and view.syntax in SYNTAXES:
@@ -205,14 +211,25 @@ class DjangoMap:
             return None
         key = str(root)
         p = self.projects.get(key)
+        static_only = self.config().static_only
         if p is None:
-            cfg = self.config()
-            live = None if cfg.static_only else self.ctx.backend("main", env="project")
             static = self.ctx.backend("static", env="plugin")
-            p = self.projects[key] = Project(Path(root), live, static)
-            if live is not None:
-                live.on_state(lambda state, p=p: self.on_live_state(p, state))
+            p = self.projects[key] = Project(Path(root), None, static)
+            p.live = None if static_only else self.live_backend(p)
+        elif static_only != (p.live is None):  # django_map.static_only changed
+            old = p.live
+            p.live = None if static_only else self.live_backend(p)
+            if old is not None and old.state != "stopped":
+                self.ctx.run_async(_quiet(old.stop()))
+            self.refresh(p, quiet=True)
         return p
+
+    def live_backend(self, p: Project) -> api.Backend:
+        """The project's live backend (the active window's project), watched once."""
+        if p.live_backend is None:
+            live = p.live_backend = self.ctx.backend("main", env="project")
+            live.on_state(lambda state: self.on_live_state(p, state))
+        return p.live_backend
 
     def on_live_state(self, p: Project, state: str) -> None:
         if state in ("stopped", "crashed") and p.mode == "live":
@@ -246,19 +263,20 @@ class DjangoMap:
             where = f" in {cfg.manage_dir}" if cfg.manage_dir else ""
             settle("none", f"no manage.py{where} (django_map.manage_dir)", None, None)
             return
-        reason = "django_map.static_only is on" if p.live is None else ""
-        if p.live is not None:
+        live = p.live  # django_map.static_only may change meanwhile
+        reason = "django_map.static_only is on" if live is None else ""
+        if live is not None:
             params = {
                 "manage_dir": cfg.manage_dir,
                 "settings_module": cfg.settings_module,
                 "allow_database": cfg.allow_database,
             }
             try:
-                info = await p.live.request("init", params, timeout=cfg.setup_timeout)
+                info = await live.request("init", params, timeout=cfg.setup_timeout)
             except TimeoutError:
                 reason = f"Django did not start within {cfg.setup_timeout:g} s"
                 with contextlib.suppress(Exception):
-                    await p.live.stop()  # a hung django.setup(): the process goes
+                    await live.stop()  # a hung django.setup(): the process goes
             except api.BackendError as e:
                 if p.generation != generation:
                     return
@@ -408,6 +426,9 @@ class DjangoMap:
             rel = Path(path).relative_to(p.root)
         except ValueError:
             return
+        if rel == PROJECT_CONFIG:
+            self.config_changed()  # "python", "settings": the project is read again
+            return
         if path.suffix != ".py":
             p.templates.clear()  # a new or moved template
             return
@@ -425,13 +446,34 @@ class DjangoMap:
 
         self.ctx.run_async(asyncio.sleep(cfg.refresh_delay_ms / 1000), on_done=due)
 
+    def on_settings_changed(self, event: api.Event) -> None:
+        if any(k == NAME or k.startswith(f"{NAME}.") for k in event.keys):
+            self.config_changed()
+
+    def config_changed(self) -> None:
+        """The plugin's settings or a project's ``.untitled/project.json`` changed: read the
+        projects read so far again (debounced; quiet — the status bar speaks only when the
+        project is then read in static mode for a new reason)."""
+        self.config_token += 1
+        token = self.config_token
+
+        def due(_r: Any) -> None:
+            if token != self.config_token:
+                return
+            read = [p for p in self.projects.values() if p.mode != "unknown" or p.starting]
+            active = self.project()  # also applies a changed django_map.static_only
+            for p in read:
+                self.refresh(p, quiet=p is not active)
+
+        self.ctx.run_async(asyncio.sleep(CONFIG_DELAY), on_done=due)
+
     def refresh(self, p: Project, *, quiet: bool = False) -> None:
-        """Read the project again: forget what is known, restart the live backend."""
-        was_live = p.mode == "live"
+        """Read the project again: forget what is known, restart the live backend (also one
+        left running by a failed ``init``: Django cannot be set up twice)."""
         p.forget()
         p.mode, p.info, p.reason = "unknown", None, ""
         p.applied = None
-        if was_live and p.live is not None:
+        if p.live is not None and p.live.state != "stopped":
             self.ctx.run_async(_quiet(p.live.stop()))
         if self.urls_pane is not None and self.urls_pane.visible:
             self.load_urls()

@@ -364,3 +364,90 @@ def test_bad_settings_fall_back_to_defaults(project: Path, value: Any) -> None:
     cfg = dj.config()
     assert cfg.path_mappings == {}
     assert cfg.setup_timeout == (2.0 if value == -5 else 30.0)
+
+
+def live_project(project: Path) -> ScriptedBackend:
+    live = ScriptedBackend()
+    live.answers["init"] = {"mode": "live", "root": str(project), "apps": []}
+    live.answers["urls"] = {"urls": []}
+    return live
+
+
+def test_a_settings_change_reads_the_project_again(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(plugin, "CONFIG_DELAY", 0)
+    live = live_project(project)
+    ctx, window, dj = start(project, live=live)
+    view = FakeView('reverse("x")', path=project / "a.py")
+    ctx.resolve(ctx.definitions[0](view, 10))
+    p = dj.project()
+    assert p is not None and p.mode == "live" and live.methods() == ["init", "urls"]
+    # another plugin's setting: nothing happens
+    ctx.events.emit(api.Event("settings_changed", keys=frozenset({"vim.enabled"})))
+    ctx.run_all()
+    assert live.stopped == 0 and p.urls == []
+    # two of ours in a burst: one restart, the project read again at once (quietly)
+    statuses = list(window.statuses)
+    ctx.events.emit(api.Event("settings_changed", keys=frozenset({"django_map.settings_module"})))
+    ctx.events.emit(api.Event("settings_changed", keys=frozenset({"django_map"})))
+    ctx.run_all()
+    assert live.stopped == 1
+    assert p.mode == "live" and p.urls is None and live.methods().count("init") == 2
+    assert window.statuses == statuses
+
+
+def test_saving_project_json_reads_the_project_again(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(plugin, "CONFIG_DELAY", 0)
+    live = live_project(project)
+    ctx, _window, dj = start(project, {"refresh_on_save": False}, live=live)
+    view = FakeView('reverse("x")', path=project / "a.py")
+    ctx.resolve(ctx.definitions[0](view, 10))
+    p = dj.project()
+    assert p is not None and p.mode == "live"
+    config = project / ".untitled" / "project.json"
+    ctx.events.emit(api.Event("file_saved", view=view, path=config))
+    ctx.run_all()
+    assert live.stopped == 1 and live.methods().count("init") == 2
+    # another JSON file of the project: only the template lookups are forgotten
+    ctx.events.emit(api.Event("file_saved", view=view, path=project / "data.json"))
+    ctx.run_all()
+    assert live.stopped == 1
+
+
+def test_static_only_switches_backends(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(plugin, "CONFIG_DELAY", 0)
+    live = live_project(project)
+    ctx, window, dj = start(project, live=live)
+    window.add(view_of(project, "blog/views.py"))
+    dj.warm_up()
+    ctx.run_all()
+    p = dj.project()
+    assert p is not None and p.mode == "live"
+    ctx.settings.own["static_only"] = True
+    ctx.events.emit(api.Event("settings_changed", keys=frozenset({"django_map.static_only"})))
+    ctx.run_all()
+    assert live.stopped == 1 and p.live is None
+    assert p.mode == "static" and p.reason == "django_map.static_only is on"
+    assert window.statuses[-1] == "Django: static mode — django_map.static_only is on"
+    ctx.settings.own["static_only"] = False
+    ctx.events.emit(api.Event("settings_changed", keys=frozenset({"django_map.static_only"})))
+    ctx.run_all()
+    assert p.mode == "live" and p.live is live
+    assert ctx.backend_calls.count(("main", "project")) == 1  # one handle, watched once
+
+
+def test_a_failed_live_start_is_restarted_on_refresh(project: Path) -> None:
+    live = ScriptedBackend()
+    live.answers["init"] = api.BackendError(plugin.SETUP_FAILED, "django.setup() failed: boom")
+    ctx, _window, dj = start(project, live=live)
+    view = FakeView('reverse("x")', path=project / "a.py")
+    ctx.resolve(ctx.definitions[0](view, 10))
+    p = dj.project()
+    assert p is not None and p.mode == "static" and p.reason.endswith("boom")
+    live.set_state("ready")  # the process still runs: Django is half set up there
+    ctx.run_cmd("django.refresh")
+    ctx.run_all()
+    assert live.stopped == 1  # a fresh process for the next init

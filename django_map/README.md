@@ -39,8 +39,11 @@ shape, `i18n_patterns`, decorated views, third-party apps.
 * **Reading again**: Django cannot be set up twice in one process, so after you save a
   project `.py` file (`django_map.refresh_on_save`, debounced by
   `django_map.refresh_delay_ms`) the backend restarts and the project is read again —
-  quick, and always the current code. **Django: Refresh** (`django.refresh`) does the same
-  by hand.
+  quick, and always the current code. The same happens by itself when a `django_map.*`
+  setting changes or `.untitled/project.json` is saved (another `"python"`, another
+  `django_map.settings_module`) — quietly: the status bar speaks only when the project is
+  then read in static mode for a new reason. **Django: Refresh** (`django.refresh`) does the
+  same by hand.
 
 **No database access.** Reading the project never connects to a database: a connection
 your project's own code opens while Django is set up (an `AppConfig.ready()` that queries,

@@ -43,5 +43,11 @@ The first version. Needs Untitled 3000 0.4.0 (plugin API 1.2).
   **Django: Go to URL…**, **Django: Refresh** (also after a save of a project `.py` file,
   `django_map.refresh_on_save`), **Django: Toggle URLs Pane**, **Django: Toggle Diagram
   Pane**.
+- The project is read again by itself (the live backend restarted, debounced, without
+  status messages) when a `django_map.*` setting changes or `.untitled/project.json` is
+  saved — a new `"python"` or `django_map.settings_module` takes effect without
+  **Django: Refresh**; turning `django_map.static_only` on or off switches the backend.
+  A live backend left running by a failed start is restarted too, so a fixed settings
+  module is set up in a fresh process.
 - Paths of a backend in WSL map through the distribution's share; in Docker, files in the
   project folder map by themselves, others through `django_map.path_mappings`.
