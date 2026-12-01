@@ -6,6 +6,8 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-01
+
 0.2.0 needs Untitled 3000 0.5.0 (plugin API 1.3).
 
 ### Added
@@ -90,4 +92,5 @@ panes also show on Python tabs that are not CAD scripts (limited to CAD scripts 
 - The export and screenshot (PNG) dialog: format, file next to the script by default.
 - Commands `cad.*`, the *CAD* menu and the settings `ocp_cad_preview.*`.
 
+[0.2.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/ocp_cad_preview/v0.2.0
 [0.1.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/ocp_cad_preview/v0.1.0
