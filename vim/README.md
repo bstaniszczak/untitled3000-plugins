@@ -1,5 +1,7 @@
 # Vim (`vim`)
 
+![The Vim plugin in normal mode: a block caret in a Python file, COMMAND and the typed :%s command in the status bar](docs/images/overview.png)
+
 Vim emulation for Untitled 3000: modes, motions, operators, text objects, registers, visual
 modes (characterwise, linewise, block), search, the `:` command line with Ex commands,
 marks, jumps, macros, key mappings and a vimrc, shell filters, split commands and moving
@@ -39,6 +41,8 @@ until you hand them over (see *Ctrl keys* below).
     setting): yanks, deletes and changes without a register go to the clipboard too, and
     `p` / `P` without a register put the clipboard's text. Named registers leave it alone.
   - When another program keeps the clipboard busy, the text stays in `"+` only.
+
+  ![:registers after a yank with clipboard=unnamedplus: the "", "0 and "+ registers hold the line](docs/images/registers.png)
 - **Visual**:
   - In visual and visual line mode: motions, `o`, and `iw` / `a(` … to extend. Commands on
     the selection: `d x y c s > < ~ u U J r p I A gq`.
@@ -114,6 +118,8 @@ until you hand them over (see *Ctrl keys* below).
     `Ctrl-W w` / `W` go to the next / previous group in order, wrapping around, `Ctrl-W p`
     to the group active before, `Ctrl-W t` / `b` to the first / last group. With no group
     there, nothing happens.
+
+  ![Two tab groups after :vs, the caret moved to the left one with Ctrl-W h](docs/images/tab-groups.png)
 - **Remembered between sessions** (like `viminfo` / `shada`): the registers, the `:` and
   search histories, the last search (`n` after a restart) and substitute (`:&`), and the
   file marks `A`–`Z`.
