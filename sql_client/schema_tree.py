@@ -513,18 +513,14 @@ class SchemaTree:
         if name is None:
             self.status("select a table, a column … in the Databases tree")
             return
-        client = self.client
-
-        def failed(e: BaseException) -> None:
-            window = client.ctx.window
+        try:
+            self.client.ctx.clipboard.set_text(name)
+        except OSError as e:  # another program holds the clipboard
+            window = self.client.ctx.window
             if window is not None:
-                window.show_error(f"SQL: could not copy: {client.describe_error(e)}")
-
-        client.ctx.run_async(
-            client.shared_backend().request("clipboard", {"text": name}, timeout=10),
-            on_done=lambda _: self.status(f"copied {name}"),
-            on_error=failed,
-        )
+                window.show_error(f"SQL: could not copy: {e}")
+            return
+        self.status(f"copied {name}")
 
     def cmd_insert_name(self, c: api.CommandContext, item: dict[str, Any] | None = None) -> None:
         """Insert the item's name at the caret of the active tab."""

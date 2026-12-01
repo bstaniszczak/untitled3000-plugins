@@ -411,6 +411,20 @@ class FakeDiagnostics(api.DiagnosticCollection):
         self.items.clear()
 
 
+class FakeClipboard(api.Clipboard):
+    def __init__(self) -> None:
+        self.text: str | None = None
+        self.fail_with: OSError | None = None
+
+    def set_text(self, text: str) -> None:
+        if self.fail_with is not None:
+            raise self.fail_with
+        self.text = text
+
+    def get_text(self) -> str | None:
+        return self.text
+
+
 class FakeTreeView(api.TreeView):
     """A tree view: the provider, the refreshes asked for, a selection and the message."""
 
@@ -624,6 +638,7 @@ class SqlContext(FakeContext):
         super().__init__("sql_client", window, settings)
         self._settings = SqlSettings(settings, window)
         self._secrets = FakeSecrets()
+        self._clipboard = FakeClipboard()
         self.fake_backend = FakeBackend()
         self.providers: dict[str, dict[str, Any]] = {}
         self.preview_providers: dict[str, FakePreviewProvider] = {}
@@ -647,6 +662,10 @@ class SqlContext(FakeContext):
     @property
     def secrets(self) -> FakeSecrets:
         return self._secrets
+
+    @property
+    def clipboard(self) -> FakeClipboard:
+        return self._clipboard
 
     @property
     def settings(self) -> SqlSettings:

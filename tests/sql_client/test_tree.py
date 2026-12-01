@@ -12,7 +12,6 @@ from untitled3000 import api
 
 from sql_client import main as plugin
 from sql_client import schema_tree as st
-from sql_client.backend import server
 
 from .fakes_sql import FakeTreeView, SqlContext, SqlView, SqlWindow
 from .test_plugin import LOCAL, client, write_user
@@ -177,17 +176,19 @@ def test_open_console_here(ctx: SqlContext) -> None:
     assert window.titles[-1] == "SQL: local"
 
 
-def test_copy_and_insert_names(ctx: SqlContext, monkeypatch: pytest.MonkeyPatch) -> None:
-    copied: list[str] = []
-    monkeypatch.setattr(server, "copy_text", copied.append)
+def test_copy_and_insert_names(ctx: SqlContext) -> None:
     t = tree(ctx)
     col = t.find("local", "Tables", "customers", "Columns", "Full Name")
     ctx.run_cmd("sql.copy_name", None, item=menu_item(col))
-    ctx.run_all()
-    assert copied == ['"Full Name"']
+    assert ctx.clipboard.text == '"Full Name"'  # the editor's clipboard
     window = ctx.window
     assert isinstance(window, SqlWindow)
     assert window.statuses[-1] == 'SQL: copied "Full Name"'
+    ctx.run_cmd("sql.copy_name", None, item=menu_item(t.find("local", "Tables", "orders")))
+    assert ctx.clipboard.text == "orders"
+    ctx.clipboard.fail_with = OSError("the clipboard is in use")
+    ctx.run_cmd("sql.copy_name", None, item=menu_item(col))
+    assert window.errors[-1] == "SQL: could not copy: the clipboard is in use"
     view = window.add(SqlView("select  from x", syntax="sql"))
     view.set_selections([(7, 7)])
     ctx.run_cmd("sql.insert_name", None, item=menu_item(col))

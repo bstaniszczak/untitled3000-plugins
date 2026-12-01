@@ -33,8 +33,6 @@ password not given is taken from a tab's session of the same connection):
   password and waits for the cache only briefly (what is not known is left out).
 * ``columns`` ``{connection, schema, table}`` → the columns of a table (the hover; the same
   rules as ``complete``) or None.
-* ``clipboard`` ``{text}`` → ``{copied}`` — the system clipboard (the editor's plugin API
-  has none).
 """
 
 from __future__ import annotations
@@ -52,7 +50,6 @@ from .catalog import (
     config_key,
     split_name,
 )
-from .clipboard import ClipboardError, copy_text
 from .dialects import ConnectError
 from .export import ExportCancelled
 from .sessions import DEFAULT_MAX_ROWS, DEFAULT_PAGE, SessionError, Sessions, test_connection
@@ -363,13 +360,6 @@ class Handlers:
         finally:
             catalog.lock.release()
 
-    def clipboard(self, params: dict[str, Any]) -> dict[str, Any]:
-        try:
-            copy_text(str(params.get("text") or ""))
-        except ClipboardError as e:
-            raise self._error(BAD_REQUEST, str(e)) from None
-        return {"copied": True}
-
 
 class _NoCatalog:
     """Nothing known about the database: keywords and built-in functions only."""
@@ -432,7 +422,6 @@ METHODS = (
     "catalog_ddl",
     "catalog_refresh",
     "complete",
-    "clipboard",
 )
 
 
