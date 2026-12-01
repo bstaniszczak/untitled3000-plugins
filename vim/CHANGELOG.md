@@ -6,6 +6,27 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+Needs Untitled 3000 0.5.0 (plugin API 1.3); on 0.3.0 / 0.4.0 stay on 0.3.0.
+
+### Added
+- **System clipboard registers** `"+` and `"*`: yank, delete and put through the system
+  clipboard (`ctx.clipboard`), also `@+` and `:pu +`. Text another program copied is
+  linewise when it ends with a line break; what Vim put there comes back linewise or
+  blockwise as it was. `:reg` lists `"+`.
+- **`'clipboard'`**: `:set clipboard=unnamedplus` / `unnamed` (also `+=`, `-=`, `&`, `?`, in
+  the vimrc) and the setting `vim.clipboard`: yanks, deletes and changes without a register
+  go to the clipboard too, and `p` / `P` without a register put its text.
+- **Moving between tab groups**: `Ctrl-W h j k l` (and arrows) by the groups' positions on
+  screen, `w` / `W` next / previous in order, `p` the group active before, `t` / `b` the
+  first / last group (`Window.focus_group`, API 1.2).
+- **Remembered between sessions** (viminfo / shada): registers (not `"+`, none over 10,000
+  characters), the `:` and search histories (100 entries), the last search and substitute,
+  and the file marks `A`–`Z`, in the plugin's storage (`ctx.storage`). Setting
+  `vim.remember` (default `true`; `false` forgets them).
+
+### Changed
+- Needs Untitled 3000 0.5.0 (was 0.3.0).
+
 ## [0.3.0] - 2026-11-30
 
 ### Added

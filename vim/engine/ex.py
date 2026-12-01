@@ -713,6 +713,10 @@ def _set(eng: Engine, buf: Buffer, cmd: ExCmd) -> Effects:
                "ws": "wrapscan", "tw": "textwidth"}  # fmt: skip
     msgs = []
     for word in cmd.arg.split():
+        name = word.partition("=")[0].rstrip("?!&+-^")
+        if name in ("clipboard", "cb"):  # the one string option
+            msgs.extend(_set_clipboard(eng, word))
+            continue
         if "=" in word:  # a number option: tw=72
             name, _, raw = word.partition("=")
             name = aliases.get(name, name)
@@ -744,13 +748,41 @@ def _set(eng: Engine, buf: Buffer, cmd: ExCmd) -> Effects:
     return eff
 
 
+def _set_clipboard(eng: Engine, word: str) -> list[str]:
+    """``clipboard=unnamedplus`` (also ``+=`` / ``-=`` / ``^=`` with one value, ``&`` to
+    reset, ``?`` to show)."""
+    from .core import CLIPBOARD_VALUES
+
+    regs = eng.registers
+    if word.endswith("?") or ("=" not in word and not word.endswith("&")):
+        return [f"  clipboard={regs.unnamed}"]
+    if word.endswith("&"):
+        regs.unnamed = ""
+        return []
+    head, _, value = word.partition("=")
+    have = [v for v in regs.unnamed.split(",") if v]
+    if head.endswith(("+", "^")):
+        have = [*have, *(v for v in value.split(",") if v and v not in have)]
+    elif head.endswith("-"):
+        have = [v for v in have if v not in value.split(",")]
+    else:
+        have = [v for v in value.split(",") if v]
+    joined = ",".join(have)
+    if joined not in CLIPBOARD_VALUES:
+        raise ExError(f"E474: Invalid argument: {word} (unnamed and unnamedplus are supported)")
+    if regs.clipboard is None and joined:
+        raise ExError("E353: the system clipboard is not available here")
+    regs.unnamed = joined
+    return []
+
+
 def _registers(eng: Engine, buf: Buffer, cmd: ExCmd) -> Effects:
     from .core import Effects
 
     rows = ["Type Name Content"]
-    order = ['"', "0", *"123456789", "-", *"abcdefghijklmnopqrstuvwxyz"]
+    order = ['"', "0", *"123456789", "-", *"abcdefghijklmnopqrstuvwxyz", "+"]
     for name in order:
-        reg = eng.registers.regs.get(name)
+        reg = eng.registers.get("+") if name == "+" else eng.registers.regs.get(name)
         if reg and reg.text:
             shown = reg.text.replace("\r", "").replace("\n", "^J")
             rows.append(f'  {"l" if reg.linewise else "c"}  "{name}   {shown[:200]}')

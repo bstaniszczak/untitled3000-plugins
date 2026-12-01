@@ -2,11 +2,12 @@
 
 Vim emulation for Untitled 3000: modes, motions, operators, text objects, registers, visual
 modes (characterwise, linewise, block), search, the `:` command line with Ex commands,
-marks, jumps, macros, key mappings and a vimrc, shell filters and split commands. Typing in
-insert mode stays the editor's own, so completion, auto-indent, brackets and multi-caret keep
-working.
+marks, jumps, macros, key mappings and a vimrc, shell filters, split commands and moving
+between tab groups, the system clipboard (`"+`), and what Vim remembers between sessions.
+Typing in insert mode stays the editor's own, so completion, auto-indent, brackets and
+multi-caret keep working.
 
-Needs Untitled 3000 **0.3.0** or later (plugin API 1.1).
+Needs Untitled 3000 **0.5.0** or later (plugin API 1.3). On 0.3.0 / 0.4.0 use `vim/v0.3.0`.
 
 ## What works
 
@@ -24,6 +25,14 @@ Needs Untitled 3000 **0.3.0** or later (plugin API 1.1).
   Ctrl-X ZZ ZQ gv`, and `.` (with a new count; it also repeats the text an insert typed).
 - **Registers**: `"`, `0`, `1`–`9`, `-`, `a`–`z` (`A`–`Z` append), `_`; blockwise registers
   from visual block.
+- **System clipboard**: `"+` and `"*` (the same clipboard) yank to it and put from it, also
+  in macros (`@+`) and `:pu +`.
+  - Text another program copied is linewise when it ends with a line break, as in Vim. What
+    Vim put there itself comes back as it was yanked (linewise, blockwise).
+  - `:set clipboard=unnamedplus` (or `unnamed`, in the vimrc or the `vim.clipboard`
+    setting): yanks, deletes and changes without a register go to the clipboard too, and
+    `p` / `P` without a register put the clipboard's text. Named registers leave it alone.
+  - When another program keeps the clipboard busy, the text stays in `"+` only.
 - **Visual**:
   - In visual and visual line mode: motions, `o`, and `iw` / `a(` … to extend. Commands on
     the selection: `d x y c s > < ~ u U J r p I A gq`.
@@ -53,7 +62,8 @@ Needs Untitled 3000 **0.3.0** or later (plugin API 1.1).
   - Other: `:noh :set :let mapleader`, `:u :red`, `:so file` (`:so %`).
   - Any editor command by its id, e.g. `:lsp.rename`.
 - **Options** (`:set`): `ignorecase smartcase wrapscan hlsearch incsearch` (`no…`, `?`,
-  `!`), `textwidth` (`:set tw=72`, used by `gq`; the default is 79).
+  `!`), `textwidth` (`:set tw=72`, used by `gq`; the default is 79), `clipboard`
+  (`cb=unnamedplus`, `+=`, `-=`, `&`, `?`).
 - **Marks**:
   - Kinds: `m{a-z}` marks belong to the buffer. `m{A-Z}` marks remember the file too:
     `'A` shows that tab, or opens the file again when it was closed.
@@ -93,13 +103,23 @@ Needs Untitled 3000 **0.3.0** or later (plugin API 1.1).
     editor shows a file once, so the tab moves instead of opening a second view.
   - `Ctrl-W o` (`:only`) merges the groups. `Ctrl-W n` (`:new`, `:vnew`) opens a new file in
     a new group, and `Ctrl-W c` / `q` (`:close`) closes the tab. `:wincmd x` works too.
+  - Moving: `Ctrl-W h j k l` (and the arrows) go to the group on that side, by where the
+    groups are on screen (in a column split into rows, the one at the caret's height).
+    `Ctrl-W w` / `W` go to the next / previous group in order, wrapping around, `Ctrl-W p`
+    to the group active before, `Ctrl-W t` / `b` to the first / last group. With no group
+    there, nothing happens.
+- **Remembered between sessions** (like `viminfo` / `shada`): the registers, the `:` and
+  search histories, the last search (`n` after a restart) and substitute (`:&`), and the
+  file marks `A`–`Z`.
+  - Not kept: `"+` / `"*`, registers over 10,000 characters (Vim's `s10`), marks of
+    untitled tabs. The histories keep 100 entries.
+  - It lives in the plugin's storage in the editor's data folder, not in a project. The
+    setting `vim.remember: false` forgets it.
 - One insert session, one normal command, one `:` command, one `@` macro, the answers to a
   `:s///c` and a filter are each one undo step.
 
 **Not yet**:
-- Moving between tab groups (`Ctrl-W w W p t b h j k l`): plugin API 1.1 cannot tell which
-  group a tab is in or focus a group. The keys say so in the status bar; click the group
-  meanwhile.
+- A count before `Ctrl-W w` (go to window N): use `Ctrl-W t` and `w`.
 - Insert-mode and command-line mappings (`:imap`, `:cmap`): typing in insert mode goes to the
   editor, so the plugin never sees it. `<expr>` mappings.
 - Vim script beyond Ex commands: variables other than `mapleader`, `if`, functions,
@@ -139,6 +159,8 @@ In the editor's settings, under `"vim": { … }`:
 | `vim.hlsearch` | `true` | Highlight every match of the last search until `:noh` |
 | `vim.incsearch` | `true` | Highlight the match while typing a pattern |
 | `vim.vimrc` | `"~/.u3kvimrc"` | A vimrc run at startup. Nothing happens if the file is missing. Point it to `~/.vimrc` to share yours |
+| `vim.clipboard` | `""` | `"unnamedplus"` / `"unnamed"`: yanks, deletes and puts without a register use the system clipboard too. Empty: only `"+` / `"*` do (or the vimrc's `set clipboard=…`) |
+| `vim.remember` | `true` | Remember registers, histories, the last search and file marks between sessions (false forgets them) |
 
 **Ctrl keys.** On Windows and Linux, Vim takes every Ctrl key except Ctrl+C V X S Z A F P N W
 Q K by default. Those keep the editor's shortcuts (copy, paste, save, …). Turn one over to
@@ -169,7 +191,7 @@ The engine (`engine/`) is pure Python on a small buffer protocol and returns eff
 a command, scroll, open a file, jump to a mark in another tab. `main.py` glues it to the
 API.
 
-**Plugin API 1.1.** The plugin needs nothing but `untitled3000.api`:
+**Plugin API.** The plugin needs nothing but `untitled3000.api`:
 - `ctx.set_context` for `vim.on`, `vim.mac`, `vim.ctrl.<letter>` and `vim.mode` (per tab),
 - `ctx.status_field` for the mode field and the command line field,
 - `view.set_caret` for the block caret and overtype (`R`),
@@ -179,7 +201,10 @@ API.
   used by the command line, a search and `f` / `t` / `r`,
 - `view.scroll_to_line`, `scroll_lines`, `page_lines`, `shift_line` and `visible_lines` for
   `zt` / `zz` / `zb` and `Ctrl-E` / `Y` / `D` / `U` / `F` / `B`,
-- `ctx.run_async` for shell commands and reading the vimrc.
+- `ctx.run_async` for shell commands and reading the vimrc,
+- `window.groups`, `active_group` and `focus_group` (API 1.2) for `Ctrl-W h j k l w W p t b`,
+- `ctx.clipboard` (API 1.3) for `"+` / `"*`, and `ctx.storage` (API 1.3) for what is
+  remembered between sessions.
 
 The editor restores the caret, context keys, status fields and text handler when the plugin
 is disabled or removed.
