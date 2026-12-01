@@ -96,3 +96,50 @@ def test_build_with_acme(frame: Any, tmp_path: Path) -> None:
     assert pump(
         lambda: [r.message for r in pane.rows] == ["Value not defined (BORDR)."], timeout=TIMEOUT
     )
+
+
+@pytest.mark.skipif(
+    not (shutil.which("acme") and shutil.which("x64sc")), reason="ACME and VICE are not installed"
+)
+def test_debug_in_vice(frame: Any, tmp_path: Path) -> None:
+    src = (
+        '!to "multi.prg", cbm\n*= $0801\n'
+        "!byte $0c,$08,$0a,$00,$9e,$32,$30,$36,$31,$00,$00,$00\n"
+        "start   jsr sub\nloop    inc $d020\n        jmp loop\nsub     lda #1\n        rts\n"
+    )
+    path = tmp_path / "multi.asm"
+    path.write_text(src)
+    frame.open_file(path)
+    assert pump(lambda: frame.find_view(path.resolve()) is not None, timeout=TIMEOUT)
+    view = frame.find_view(path.resolve())
+    frame.focus_view(view)
+    assert pump(lambda: frame.context_keys().get("c64_asm.file") is True, timeout=TIMEOUT)
+    from untitled3000.core.keymap import KeyResolver
+
+    keys = KeyResolver(frame.app.keymap)
+    assert keys.feed("f5", frame.context_keys()).binding.command == "c64_asm.debug"  # type: ignore[union-attr]
+    assert keys.feed("f9", frame.context_keys()).binding.command == "c64_asm.toggle_breakpoint"  # type: ignore[union-attr]
+    plugin = sys.modules["u3k_plugins.c64_asm.main"].PLUGIN
+    posted: list[Any] = []
+    real = plugin.debugger.pane.post
+    plugin.debugger.pane.post = lambda msg: (posted.append(msg), real(msg))
+    view.GotoLine(6)  # sub     lda #1
+    assert frame.run_command("c64_asm.toggle_breakpoint")
+    assert frame.run_command("c64_asm.debug")
+
+    def stopped() -> dict[str, Any] | None:
+        return next((m for m in reversed(posted) if m.get("kind") == "state"), None)
+
+    try:
+        assert pump(lambda: stopped() is not None, timeout=40), posted[-3:]
+        state = stopped()
+        assert state is not None and state["where"] == {"file": "multi.asm", "line": 7}
+        assert state["registers"]["PC"] == 0x0816 and state["code"][0]["text"] == "LDA #$01"
+        assert frame.context_keys().get("c64_asm.stopped") is True
+        assert keys.feed("f10", frame.context_keys()).binding.command == "c64_asm.step_over"  # type: ignore[union-attr]
+        posted.clear()
+        assert frame.run_command("c64_asm.step_into")
+        assert pump(lambda: (stopped() or {}).get("registers", {}).get("PC") == 0x0818, timeout=20)
+    finally:
+        frame.run_command("c64_asm.stop_debug")
+    assert pump(lambda: plugin.debugger.session is None, timeout=TIMEOUT)

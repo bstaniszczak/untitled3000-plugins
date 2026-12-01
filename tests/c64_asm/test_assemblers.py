@@ -40,6 +40,8 @@ def test_plans(tmp_path: Path) -> None:
         str(b.prg),
         "--vicelabels",
         str(b.labels),
+        "--report",
+        str(b.listing),
         "-DX=1",
         str(src),
     ]

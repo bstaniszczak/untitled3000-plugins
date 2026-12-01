@@ -26,5 +26,15 @@ The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
 - **C64: Build PRG** (Ctrl+Shift+B in an assembly file; a changed file is saved first) with
   ACME, 64tass or KickAssembler — chosen by `c64_asm.assembler` or the file's syntax — into
   `build/<name>.prg` with VICE labels; errors and warnings as diagnostics.
+- **Debugging in VICE** (**C64: Debug in VICE**, F5): breakpoints on lines (F9, marked red,
+  set on the addresses of the ACME / 64tass listing), the program autostarted under VICE's
+  binary monitor (a backend), the stopped line in yellow, F5 / F6 / F10 / F11 / Shift+F11 /
+  Shift+F5 for continue / pause / step over / into / out / stop (only in assembly files and
+  while a session runs), and the **C64 Debug** pane: registers and flags, the disassembly
+  from PC with source lines, a memory window.
+- **Sprite editor** (**C64: Sprite Editor**): hires and multicolor, the C64 palette, clear /
+  invert / flip / shift, a preview; reads the selected `!byte` / `.byte` lines and writes
+  the sprite back one row per line in binary.
+- **C64: Build Disk Image (.d64)** with VICE's `c1541`.
 - **C64: Build and Run in VICE** (Ctrl+F5 in an assembly file): `x64sc` autostarts the
   `.prg` with the labels in its monitor; the VICE started before is closed first.

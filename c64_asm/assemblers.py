@@ -19,6 +19,8 @@ class Build:
     argv: list[str]
     prg: Path
     labels: Path  # VICE monitor labels (al C:0810 .start)
+    listing: Path | None = None  # address per source line (ACME report, 64tass listing)
+    source: Path | None = None  # its paths are relative to this file's folder
 
 
 @dataclass(frozen=True)
@@ -74,37 +76,19 @@ def plan(
         out_dir = source.parent / out_dir
     prg = out_dir / (source.stem + ".prg")
     labels = out_dir / (source.stem + ".vs")
+    listing: Path | None = out_dir / (source.stem + ".lst")
     if kind == "acme":
         exe = which.get(settings.acme)
         if not exe:
             return f"ACME not found (setting c64_asm.acme): {settings.acme}"
-        argv = [
-            exe,
-            "--format",
-            "cbm",
-            "--outfile",
-            str(prg),
-            "--vicelabels",
-            str(labels),
-            *settings.extra,
-            str(source),
-        ]
+        argv = [exe, "--format", "cbm", "--outfile", str(prg), "--vicelabels", str(labels)]
+        argv += ["--report", str(listing), *settings.extra, str(source)]
     elif kind == "64tass":
         exe = which.get(settings.tass)
         if not exe:
             return f"64tass not found (setting c64_asm.tass): {settings.tass}"
-        argv = [
-            exe,
-            "--cbm-prg",
-            "-a",
-            "-o",
-            str(prg),
-            "--vice-labels",
-            "-l",
-            str(labels),
-            *settings.extra,
-            str(source),
-        ]
+        argv = [exe, "--cbm-prg", "-a", "-o", str(prg), "--vice-labels", "-l", str(labels)]
+        argv += ["-L", str(listing), "--line-numbers", *settings.extra, str(source)]
     else:
         java = which.get(settings.java)
         if not settings.kickass_jar:
@@ -112,19 +96,10 @@ def plan(
         if not java:
             return f"java not found (setting c64_asm.java): {settings.java}"
         # -o is taken relative to -odir; the .vs symbols go to -odir too
-        argv = [
-            java,
-            "-jar",
-            settings.kickass_jar,
-            str(source),
-            "-odir",
-            str(out_dir),
-            "-o",
-            prg.name,
-            "-vicesymbols",
-            *settings.extra,
-        ]
-    return Build(kind, argv, prg, labels)
+        argv = [java, "-jar", settings.kickass_jar, str(source), "-odir", str(out_dir)]
+        argv += ["-o", prg.name, "-vicesymbols", *settings.extra]
+        listing = None  # no line listing: breakpoints on lines need ACME or 64tass
+    return Build(kind, argv, prg, labels, listing, source)
 
 
 _ACME = re.compile(

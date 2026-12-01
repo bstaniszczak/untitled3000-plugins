@@ -1,0 +1,48 @@
+/* C64 Studio's pages: the editor's theme variables (set on <html>). */
+:root {
+  color-scheme: light dark;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--u3k-bg, #1e1e1e);
+  color: var(--u3k-fg, #d4d4d4);
+  font-family: var(--u3k-font, system-ui, sans-serif);
+  font-size: var(--u3k-font-size, 13px);
+}
+button,
+input,
+select {
+  font: inherit;
+  color: var(--u3k-input-fg, var(--u3k-fg));
+  background: var(--u3k-input-bg, var(--u3k-bg));
+  border: 1px solid var(--u3k-border, #444);
+  border-radius: 3px;
+  padding: 1px 6px;
+}
+button {
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+button.on {
+  border-color: var(--u3k-accent, #0e639c);
+  background: var(--u3k-selection, #264f78);
+}
+.mono {
+  font-family: var(--u3k-mono-font, ui-monospace, monospace);
+}
+.muted {
+  opacity: 0.7;
+}
+.bar {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--u3k-border, #333);
+}

@@ -26,8 +26,10 @@ from typing import Any
 from untitled3000 import api
 
 from . import assemblers as asm
-from . import c64map, parse
+from . import c64map, parse, sprite
 from . import opcodes as op
+from .debugger import PANE as DEBUG_PANE
+from .debugger import Debugger
 
 NAME = "c64_asm"
 GLOBS = ["*.asm", "*.a", "*.a65", "*.s65", "*.tas", "*.inc", "*.6502", "*.65s"]
@@ -40,6 +42,7 @@ COLORS = {
     "string": "#dc2626",
     "comment": "#6b8e23",
 }
+SPRITE_PANE = "sprite"
 TOKEN_AT = re.compile(r"[$%]?[\w.@!]+")
 BUILD_TIMEOUT = 120.0
 MAX_COLOR_CHARS = 400_000
@@ -70,6 +73,10 @@ class C64:
         self.status = ctx.status_field("cycles", width=170, order=40, collapse_when_empty=True)
         self.parsed: dict[int, tuple[int, list[parse.Line], dict[str, int], dict[str, int]]] = {}
         self.vice: subprocess.Popen[bytes] | None = None
+        self.last_asm_view: int | None = None  # the sprite pane writes into this tab
+        self.debugger = Debugger(self)
+        self.sprite_pane = ctx.web_pane(SPRITE_PANE)
+        self.sprite_pane.on_message(self.from_sprite_pane)
 
     def get(self, key: str, default: Any) -> Any:
         value = self.ctx.settings.get_own(key, default)
@@ -101,6 +108,8 @@ class C64:
         if not is_asm(view) or not view.is_alive:
             return
         self.ctx.set_context(f"{NAME}.file", True, view=view)
+        self.last_asm_view = view.id
+        self.debugger.show_breakpoints(view)
         lines, symbols, _ = self.lines_of(view)
         if self.get("colors", True) and view.length() <= MAX_COLOR_CHARS:
             by_class: dict[str, list[api.Region]] = {c: [] for c in COLORS}
@@ -397,6 +406,139 @@ class C64:
         on = not bool(self.get("show_cycles", True))
         self.ctx.settings.set(f"{NAME}.show_cycles", on)
 
+    # -- debugging ----------------------------------------------------------------------------
+    def cmd_debug(self, c: api.CommandContext) -> None:
+        """Build and debug the current file in VICE (or continue a stopped program)."""
+        if self.debugger.session is not None or is_asm(c.view):
+            self.debugger.start(c.view)  # type: ignore[arg-type]
+        elif c.window is not None:
+            c.window.status_message("C64: open a 6502 assembly file")
+
+    def cmd_toggle_breakpoint(self, c: api.CommandContext) -> None:
+        """Set or clear a breakpoint on the caret's line."""
+        if is_asm(c.view):
+            self.debugger.toggle_breakpoint(c.view)  # type: ignore[arg-type]
+
+    def cmd_pause(self, c: api.CommandContext) -> None:
+        """Pause the program being debugged."""
+        self.debugger.request("pause")
+
+    def cmd_step_over(self, c: api.CommandContext) -> None:
+        """Run the next instruction; a JSR runs to its return."""
+        self.debugger.request("step", {"over": True})
+
+    def cmd_step_into(self, c: api.CommandContext) -> None:
+        """Run the next instruction."""
+        self.debugger.request("step", {"over": False})
+
+    def cmd_step_out(self, c: api.CommandContext) -> None:
+        """Run to the end of the current subroutine (its RTS)."""
+        self.debugger.request("step_out")
+
+    def cmd_stop_debug(self, c: api.CommandContext) -> None:
+        """Stop debugging and close VICE."""
+        self.debugger.stop()
+
+    def cmd_toggle_debug_pane(self, c: api.CommandContext) -> None:
+        """Show or hide the C64 Debug pane."""
+        self.ctx.commands.execute("plugins.toggle_pane", {"pane": f"{NAME}.{DEBUG_PANE}"})
+
+    # -- sprites --------------------------------------------------------------------------------
+    def cmd_sprite_editor(self, c: api.CommandContext) -> None:
+        """Open the sprite editor, with the sprite of the selected byte lines if there is one."""
+        self.sprite_pane.focus()
+        view = c.view
+        if view is not None and is_asm(view):
+            self.last_asm_view = view.id
+            self.send_selected_sprite(view, quiet=True)
+
+    def asm_view(self) -> api.View | None:
+        window = self.ctx.window
+        views = window.views() if window is not None else []
+        return next((v for v in views if v.id == self.last_asm_view and v.is_alive), None)
+
+    def send_selected_sprite(self, view: api.View, *, quiet: bool = False) -> bool:
+        sel = view.selections()
+        data = None
+        if sel and not sel[0].empty:
+            a, b = sorted((sel[0].a, sel[0].b))
+            data = sprite.sprite_from(view.substr(api.Region(a, b)))
+        if data is None:
+            if not quiet and self.ctx.window is not None:
+                self.ctx.window.status_message(
+                    "C64: select the 63 bytes of a sprite (!byte / .byte lines)"
+                )
+            return False
+        self.sprite_pane.post({"kind": "sprite", "bytes": data})
+        return True
+
+    def from_sprite_pane(self, msg: Any) -> None:
+        if not isinstance(msg, dict):
+            return
+        view = self.asm_view()
+        if view is None:
+            if self.ctx.window is not None and msg.get("kind") in ("load", "insert"):
+                self.ctx.window.status_message("C64: open a 6502 assembly file first")
+            return
+        if msg.get("kind") == "load":
+            self.send_selected_sprite(view)
+        elif msg.get("kind") == "insert":
+            data = msg.get("bytes")
+            if not isinstance(data, list) or len(data) != sprite.SPRITE_BYTES:
+                return
+            kind = asm.detect(view.text(), self.settings(), {})
+            text = sprite.format_sprite([int(x) & 0xFF for x in data], sprite.directive_for(kind))
+            sel = view.selections()
+            a, b = sorted((sel[0].a, sel[0].b)) if sel else (0, 0)
+            if a == b:  # nothing selected: above the caret's line
+                a = b = view.line_region(view.line_of(a)).a
+            with view.edit():
+                view.replace(api.Region(a, b), text)
+            view.activate()
+
+    # -- disk images ----------------------------------------------------------------------------
+    def cmd_build_disk(self, c: api.CommandContext) -> None:
+        """Build the .prg and put it on a .d64 disk image (VICE's c1541)."""
+        if is_asm(c.view):
+            self.build(c.view, then=self.make_disk)  # type: ignore[arg-type]
+        elif c.window is not None:
+            c.window.status_message("C64: open a 6502 assembly file")
+
+    def make_disk(self, build: asm.Build) -> None:
+        window = self.ctx.window
+        tool = str(self.get("c1541", "c1541"))
+        exe = shutil.which(tool)
+        if exe is None:
+            if window is not None:
+                window.show_error(
+                    f"C64: c1541 not found (setting c64_asm.c1541, part of VICE): {tool}"
+                )
+            return
+        d64 = build.prg.with_suffix(".d64")
+        name = sprite.disk_name(build.source or build.prg)
+        argv = sprite.c1541_argv(exe, build.prg, d64, name)
+
+        def work() -> tuple[int, str]:
+            proc = subprocess.run(
+                argv, capture_output=True, text=True, timeout=60, encoding="utf-8", errors="replace"
+            )
+            return proc.returncode, proc.stdout + proc.stderr
+
+        def done(result: tuple[int, str]) -> None:
+            code, out = result
+            if window is None:
+                return
+            if code == 0 and d64.exists():
+                window.status_message(f'C64: {d64.name} written; LOAD"{name}",8,1', 8.0)
+            else:
+                window.show_error(f"C64: c1541 failed:\n{out.strip()[-600:]}")
+
+        def failed(exc: BaseException) -> None:
+            if window is not None:
+                window.show_error(f"C64: c1541 failed: {exc}")
+
+        self.ctx.run_async(work, on_done=done, on_error=failed)
+
 
 DIRECTIVES: dict[str, list[str]] = {
     "acme": [
@@ -502,8 +644,12 @@ def number_markdown(token: str, v: int) -> str:
     return "\n\n".join(parts)
 
 
+PLUGIN: C64 | None = None  # the running instance (tests, diagnosis)
+
+
 def activate(ctx: api.PluginContext) -> None:
-    c64 = C64(ctx)
+    global PLUGIN
+    c64 = PLUGIN = C64(ctx)
     ctx.commands.register(f"{NAME}.build", c64.cmd_build)
     ctx.commands.register(f"{NAME}.run", c64.cmd_run)
     ctx.commands.register(f"{NAME}.toggle_cycles", c64.cmd_toggle_cycles)
@@ -515,6 +661,21 @@ def activate(ctx: api.PluginContext) -> None:
     ctx.events.on("caret_moved", c64.on_caret)
     ctx.events.on("file_closed", c64.on_closed)
     ctx.events.on("settings_changed", c64.on_settings)
+    commands = {
+        "debug": c64.cmd_debug,
+        "toggle_breakpoint": c64.cmd_toggle_breakpoint,
+        "pause": c64.cmd_pause,
+        "step_over": c64.cmd_step_over,
+        "step_into": c64.cmd_step_into,
+        "step_out": c64.cmd_step_out,
+        "stop_debug": c64.cmd_stop_debug,
+        "toggle_debug_pane": c64.cmd_toggle_debug_pane,
+        "sprite_editor": c64.cmd_sprite_editor,
+        "build_disk": c64.cmd_build_disk,
+    }
+    for cid, fn in commands.items():
+        ctx.commands.register(f"{NAME}.{cid}", fn)
+    ctx.on_dispose(c64.debugger.end)
     ctx.on_dispose(c64.stop)
     window = ctx.window
     for v in window.views() if window is not None else []:

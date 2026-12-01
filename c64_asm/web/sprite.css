@@ -1,0 +1,42 @@
+body {
+  display: flex;
+  flex-direction: column;
+}
+.sep {
+  width: 8px;
+}
+#main {
+  flex: 1;
+  display: flex;
+  gap: 12px;
+  padding: 8px;
+  overflow: auto;
+}
+#grid {
+  image-rendering: pixelated;
+  border: 1px solid var(--u3k-border, #444);
+  cursor: crosshair;
+  max-width: 100%;
+}
+#side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#preview {
+  image-rendering: pixelated;
+  width: 96px;
+  height: 84px;
+  border: 1px solid var(--u3k-border, #444);
+}
+.swatch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.swatch select {
+  max-width: 9em;
+}
+.pen.on {
+  outline: 2px solid var(--u3k-accent, #0e639c);
+}

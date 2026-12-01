@@ -1,8 +1,9 @@
 # C64 Studio (`c64_asm`)
 
 6502 assembly for the **Commodore 64** in Untitled 3000: colours, cycle counts, hovers that
-know the C64's memory map, completion, and build-and-run with **ACME**, **64tass** or
-**KickAssembler** and the **VICE** emulator.
+know the C64's memory map, completion, build-and-run with **ACME**, **64tass** or
+**KickAssembler**, **debugging in the VICE emulator** (breakpoints, stepping, registers,
+memory, disassembly), a **sprite editor** and **.d64 disk images**.
 
 Needs Untitled 3000 **0.5.0** or later (plugin API 1.3).
 
@@ -47,6 +48,28 @@ Put them on PATH or name them in the settings below. Files ending in `.asm`, `.a
   with the `.prg` autostarted (injected into RAM) and the labels loaded into its monitor
   (`ALT+H` / `ALT+M` in VICE). Running again closes the VICE started before.
 
+- **Debugging** (**C64: Debug in VICE**, F5 in an assembly file):
+  - F9 sets a breakpoint on the caret's line (a red mark); breakpoints set while the program
+    runs reach VICE at once.
+  - The file is built, VICE starts with its binary monitor and the labels, the breakpoints
+    are set on the addresses of their lines (from the assembler's listing — ACME or 64tass;
+    lines without code are reported), then the program autostarts.
+  - When it stops, the line lights up (yellow), the **C64 Debug** pane (bottom) shows the
+    registers and the NV-BDIZC flags (changed ones highlighted), the disassembly from PC
+    with source lines, and a memory window (an address, or zero page / stack / screen /
+    VIC-II / SID / color RAM / CIA).
+  - Keys while debugging: **F5** continue, **F6** pause, **F10** step over (a JSR runs to its
+    return), **F11** step into, **Shift+F11** step out (to the RTS), **Shift+F5** stop (closes
+    VICE). The pane has the same buttons. They only apply in assembly files / while a C64
+    session runs; elsewhere F5 … stay the editor's debugger keys.
+- **Sprite editor** (**C64: Sprite Editor**): a 24 × 21 grid, hires or multicolor (12 × 21
+  double-wide pixels with the $D025 / sprite / $D026 colours), the C64 palette, clear /
+  invert / flip / shift and a preview. Select the `!byte` / `.byte` lines of a sprite (63
+  bytes) to edit it; **Into code** writes it back — one row per line, in binary, so the shape
+  shows in the source (`!byte` for ACME, `.byte` for 64tass / KickAssembler).
+- **Disk images** (**C64: Build Disk Image (.d64)**): builds the `.prg` and writes
+  `build/<name>.d64` with the program on it (VICE's `c1541`); `LOAD"<name>",8,1`.
+
 A small ACME example:
 
 ```asm
@@ -66,6 +89,16 @@ start   inc BORDER
 | **C64: Build PRG** (`c64_asm.build`) | Assemble the current file into a `.prg` |
 | **C64: Build and Run in VICE** (`c64_asm.run`) | Assemble and run it in VICE |
 | **C64: Toggle Cycle Counts** (`c64_asm.toggle_cycles`) | Show or hide the cycles in the gutter |
+| **C64: Debug in VICE** (`c64_asm.debug`) | F5: build and debug (continue when stopped) |
+| **C64: Toggle Breakpoint** (`c64_asm.toggle_breakpoint`) | F9: a breakpoint on the caret's line |
+| **C64: Pause** (`c64_asm.pause`) | F6 |
+| **C64: Step Over** (`c64_asm.step_over`) | F10 |
+| **C64: Step Into** (`c64_asm.step_into`) | F11 |
+| **C64: Step Out** (`c64_asm.step_out`) | Shift+F11 |
+| **C64: Stop Debugging** (`c64_asm.stop_debug`) | Shift+F5: stop and close VICE |
+| **C64: Toggle Debug Pane** (`c64_asm.toggle_debug_pane`) | Show or hide the C64 Debug pane |
+| **C64: Sprite Editor** (`c64_asm.sprite_editor`) | Edit the selected sprite, or draw a new one |
+| **C64: Build Disk Image (.d64)** (`c64_asm.build_disk`) | The program on a `.d64` |
 
 ## Settings
 
@@ -81,21 +114,29 @@ start   inc BORDER
 | `c64_asm.vice` | `"x64sc"` | The emulator |
 | `c64_asm.vice_args` | `[]` | More VICE arguments, e.g. `["-warp"]` |
 | `c64_asm.restart_vice` | `true` | Close the VICE started before when running again |
+| `c64_asm.monitor_port` | `6502` | The port of VICE's binary monitor while debugging |
+| `c64_asm.c1541` | `"c1541"` | VICE's disk tool (for `.d64` images) |
 | `c64_asm.colors` | `true` | Colour the code |
 | `c64_asm.show_cycles` | `true` | Cycles in the gutter |
 
 ## Not yet
 
-Debugging through VICE's remote monitor (breakpoints from the gutter, registers, stepping,
-memory), a sprite / character editor, `.d64` disk images, macro expansion and the
-undocumented opcodes. Cycle counts are per instruction; loops are summed by selecting them.
+Debugging KickAssembler programs (no listing of addresses per line: Run works), memory
+writes and register edits from the pane, watchpoints, a character set editor, macro
+expansion and the undocumented opcodes. Cycle counts are per instruction; loops are summed
+by selecting them. The editor's own Debug panes are for its debug adapters, which plugins
+cannot add, so the C64 debugger has its own pane and keys.
 
 ## How it works
 
 `opcodes.py` holds the 151 documented opcodes (modes, sizes, cycles, page-crossing
 penalties, flags), `c64map.py` the memory map, `parse.py` reads lines (labels,
 instructions and modes, directives, constants, comments) without assembling, and
-`assemblers.py` builds the command lines and reads the messages. The editor side uses
+`assemblers.py` builds the command lines and reads the messages, `listing.py` maps source
+lines to addresses, `disasm.py` disassembles, `sprite.py` reads and writes sprites and the
+`c1541` command. The debugger backend (`dbg_backend/`, `env: "plugin"`, standard library
+only) talks to VICE's binary monitor (`vicemon.py`) and sends the stops as notifications;
+`debugger.py` is the editor side. The editor side uses
 highlights, margin markers, a status field, hover and completion providers and
 diagnostics. Only `untitled3000.api` and the standard library are imported.
 

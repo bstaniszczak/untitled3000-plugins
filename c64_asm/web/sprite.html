@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>C64 Sprite</title>
+    <link rel="stylesheet" href="common.css" />
+    <link rel="stylesheet" href="sprite.css" />
+    <script type="module" src="sprite.js"></script>
+  </head>
+  <body>
+    <div class="bar">
+      <button id="hires" class="on" title="One colour, 24 x 21">Hires</button>
+      <button id="multi" title="Multicolor, 12 x 21 double-wide pixels">Multicolor</button>
+      <span class="sep"></span>
+      <button id="load" title="Read the selected !byte / .byte lines (63 bytes)">From selection</button>
+      <button id="insert" title="Write the sprite at the caret (replaces the selection)">Into code</button>
+    </div>
+    <div class="bar" id="paint"></div>
+    <div class="bar">
+      <button id="clear" title="Clear">Clear</button>
+      <button id="invert" title="Invert">Invert</button>
+      <button id="fliph" title="Flip left / right">⇋</button>
+      <button id="flipv" title="Flip up / down">⇵</button>
+      <button id="left" title="Shift left">←</button>
+      <button id="right" title="Shift right">→</button>
+      <button id="up" title="Shift up">↑</button>
+      <button id="down" title="Shift down">↓</button>
+    </div>
+    <div id="main">
+      <canvas id="grid" width="480" height="420" title="Click / drag to paint, right-click to erase"></canvas>
+      <div id="side">
+        <canvas id="preview" width="48" height="42" title="Actual size x 2"></canvas>
+        <div id="info" class="muted mono"></div>
+      </div>
+    </div>
+  </body>
+</html>

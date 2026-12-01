@@ -42,6 +42,92 @@ class Diagnostics(api.DiagnosticCollection):
     def dispose(self) -> None: ...
 
 
+class Surface(api.WebSurface):
+    def __init__(self) -> None:
+        self.posted: list[Any] = []
+        self.handlers: list[Any] = []
+        self.focused = 0
+
+    @property
+    def id(self) -> str:
+        return "c64_asm.pane"
+
+    def post(self, message: Any) -> None:
+        self.posted.append(message)
+
+    def on_message(self, handler: Any) -> api.Disposable:
+        self.handlers.append(handler)
+        return api.Disposable()
+
+    def send(self, message: Any) -> None:
+        for h in self.handlers:
+            h(message)
+
+    @property
+    def state(self) -> Any:
+        return None
+
+    def set_state(self, state: Any) -> None: ...
+
+    def reload(self) -> None: ...
+
+    def focus(self) -> None:
+        self.focused += 1
+
+    @property
+    def visible(self) -> bool:
+        return True
+
+    def on_blob(self, handler: Any) -> api.Disposable:
+        return api.Disposable()
+
+    def on_visible(self, handler: Any) -> api.Disposable:
+        return api.Disposable()
+
+
+class FakeDebugBackend(api.Backend):
+    """Answers the debugger's requests; :meth:`event` plays a notification."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, Any]] = []
+        self.listeners: dict[str, Any] = {}
+        self.state_answer: dict[str, Any] = {}
+
+    @property
+    def name(self) -> str:
+        return "debugger"
+
+    @property
+    def state(self) -> Any:
+        return "running"
+
+    async def request(self, method: str, params: Any = None, **kw: Any) -> Any:
+        self.calls.append((method, params))
+        return self.state_answer if method == "state" else {}
+
+    def event(self, payload: dict[str, Any]) -> None:
+        self.listeners["event"](payload)
+
+    def notify(self, method: str, params: Any = None) -> None: ...
+
+    def on_notification(self, method: str, fn: Any) -> api.Disposable:
+        self.listeners[method] = fn
+        return api.Disposable()
+
+    def on_state(self, fn: Any) -> api.Disposable:
+        return api.Disposable()
+
+    def cancel_all(self) -> None: ...
+
+    async def stop(self) -> None: ...
+
+    def local_path(self, remote: str) -> Path | None:
+        return None
+
+    def remote_path(self, local: Path | str) -> str | None:
+        return None
+
+
 class View(FakeView):
     def __init__(self, text: str, path: Path) -> None:
         super().__init__(text, path=path, syntax="plain")
@@ -66,6 +152,8 @@ class Ctx(FakeContext):
         self.hovers: list[Any] = []
         self.completions: list[tuple[Any, dict]] = []
         self.contexts: list[tuple[str, Any]] = []
+        self.panes: dict[str, Surface] = {}
+        self.dbg = FakeDebugBackend()
 
     def diagnostics(self, name: str) -> api.DiagnosticCollection:
         return self.diag
@@ -83,6 +171,12 @@ class Ctx(FakeContext):
 
     def set_context(self, key: str, value: Any, *, view: Any = None) -> None:
         self.contexts.append((key, value))
+
+    def web_pane(self, pane_id: str, **kwargs: Any) -> api.WebSurface:
+        return self.panes.setdefault(pane_id, Surface())
+
+    def backend(self, name: str = "main", **kwargs: Any) -> api.Backend:
+        return self.dbg
 
 
 def start(tmp_path: Path, text: str = SRC, **settings: Any) -> tuple[Ctx, FakeWindow, View]:

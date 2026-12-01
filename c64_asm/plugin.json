@@ -2,7 +2,7 @@
   "name": "c64_asm",
   "display_name": "C64 Studio",
   "version": "0.1.0",
-  "description": "6502 assembly for the Commodore 64: colours, the cycles of every instruction in the gutter and the sum for the selection, hovers with opcodes, cycles and flags and with what lives at C64 addresses ($D020: the border colour), completion of instructions, directives and labels; build with ACME, 64tass or KickAssembler (errors as diagnostics) and run in VICE with the labels in its monitor.",
+  "description": "6502 assembly for the Commodore 64: colours, cycle counts in the gutter, hovers with opcodes and the C64's memory map, completion; build with ACME, 64tass or KickAssembler, run and debug in VICE (breakpoints, stepping, registers, memory, disassembly), a sprite editor and .d64 disk images.",
   "author": "Piotr Stankiewicz",
   "entry": "main:activate",
   "min_editor_version": "0.5.0",
@@ -25,6 +25,56 @@
         "id": "c64_asm.toggle_cycles",
         "title": "C64: Toggle Cycle Counts",
         "description": "Show or hide the cycles of each instruction in the gutter (setting c64_asm.show_cycles)."
+      },
+      {
+        "id": "c64_asm.debug",
+        "title": "C64: Debug in VICE",
+        "description": "Build the current file and run it in VICE under the plugin's debugger: breakpoints on lines (F9), F5 continue, F6 pause, F10 / F11 / Shift+F11 step over / into / out, Shift+F5 stop; registers, memory and the disassembly in the C64 Debug pane. Needs ACME or 64tass (their listing maps lines to addresses)."
+      },
+      {
+        "id": "c64_asm.toggle_breakpoint",
+        "title": "C64: Toggle Breakpoint",
+        "description": "Set or clear a breakpoint on the caret's line (sent to VICE at once while debugging)."
+      },
+      {
+        "id": "c64_asm.pause",
+        "title": "C64: Pause",
+        "description": "Pause the program being debugged."
+      },
+      {
+        "id": "c64_asm.step_over",
+        "title": "C64: Step Over",
+        "description": "Run the next instruction; a JSR runs to its return."
+      },
+      {
+        "id": "c64_asm.step_into",
+        "title": "C64: Step Into",
+        "description": "Run the next instruction."
+      },
+      {
+        "id": "c64_asm.step_out",
+        "title": "C64: Step Out",
+        "description": "Run to the RTS of the current subroutine."
+      },
+      {
+        "id": "c64_asm.stop_debug",
+        "title": "C64: Stop Debugging",
+        "description": "Stop debugging and close VICE."
+      },
+      {
+        "id": "c64_asm.toggle_debug_pane",
+        "title": "C64: Toggle Debug Pane",
+        "description": "Show or hide the C64 Debug pane: registers and flags, the disassembly at PC, a memory window."
+      },
+      {
+        "id": "c64_asm.sprite_editor",
+        "title": "C64: Sprite Editor",
+        "description": "Open the sprite editor (hires or multicolor, 24 x 21) with the sprite of the selected !byte / .byte lines; Into code writes the 63 bytes back, one row per line in binary."
+      },
+      {
+        "id": "c64_asm.build_disk",
+        "title": "C64: Build Disk Image (.d64)",
+        "description": "Build the .prg and put it on a .d64 disk image next to it (VICE's c1541)."
       }
     ],
     "keymap": [
@@ -41,6 +91,62 @@
         ],
         "command": "c64_asm.run",
         "when": "editor_focus && c64_asm.file"
+      },
+      {
+        "keys": [
+          "f5"
+        ],
+        "command": "c64_asm.debug",
+        "when": "editor_focus && c64_asm.file && !c64_asm.debugging"
+      },
+      {
+        "keys": [
+          "f5"
+        ],
+        "command": "c64_asm.debug",
+        "when": "c64_asm.stopped"
+      },
+      {
+        "keys": [
+          "f9"
+        ],
+        "command": "c64_asm.toggle_breakpoint",
+        "when": "editor_focus && c64_asm.file"
+      },
+      {
+        "keys": [
+          "f6"
+        ],
+        "command": "c64_asm.pause",
+        "when": "c64_asm.debugging && !c64_asm.stopped"
+      },
+      {
+        "keys": [
+          "f10"
+        ],
+        "command": "c64_asm.step_over",
+        "when": "c64_asm.stopped"
+      },
+      {
+        "keys": [
+          "f11"
+        ],
+        "command": "c64_asm.step_into",
+        "when": "c64_asm.stopped"
+      },
+      {
+        "keys": [
+          "shift+f11"
+        ],
+        "command": "c64_asm.step_out",
+        "when": "c64_asm.stopped"
+      },
+      {
+        "keys": [
+          "shift+f5"
+        ],
+        "command": "c64_asm.stop_debug",
+        "when": "c64_asm.debugging"
       }
     ],
     "settings": {
@@ -91,7 +197,37 @@
       "show_cycles": {
         "default": true,
         "description": "Show the cycles of each instruction in the gutter (4, 4+ when a page crossing adds one, 2+ for branches)"
+      },
+      "monitor_port": {
+        "default": 6502,
+        "description": "The port of VICE's binary monitor while debugging (127.0.0.1)"
+      },
+      "c1541": {
+        "default": "c1541",
+        "description": "VICE's disk tool for C64: Build Disk Image (a name on PATH or a full path)"
       }
+    },
+    "panes": [
+      {
+        "id": "debug",
+        "title": "C64 Debug",
+        "entry": "web/debug.html",
+        "placement": "bottom"
+      },
+      {
+        "id": "sprite",
+        "title": "C64 Sprite",
+        "entry": "web/sprite.html",
+        "placement": "right"
+      }
+    ]
+  },
+  "backends": {
+    "debugger": {
+      "module": "dbg_backend.server",
+      "envs": [
+        "plugin"
+      ]
     }
   }
 }
