@@ -6,6 +6,18 @@ the line you are on, and without a language server.
 
 Needs Untitled 3000 **0.5.0** or later (plugin API 1.3).
 
+## Getting set up
+
+- **Editor**: Untitled 3000 0.5.0 or later (plugin API 1.3), on Windows, macOS or Linux.
+- **Nothing to install per language**: the plugin parses the code itself. On first use the
+  editor creates the plugin's own environment with `tree-sitter` and the Python, Go, Rust, C
+  and C++ grammars from PyPI (once, needs the internet; wheels exist for Windows, macOS and
+  Linux). No compiler, Go, Rust or language server is needed.
+- **First steps**: open a project with `.py`, `.go`, `.rs`, `.c` / `.h` or `.cpp` files, run
+  **Code Peek: Toggle Peek Pane** and put the caret on a class or struct name — the pane shows
+  its skeleton. Hover a type name for the same in a tooltip, F12 to go to its definition.
+  The plugin binds no keys of its own.
+
 ## What it does
 
 - **Peek pane** (**Code Peek: Toggle Peek Pane**) follows the caret:
