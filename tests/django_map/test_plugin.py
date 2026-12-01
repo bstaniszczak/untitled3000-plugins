@@ -451,3 +451,44 @@ def test_a_failed_live_start_is_restarted_on_refresh(project: Path) -> None:
     ctx.run_cmd("django.refresh")
     ctx.run_all()
     assert live.stopped == 1  # a fresh process for the next init
+
+
+def test_f12_in_static_mode_says_why_it_found_nothing(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(plugin, "EXPLAIN_DELAY", 0)
+    ctx, window, _dj = start(project)
+    view = FakeView(
+        'reverse("nope")\nrender(r, "missing.html")\nreverse("blog:post-list")\nreverse("go")\n',
+        path=project / "a.py",
+    )
+    text = view.text()
+    assert ctx.resolve(ctx.definitions[0](view, at(text, '"nope"', 2))) == []
+    ctx.run_all()
+    reason = "static mode: no project Python (.venv)"
+    assert window.statuses[-1] == f"Django: no URL pattern named 'nope' — {reason}"
+    assert ctx.resolve(ctx.definitions[0](view, at(text, '"missing.html"', 2))) == []
+    ctx.run_all()
+    assert window.statuses[-1] == f"Django: template 'missing.html' not found — {reason}"
+    # RedirectView: a view of Django itself, not in the project's source
+    assert ctx.resolve(ctx.definitions[0](view, at(text, '"go"', 2))) == []
+    ctx.run_all()
+    assert (
+        window.statuses[-1] == f"Django: the view of 'go' is not in the project's source — {reason}"
+    )
+    # found: nothing to explain
+    before = len(window.statuses)
+    assert ctx.resolve(ctx.definitions[0](view, at(text, '"blog:post-list"', 2)))
+    ctx.run_all()
+    assert len(window.statuses) == before
+
+
+def test_f12_in_live_mode_explains_nothing(project: Path) -> None:
+    live = live_project(project)
+    ctx, window, _dj = start(project, live=live)
+    view = FakeView('reverse("nope")', path=project / "a.py")
+    assert ctx.resolve(ctx.definitions[0](view, 10)) == []
+    ctx.run_all()
+    statuses = list(window.statuses)
+    assert ctx.resolve(ctx.definitions[0](view, 10)) == []
+    assert ctx.pending == [] and window.statuses == statuses  # mode known: no check at all

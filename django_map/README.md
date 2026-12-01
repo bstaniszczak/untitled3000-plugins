@@ -81,9 +81,11 @@ the project runs:
   `auth`'s `User`) and URLs a site or `ModelAdmin` adds in its own `get_urls()` are not read.
 
 The URLs pane and the diagrams say **"static mode"** and the reason (the status bar says
-it once too); hovers end with *static mode*. Things only Django knows are missing there:
-views of third-party apps, the default template names of class-based views, the applied
-migrations.
+it once too); hovers end with *static mode*. When F12 finds nothing in static mode, the
+status bar says why — *Django: no URL pattern named 'x' — static mode: <reason>* (or the
+template that is not found, a view outside the project's source). Things only Django knows
+are missing there: views of third-party apps, the default template names of class-based
+views, the applied migrations.
 
 ## Go to Definition and hover
 

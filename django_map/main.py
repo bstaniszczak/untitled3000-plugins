@@ -44,6 +44,7 @@ DIAGRAM_PANE = "diagram"
 SYNTAXES = ("python", "html")
 CONTEXT_LINES = 6  # lines above the caret read for calls that span lines
 CONFIG_DELAY = 0.3  # seconds: settings / project.json changes in a burst → one re-read
+EXPLAIN_DELAY = 0.3  # seconds: why F12 found nothing (static mode) shows after the editor's
 PROJECT_CONFIG = Path(".untitled", "project.json")
 
 # the backends' own error codes (django_map_backend/live.py, static.py)
@@ -497,7 +498,45 @@ class DjangoMap:
         p = self.project() if ref is not None else None
         if ref is None or p is None or p.mode == "none":
             return None
-        return self._definition(p, self.config(), ref)
+        cfg = self.config()
+        if p.mode in ("unknown", "static"):
+            self.ctx.run_async(
+                self._explain(p, cfg, ref),
+                on_done=lambda text: self.explain(p, text),
+                on_error=lambda e: self.ctx.log.debug(f"explaining F12: {describe_error(e)}"),
+            )
+        return self._definition(p, cfg, ref)
+
+    async def _explain(self, p: Project, cfg: Config, ref: Ref) -> str | None:
+        """Why F12 found nothing in static mode (None: it found something, or live mode).
+        Waits a little before and after, so the answer is cached and the text comes after
+        the editor's own "No definition found"."""
+        await asyncio.sleep(EXPLAIN_DELAY)
+        await self.ensure(p, cfg)
+        if not p.is_static:
+            return None
+        if ref.kind == "url":
+            matches = find_url_name(await self.get_urls(p, cfg), ref.name)
+            if any(p.local(m.get("file")) is not None for m in matches):
+                return None
+            text = (
+                f"the view of {ref.name!r} is not in the project's source"
+                if matches
+                else f"no URL pattern named {ref.name!r}"
+            )
+        else:
+            result = await self.get_template(p, cfg, ref.name)
+            if p.local(result.get("path")) is not None:
+                return None
+            text = f"template {ref.name!r} not found"
+        await asyncio.sleep(EXPLAIN_DELAY)
+        return f"Django: {text} — static mode: {p.reason or 'read from the source'}"
+
+    def explain(self, p: Project, text: str | None) -> None:
+        window = self.ctx.window
+        if text is not None and window is not None:
+            p.announced = p.reason  # said now: warm-ups need not say it again
+            window.status_message(text, 10.0)
 
     async def _definition(self, p: Project, cfg: Config, ref: Ref) -> list[api.Location]:
         try:

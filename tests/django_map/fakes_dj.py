@@ -6,11 +6,12 @@ or a scripted fake (:class:`ScriptedBackend`)."""
 from __future__ import annotations
 
 import asyncio
+import inspect
 import queue
 import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from untitled3000 import api
 from untitled3000.api.backend import BACKEND_STOPPED
@@ -287,6 +288,8 @@ class DjWindow(FakeWindow):
 class DjContext(FakeContext):
     """A plugin context with the parts of API 1.2 the Django map uses."""
 
+    made: ClassVar[list[DjContext]] = []  # closed after each test (conftest.py)
+
     def __init__(
         self,
         window: DjWindow,
@@ -295,6 +298,7 @@ class DjContext(FakeContext):
         live: api.Backend | None = None,
     ) -> None:
         super().__init__("django_map", window, settings)
+        DjContext.made.append(self)
         self.live: Any = live if live is not None else ScriptedBackend()
         self.static = StaticBackend()
         self.backend_calls: list[tuple[str, str]] = []
@@ -324,6 +328,13 @@ class DjContext(FakeContext):
 
     def web_pane(self, pane_id: str, **kwargs: Any) -> api.WebSurface:
         return self.panes.setdefault(pane_id, FakeSurface(f"django_map.{pane_id}"))
+
+    def close(self) -> None:
+        """Drop the work a test left queued (its coroutines never run)."""
+        for p in self.pending:
+            if inspect.iscoroutine(p.work):
+                p.work.close()
+        self.pending.clear()
 
     def run_all(self, limit: int = 100) -> None:
         for _ in range(limit):
