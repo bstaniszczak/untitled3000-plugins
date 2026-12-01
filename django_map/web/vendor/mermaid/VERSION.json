@@ -1,0 +1,13 @@
+{
+  "package": "mermaid",
+  "version": "12.4.0",
+  "license": "MIT",
+  "tarball": "https://registry.npmjs.org/mermaid/-/mermaid-12.4.0.tgz",
+  "integrity": "sha512-j2gvsGUFeS/53WdYLl9H5G2YtMZX9G/PlCvV3E5Pf4j5XSnK19DwazU6wki7OTcKeYKed7+qujRDLhy8NV2zBg==",
+  "files": {
+    "LICENSE": "ec9fb67dcb25eccc416ed56e1aab819222c805a2a4bfe4cb19e7556bf2ffde80",
+    "THIRD_PARTY_NOTICES": "f02144da250c3edd48ec98363e65b5504d9d3470f6d18e830b20800b33f9b6d6",
+    "mermaid.min.js": "c0891e4c0413d0710ad193b431d8cbbe9d031636e51c467d11daa4721ba22094"
+  },
+  "csp": "no reachable eval / new Function (tools/bump_mermaid.py)"
+}

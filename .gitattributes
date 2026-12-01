@@ -1,3 +1,7 @@
 * text=auto eol=lf
 *.sh text eol=lf
 .githooks/* text eol=lf
+# vendored third-party files stay byte for byte as upstream ships them
+django_map/web/vendor/** -text
+ocp_cad_preview/backend/_vendor/** -text
+ocp_cad_preview/web/vendor/** -text

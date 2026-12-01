@@ -1,0 +1,113 @@
+{
+  "name": "django_map",
+  "display_name": "Django Map",
+  "version": "0.1.0",
+  "description": "A map of a Django project: go to definition and hover for URL names and template names, a URLs pane, model and migration diagrams (Mermaid), views using a template. Reads the project with its own Python and Django (also in WSL and Docker), never the database unless asked; falls back to a static reading of the source.",
+  "author": "Marcin Staniszczak",
+  "entry": "main:activate",
+  "min_editor_version": "0.4.0",
+  "activation": ["on_syntax:python", "on_syntax:html"],
+  "backends": {
+    "main": { "module": "django_map_backend.live", "envs": ["project"] },
+    "static": { "module": "django_map_backend.static", "envs": ["plugin"] }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "id": "django.show_model_diagram",
+        "title": "Django: Show Model Diagram",
+        "description": "Draw the models of an app you pick (fields, foreign keys, one-to-one and many-to-many relations, through models) as an ER diagram in the diagram pane; small projects offer all apps at once. Click a model to open it."
+      },
+      {
+        "id": "django.show_migration_graph",
+        "title": "Django: Show Migration Graph",
+        "description": "Draw the migrations of an app you pick as a graph in the diagram pane: dependencies (also on other apps), squashed migrations and what they replace; after Django: Check Applied Migrations, applied ones green and the others orange."
+      },
+      {
+        "id": "django.views_using_template",
+        "title": "Django: Views Using This Template",
+        "description": "List the views that render this template (the template file of the tab, or the template name at the caret): render(…), TemplateResponse, template_name and the default names of class-based views. Opens the one you pick."
+      },
+      {
+        "id": "django.template_of_view",
+        "title": "Django: Template of This View",
+        "description": "Open the template of the view (function or class) at the caret: the names its code passes to render(…) / TemplateResponse / template_name, else the default name of a class-based view (live mode)."
+      },
+      {
+        "id": "django.check_applied_migrations",
+        "title": "Django: Check Applied Migrations",
+        "description": "Read which migrations are applied in the database django_map.database (read only, through Django's MigrationRecorder — the only time the plugin connects to a database), report the ones not applied and show the migration graph with the applied state."
+      },
+      {
+        "id": "django.go_to_url",
+        "title": "Django: Go to URL…",
+        "description": "Pick a URL pattern by its name or route and open its view."
+      },
+      {
+        "id": "django.refresh",
+        "title": "Django: Refresh",
+        "description": "Read the project again: restart the backend that runs the project's Django and forget the URLs, templates, models and migrations read so far (saving a project .py file does this by itself, see django_map.refresh_on_save; so does a change of a django_map setting or of .untitled/project.json)."
+      },
+      {
+        "id": "django.toggle_urls_pane",
+        "title": "Django: Toggle URLs Pane",
+        "description": "Show or hide the Django URLs pane: every URL pattern with its route, name and view; search, group by namespace or app, click to open the view."
+      },
+      {
+        "id": "django.toggle_diagram_pane",
+        "title": "Django: Toggle Diagram Pane",
+        "description": "Show or hide the Django diagram pane (the model diagram and migration graph last drawn)."
+      }
+    ],
+    "panes": [
+      { "id": "urls", "title": "Django URLs", "entry": "web/urls.html", "placement": "right" },
+      { "id": "diagram", "title": "Django Diagram", "entry": "web/diagram.html", "placement": "bottom" }
+    ],
+    "settings": {
+      "settings_module": {
+        "default": "",
+        "description": "The project's DJANGO_SETTINGS_MODULE (e.g. \"mysite.settings.dev\"); empty: what manage.py sets with os.environ.setdefault(\"DJANGO_SETTINGS_MODULE\", …), else the environment's"
+      },
+      "manage_dir": {
+        "default": "",
+        "description": "The folder with manage.py, relative to the project folder (it goes first on sys.path, like manage.py does); empty: the project folder, else the first manage.py up to two folders below it"
+      },
+      "static_only": {
+        "default": false,
+        "description": "Never start the project's Python: read the project statically (ast) only"
+      },
+      "allow_database": {
+        "default": false,
+        "description": "Let the project's own code connect to the database while Django is set up and read (some projects query at import time). Off: such a connection fails and the plugin falls back to static mode, saying why. Django: Check Applied Migrations reads the database either way"
+      },
+      "database": {
+        "default": "default",
+        "description": "The database (an alias of DATABASES) Django: Check Applied Migrations reads"
+      },
+      "setup_timeout": {
+        "default": 30,
+        "description": "Seconds the project's Django may take to start (django.setup()); longer: the backend is stopped and static mode is used"
+      },
+      "request_timeout": {
+        "default": 20,
+        "description": "Seconds a question to the backend (URLs, models, migrations, a template) may take"
+      },
+      "refresh_on_save": {
+        "default": true,
+        "description": "Read the project again after a .py file of the project is saved (the live backend restarts; debounced)"
+      },
+      "refresh_delay_ms": {
+        "default": 1500,
+        "description": "How long after the last save of a .py file the project is read again (milliseconds)"
+      },
+      "path_mappings": {
+        "default": {},
+        "description": "Docker projects: container path prefixes → folders here (absolute, or relative to the project folder), e.g. {\"/usr/local/lib/python3.12/site-packages\": \"D:/site-packages-copy\"}, for files outside the project folder (the project folder itself maps by itself)"
+      },
+      "diagram_max_models": {
+        "default": 60,
+        "description": "Projects with at most this many models offer \"All apps\" in Django: Show Model Diagram (larger ones are drawn per app)"
+      }
+    }
+  }
+}

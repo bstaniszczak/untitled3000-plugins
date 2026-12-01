@@ -4,7 +4,7 @@ results panel and the toolbar, an error marked in the editor, cancel, a console 
 keeps its connection in the session, the Databases tree loading lazily, completion after
 ``alias.``, and the Results toggle.
 
-Run from an editor checkout with API 1.3 (editor 0.5.0, its ``api13`` branch before that);
+Run from an editor checkout with API 1.3 (editor 0.5.0);
 older editors skip it. The plugin's environment is installed from PyPI with the editor's
 uv (``uv`` on PATH on CI), which takes a while the first time."""
 

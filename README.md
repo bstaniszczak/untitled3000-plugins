@@ -17,6 +17,8 @@ with tags `<plugin>/vX.Y.Z`.
 | **isort** | [`isort_format`](isort_format/README.md) | Sorts the imports of Python files with the project's isort, by command or **on save** (before black) | [mstaniszczak](https://github.com/mstaniszczak) | `isort_format/v0.2.0` |
 | **Vim** | [`vim`](vim/README.md) | Vim emulation: modes, motions, operators, text objects, registers, visual block, search, Ex commands, marks, macros | [pstankiewicz](https://github.com/pstankiewicz) | `vim/v0.3.0` |
 | **SQL Client** | [`sql_client`](sql_client/README.md) | PostgreSQL, MySQL / MariaDB and SQLite from `.sql` files and consoles: a Databases tree, completion of table and column names, results below the editor (paging, CSV), a connection toolbar, read-only connections, a confirmation before risky statements; 0.2.0 needs editor 0.5.0 (0.1.0: 0.4.0) | [mstaniszczak](https://github.com/mstaniszczak) | `sql_client/v0.1.0` |
+| **Django Map** | [`django_map`](django_map/README.md) | A map of a Django project: go to definition / hover for URL and template names, a URLs pane, model and migration diagrams (Mermaid), views using a template; reads the project with its own Python and Django (also WSL / Docker), never the database unless asked, static mode as a fallback; needs editor 0.4.0 | [mstaniszczak](https://github.com/mstaniszczak) | `django_map/v0.1.0` |
+| **OCP CAD Preview** | [`ocp_cad_preview`](ocp_cad_preview/README.md) | A live 3D preview for CadQuery and build123d scripts: objects, inspector, variables, console, log, selector hints for picked faces / edges, exact measurements, export; runs in the project's environment; needs editor 0.4.0 | [mstaniszczak](https://github.com/mstaniszczak) | `ocp_cad_preview/v0.1.0` |
 
 The formatters run the **project's** tool as an external process (the project interpreter, its
 `.venv`, `PATH`, or `uvx`), so the project's tool version and configuration apply. They
@@ -90,10 +92,13 @@ basedpyright on Windows and Linux for every push and pull request, and for a pus
 tag; on a tag its *Plugin tag matches plugin.json* job checks that `<plugin>/vX.Y.Z` is
 the version in `<plugin>/plugin.json` and that the CHANGELOG has the release. Its *SQL
 client with PostgreSQL, MySQL and MariaDB* job runs `tests/sql_client/` against the three
-servers in service containers (Linux). Its *Plugins in the editor* job runs `editor_tests/` (the Vim
-plugin and the SQL client inside the real editor, wxPython) on Windows from a checkout of
-the editor at its pinned tags (v0.3.0 for plugin API 1.1, v0.4.0 for 1.2) and — until
-editor 0.5.0 is tagged — its `api13` branch (plugin API 1.3, the SQL client 0.2.0). Pull requests
+servers in service containers (Linux). Its *django_map with Django* job runs `tests/django_map/` with
+the Django map's live backend in a separate Python 3.12 with Django (Windows and Linux).
+Its *Plugins in the editor* job runs `editor_tests/` (the Vim plugin, the SQL client and
+the Django map inside the real editor, wxPython) on Windows from a checkout of
+the editor at its pinned tags (v0.3.0 for plugin API 1.1, v0.4.0 for 1.2, v0.5.0 for 1.3). Its *CAD preview in the
+editor (Linux, Xvfb)* job runs the CAD preview's editor test with WebKitGTK (wxPython built
+from source, cached). Pull requests
 from first-time contributors run after a maintainer approves them in the Actions tab.
 
 - **Shared code**: the formatter plugins share the package `shared/formatkit/` (tool
@@ -102,8 +107,7 @@ from first-time contributors run after a maintainer approves them in the Actions
   `shared/formatkit/` only, then run `tools/sync_formatkit.py`. A test fails while a copy
   is out of date.
 - **The editor in the tests**: the dev dependencies include the editor itself, from git
-  (`[tool.uv.sources]` in `pyproject.toml`: the editor's `api13` branch, plugin API 1.3,
-  until editor 0.5.0 is tagged; it needs
+  (`[tool.uv.sources]` in `pyproject.toml`: the editor's tag `v0.5.0`, plugin API 1.3; it needs
   Python 3.15, so does this environment). The tests
   import `untitled3000.api` and run the editor's own install checks on every plugin
   folder: the manifest validator and the import lint, which allows only the standard
@@ -122,6 +126,12 @@ from first-time contributors run after a maintainer approves them in the Actions
   are skipped; `U3K_TEST_MARIADB` the same for MariaDB). On CI the Linux job starts all
   three as service containers. The database
   drivers and sqlparse are dev dependencies, like the formatters' tools.
+- **Django map tests**: `tests/django_map/` — the pure parts, the plugin against fakes of
+  API 1.2 (`tests/django_map/fakes_dj.py`), static mode, and the live backend with real
+  Django (a dev dependency): the editor's own backend runner as a process against the test
+  project `tests/django_map/fixture_project/`. `U3K_TEST_DJANGO_PYTHON=<python>` runs that
+  backend with another interpreter that has Django. Mermaid (vendored) is updated with
+  `uv run python tools/bump_mermaid.py X.Y.Z`.
 - **Tests**: a fake tool (`tests/fake_tool.py`) covers timeouts, errors and the command
   line. The real black and isort (dev dependencies) cover the results and the project
   config. In-memory fakes of the editor API 1.1 (`tests/fakes.py`) cover the commands, the

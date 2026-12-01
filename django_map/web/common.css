@@ -1,0 +1,84 @@
+/* Shared by the Django map's pages: the editor's theme variables (set on <html>). */
+:root {
+  color-scheme: light dark;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--u3k-bg, #1e1e1e);
+  color: var(--u3k-fg, #d4d4d4);
+  font-family: var(--u3k-font, system-ui, sans-serif);
+  font-size: var(--u3k-font-size, 13px);
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: var(--u3k-input-fg, var(--u3k-fg));
+  background: var(--u3k-input-bg, var(--u3k-bg));
+  border: 1px solid var(--u3k-border, #444);
+  border-radius: 3px;
+  padding: 2px 6px;
+}
+
+button {
+  cursor: pointer;
+  background: var(--u3k-panel-bg, var(--u3k-bg));
+  color: var(--u3k-panel-fg, var(--u3k-fg));
+}
+
+button:hover:not(:disabled) {
+  background: var(--u3k-hover, #2a2d2e);
+}
+
+:focus-visible {
+  outline: 2px solid var(--u3k-accent, #0e639c);
+  outline-offset: 1px;
+}
+
+.bar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--u3k-border, #444);
+  flex-wrap: wrap;
+}
+
+.bar .grow {
+  flex: 1;
+  min-width: 80px;
+}
+
+.status {
+  padding: 3px 8px;
+  font-size: 0.9em;
+  border-bottom: 1px solid var(--u3k-border, #444);
+}
+
+.status.static {
+  color: var(--u3k-warning, #cca700);
+}
+
+.status.error {
+  color: var(--u3k-error, #f14c4c);
+}
+
+.muted {
+  color: var(--u3k-muted, #888);
+}
+
+.mono,
+code {
+  font-family: var(--u3k-mono, ui-monospace, monospace);
+  font-size: var(--u3k-mono-size, 12px);
+}
