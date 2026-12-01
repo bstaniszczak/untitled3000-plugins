@@ -73,9 +73,11 @@ statements*, driver options as JSON, and where to save it — **your user settin
 project** (`.untitled/project.json`). **Test connection** connects with what the form says
 (through the plugin's backend) and shows the server's version or the error.
 
-Saving edits the settings file in place: its comments, its layout and everything else in it
-stay as they are (comments *inside* the connection you edit are replaced with it). Moving a
-connection between user and project settings removes it from the other file. The password
+Saving writes `sql_client.connections` through the editor, which edits the settings file in
+place: its comments, its layout and everything else in it stay as they are (other entries of
+the list too, also ones the plugin cannot use). Moving a connection between user and project
+settings removes it from the other file. A settings file that is not valid JSON right now is
+left alone (fix it first: the form says so). The password
 goes to the system keychain, never into a file; leave the field empty to keep a saved one
 (or tick *forget the saved password*). Renaming a connection moves its saved password.
 
@@ -297,8 +299,9 @@ of names (see *Hover* above), more databases.
 
 ## How it works
 
-- `main.py` (+ `connections.py`, `jsonc_edit.py`, `positions.py`, `results.py`) runs in the
-  editor and imports only the Python standard library and `untitled3000.api`.
+- `main.py` (+ `connections.py`, `jsonc.py`, `positions.py`, `results.py`,
+  `schema_tree.py`) runs in the editor and imports only the Python standard library and
+  `untitled3000.api`.
 - `backend/` is the plugin's **backend** (`plugin.json` `backends`): a separate Python
   process in the plugin's environment, spoken to with JSON-RPC. It splits statements,
   checks them, connects, runs, pages, cancels, exports and reads the schema.
@@ -308,7 +311,7 @@ of names (see *Hover* above), more databases.
 ## Tests
 
 `tests/sql_client/` in the repository: the pure parts (splitting, the caret, the risk
-table per dialect, error positions, settings merge, JSONC edits, CSV streaming, paging) and
+table per dialect, error positions, settings merge, JSONC reading, CSV streaming, paging, completion contexts) and
 the backend against SQLite always, against PostgreSQL and MySQL when
 `U3K_TEST_POSTGRES=postgresql://user:password@host:port/db` /
 `U3K_TEST_MYSQL=mysql://user:password@host:port/db` name a server (the CI's *Tests*

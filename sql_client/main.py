@@ -1165,7 +1165,7 @@ class SqlClient:
         user_file = cx.user_settings_file()
         project = cx.project_file(root) if root is not None else None
 
-        def saved(files: Any) -> None:
+        def saved() -> None:
             if window is not None:
                 window.status_message(f"SQL: saved the connection {conn.name!r} ({layer} settings)")
             self.ctx.run_async(self.store_password(conn, original, password, forget))
@@ -1187,12 +1187,35 @@ class SqlClient:
             if window is not None:
                 window.show_error(f"SQL: could not save the connection: {e}")
 
+        def write(layers: cx.Layers) -> None:
+            # the editor edits the files in place (comments kept), one after another
+            try:
+                writes = cx.plan_save(conn, layer=layer, layers=layers, original=original)
+            except ValueError as e:
+                failed(e)
+                return
+
+            def step(i: int) -> None:
+                if i == len(writes):
+                    saved()
+                    return
+                scope, value = writes[i]
+                settings = self.ctx.settings
+                try:
+                    pending = (
+                        settings.unset(cx.KEY, scope=scope)  # type: ignore[arg-type]
+                        if value is None
+                        else settings.set(cx.KEY, value, scope=scope)  # type: ignore[arg-type]
+                    )
+                except (TypeError, ValueError) as e:
+                    failed(e)
+                    return
+                pending.then(lambda _: step(i + 1), on_error=failed)
+
+            step(0)
+
         self.ctx.run_async(
-            lambda: cx.save(
-                conn, layer=layer, user_file=user_file, project=project, original=original
-            ),
-            on_done=saved,
-            on_error=failed,
+            lambda: cx.read_layers(user_file, project), on_done=write, on_error=failed
         )
 
     async def store_password(

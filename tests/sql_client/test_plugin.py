@@ -15,7 +15,7 @@ import pytest
 from untitled3000 import api
 
 from sql_client import connections as cx
-from sql_client import jsonc_edit
+from sql_client import jsonc
 from sql_client import main as plugin
 
 from .fakes_sql import FakeSurface, SqlContext, SqlView, SqlWindow
@@ -365,8 +365,10 @@ def test_add_connection_form_tests_and_saves(ctx: SqlContext, home: Path) -> Non
     )
     ctx.run_all()
     assert window.project_root is not None
+    (write,) = ctx.settings.writes
+    assert write[:2] == ("project", "connections")
     text = cx.project_file(window.project_root).read_text(encoding="utf-8")
-    assert jsonc_edit.get(text, cx.PROJECT_PATH) == [
+    assert jsonc.get(text, cx.PROJECT_PATH) == [
         {"name": "Prod DB", "dialect": "postgresql", "host": "db1", "port": 5432, "user": "app"}
     ]
     assert "s3cret" not in text
@@ -391,8 +393,44 @@ def test_edit_connection_renames_and_moves_the_password(ctx: SqlContext, home: P
     )
     ctx.run_all()
     text = cx.user_settings_file().read_text(encoding="utf-8")
-    assert [c["name"] for c in jsonc_edit.get(text, cx.USER_PATH)] == ["pg2"]
+    assert [c["name"] for c in jsonc.get(text, cx.USER_PATH)] == ["pg2"]
     assert ctx.secrets.values == {"pg2": "pw"}
+
+
+def test_moving_a_connection_to_the_project_removes_it_from_the_user_settings(
+    ctx: SqlContext, home: Path
+) -> None:
+    write_user(home, [LOCAL, {"name": "pg", "dialect": "postgresql", "host": "h"}])
+    client(ctx).reload_connections()
+    ctx.run_all()
+    window = ctx.window
+    assert isinstance(window, SqlWindow)
+    ctx.run_cmd("sql.edit_connection", None, name="pg")
+    ctx.run_all()
+    window.dialogs[-1].close(
+        {"connection": {"name": "pg", "dialect": "postgresql", "host": "h"}, "layer": "project"}
+    )
+    ctx.run_all()
+    assert [(s, k) for s, k, _v in ctx.settings.writes] == [
+        ("project", "connections"),
+        ("user", "connections"),
+    ]
+    assert ctx.settings.writes[1][2] == [LOCAL]
+    conns = client(ctx).known_connections()
+    assert [(c.name, c.source) for c in conns] == [("local", "user"), ("pg", "project")]
+
+
+def test_a_failed_settings_write_is_reported(ctx: SqlContext) -> None:
+    window = ctx.window
+    assert isinstance(window, SqlWindow)
+    ctx.settings.fail_with = ValueError("1:5: not valid JSONC")
+    ctx.run_cmd("sql.add_connection", None)
+    window.dialogs[-1].close(
+        {"connection": {"name": "x", "dialect": "sqlite", "path": "x.db"}, "layer": "user"}
+    )
+    ctx.run_all()
+    assert "could not save the connection: 1:5: not valid JSONC" in window.errors[-1]
+    assert [c.name for c in client(ctx).known_connections()] == ["local"]
 
 
 def test_forget_password(ctx: SqlContext, home: Path) -> None:

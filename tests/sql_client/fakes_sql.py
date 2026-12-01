@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import inspect
+import json
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
@@ -14,8 +15,10 @@ from typing import Any
 from untitled3000 import api
 from untitled3000.api.backend import BACKEND_STOPPED
 
+from sql_client import connections as cx
+from sql_client import jsonc
 from sql_client.backend.server import Handlers, setup
-from tests.fakes import FakeContext, FakeView, FakeWindow
+from tests.fakes import FakeContext, FakeSettings, FakeView, FakeWindow
 
 from .conftest import FakeServer, RpcError
 
@@ -267,6 +270,80 @@ class DonePending[T](api.Pending[T]):
         return f
 
 
+class FailedPending[T](api.Pending[T]):
+    """A :class:`api.Pending` that failed."""
+
+    def __init__(self, error: BaseException) -> None:
+        self.error = error
+
+    @property
+    def done(self) -> bool:
+        return True
+
+    def result(self) -> T:
+        raise self.error
+
+    def then(
+        self, fn: Callable[[T], None], on_error: Callable[[BaseException], None] | None = None
+    ) -> None:
+        if on_error is not None:
+            on_error(self.error)
+
+    def future(self) -> concurrent.futures.Future[T]:
+        f: concurrent.futures.Future[T] = concurrent.futures.Future()
+        f.set_exception(self.error)
+        return f
+
+
+class SqlSettings(FakeSettings):
+    """``set`` / ``unset`` (API 1.3) write the plugin's key into the user settings file
+    (``U3K_HOME``) or the window's project file — as plain JSON: keeping comments is the
+    editor's part. Every write is recorded; ``fail_with`` makes the next ones fail."""
+
+    def __init__(self, own: dict[str, Any] | None, window: FakeWindow) -> None:
+        super().__init__(own)
+        self.window = window
+        self.writes: list[tuple[str, str, Any]] = []  # (scope, key, value | None = unset)
+        self.fail_with: BaseException | None = None
+
+    def _target(self, key: str, scope: str) -> tuple[Path, list[str]]:
+        if "." in key and not key.startswith("sql_client."):
+            raise ValueError(f"{key!r} is not this plugin's setting")
+        if scope == "project":
+            root = self.window.project_root
+            if root is None:
+                raise ValueError("no project")
+            return cx.project_file(root), ["settings", "sql_client"]
+        return cx.user_settings_file(), ["sql_client"]
+
+    def _change(
+        self, key: str, value: Any, scope: str, *, remove: bool = False
+    ) -> api.Pending[None]:
+        path, prefix = self._target(key, scope)
+        short = key.removeprefix("sql_client.")
+        self.writes.append((scope, short, None if remove else value))
+        if self.fail_with is not None:
+            return FailedPending(self.fail_with)
+        data = jsonc.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+        data = data if isinstance(data, dict) else {}
+        node = data
+        for k in prefix:
+            node = node.setdefault(k, {})
+        if remove:
+            node.pop(short, None)
+        else:
+            node[short] = value
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, indent=2), encoding="utf-8", newline="\n")
+        return DonePending(None)
+
+    def set(self, key: str, value: Any, *, scope: api.SettingScope = "user") -> api.Pending[None]:
+        return self._change(key, value, scope)
+
+    def unset(self, key: str, *, scope: api.SettingScope = "user") -> api.Pending[None]:
+        return self._change(key, None, scope, remove=True)
+
+
 class FakeTreeView(api.TreeView):
     """A tree view: the provider, the refreshes asked for, a selection and the message."""
 
@@ -465,6 +542,7 @@ class SqlContext(FakeContext):
 
     def __init__(self, window: SqlWindow, settings: dict[str, Any] | None = None) -> None:
         super().__init__("sql_client", window, settings)
+        self._settings = SqlSettings(settings, window)
         self._secrets = FakeSecrets()
         self.fake_backend = FakeBackend()
         self.providers: dict[str, dict[str, Any]] = {}
@@ -488,6 +566,11 @@ class SqlContext(FakeContext):
     @property
     def secrets(self) -> FakeSecrets:
         return self._secrets
+
+    @property
+    def settings(self) -> SqlSettings:
+        assert isinstance(self._settings, SqlSettings)
+        return self._settings
 
     def preview_provider(self, provider_id: str, **kwargs: Any) -> api.PreviewProvider:
         self.providers[provider_id] = kwargs

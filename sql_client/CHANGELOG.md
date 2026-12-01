@@ -33,6 +33,10 @@ Needs Untitled 3000 0.5.0 (plugin API 1.3).
 
 ### Changed
 
+- The connection form saves through the editor's settings writer (`ctx.settings.set`,
+  plugin API 1.3), which keeps the files' comments and layout; the plugin's own JSONC
+  editor is gone (a small reader stays: the form needs to know which file a connection is
+  in). A file that is not valid JSONC is left alone and the form says so.
 - Running a statement expands a collapsed results panel through the plugin API
   (`PreviewProvider.show`) — also in a tab that is not the active one, and never collapses
   an open one.

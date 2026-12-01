@@ -1,7 +1,9 @@
 """Connections: ``sql_client.connections`` in the user settings and in a project's
 ``.untitled/project.json`` (``"settings"``), merged by name (a project entry wins), plus
-where those files are and the key of a connection's password in the editor's secrets.
-Standard library only — this runs inside the editor.
+where those files are (each is read on its own: the form saves into one of them), the
+writes that save a connection (done by the editor, ``ctx.settings.set``) and the key of a
+connection's password in the editor's secrets. Standard library only — this runs inside
+the editor.
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import jsonc_edit
+from . import jsonc
 
 PLUGIN = "sql_client"
 KEY = "connections"
@@ -269,35 +271,41 @@ def _read(path: Path) -> str | None:
 
 @dataclass
 class Layers:
-    """What the files say: None = the file or the key is not there."""
+    """What the files say: None = the file or the key is not there. ``*_raw``: the lists
+    as written (unusable entries too); ``broken``: the layers whose file is not valid
+    JSONC."""
 
     user: list[Connection] | None
     project: list[Connection] | None
     problems: list[str]
+    user_raw: list[Any] | None = None
+    project_raw: list[Any] | None = None
+    broken: set[str] = field(default_factory=set)
 
 
 def read_layers(user_file: Path, project: Path | None) -> Layers:
     """Read both files (in a worker thread: file I/O)."""
     problems: list[str] = []
     out: list[list[Connection] | None] = []
+    raws: list[list[Any] | None] = []
+    broken: set[str] = set()
     for path, keys, source in ((user_file, USER_PATH, "user"), (project, PROJECT_PATH, "project")):
         text = _read(path) if path is not None else None
-        if text is None:
-            out.append(None)
-            continue
-        try:
-            raw = jsonc_edit.get(text, keys)
-        except jsonc_edit.JsoncError as e:
-            problems.append(f"{path}: {e}")
-            out.append(None)
-            continue
+        raw = None
+        if text is not None:
+            try:
+                raw = jsonc.get(text, keys)
+            except jsonc.JsoncError as e:
+                problems.append(f"{path}: {e}")
+                broken.add(source)
+        raws.append(raw if isinstance(raw, list) else None)
         if raw is None:
             out.append(None)
             continue
         conns, more = parse_list(raw, source=source)
         problems += more
         out.append(conns)
-    return Layers(out[0], out[1], problems)
+    return Layers(out[0], out[1], problems, raws[0], raws[1], broken)
 
 
 def effective(layers: Layers, from_editor: Any) -> list[Connection]:
@@ -314,48 +322,46 @@ def effective(layers: Layers, from_editor: Any) -> list[Connection]:
     return merge(layers.user, layers.project or [])
 
 
-# -- writing -----------------------------------------------------------------------------------
-def save(
-    conn: Connection,
-    *,
-    layer: str,
-    user_file: Path,
-    project: Path | None,
-    original: Connection | None = None,
-) -> list[Path]:
-    """Write ``conn`` into the ``layer`` (``"user"`` / ``"project"``) file, keeping its
-    comments; an ``original`` of another layer (or name) is removed from its file. Returns
-    the files written. File I/O: call it in a worker thread."""
-    if layer == "project" and project is None:
-        raise ValueError("there is no project folder to save the connection in")
-    target = user_file if layer == "user" else project
-    assert target is not None
-    path = USER_PATH if layer == "user" else PROJECT_PATH
-    written: list[Path] = []
-    text = _read(target) or ""
+# -- writing (through the editor: ctx.settings.set / unset) -----------------------------------
+def upsert(items: Sequence[Any], entry: Mapping[str, Any], name: str) -> list[Any]:
+    """``items`` with the connection called ``name`` replaced by ``entry`` (in its place),
+    or ``entry`` added at the end. Other entries — also ones the plugin cannot use — stay
+    as they are."""
+    out = list(items)
+    for i, item in enumerate(out):
+        if isinstance(item, Mapping) and item.get("name") == name:
+            out[i] = dict(entry)
+            return out
+    return [*out, dict(entry)]
+
+
+def remove(items: Sequence[Any], name: str) -> list[Any]:
+    """``items`` without the connection called ``name``."""
+    return [i for i in items if not (isinstance(i, Mapping) and i.get("name") == name)]
+
+
+def plan_save(
+    conn: Connection, *, layer: str, layers: Layers, original: Connection | None = None
+) -> list[tuple[str, list[Any] | None]]:
+    """The settings writes that save ``conn`` into ``layer`` (``"user"`` / ``"project"``):
+    ``[(scope, the new list of sql_client.connections or None = unset)]`` — the target
+    layer first; an ``original`` of the other layer is removed from it. ``ValueError`` when
+    a file to change is not valid JSONC right now (the editor would refuse to write it)."""
+    for scope in {layer, *([original.source] if original is not None else [])}:
+        if scope in layers.broken:
+            where = "user settings" if scope == "user" else "project's settings"
+            raise ValueError(f"the {where} file is not valid JSONC — fix it first")
+    items = (layers.user_raw if layer == "user" else layers.project_raw) or []
     old_name = original.name if original is not None and original.source == layer else conn.name
-    new = jsonc_edit.upsert_item(text, path, conn.to_settings(), name=old_name)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    _write(target, new)
-    written.append(target)
+    writes: list[tuple[str, list[Any] | None]] = [
+        (layer, upsert(items, conn.to_settings(), old_name))
+    ]
     if original is not None and original.source != layer:
-        other = user_file if original.source == "user" else project
-        other_path = USER_PATH if original.source == "user" else PROJECT_PATH
-        if other is not None:
-            text = _read(other)
-            if text is not None:
-                stripped = jsonc_edit.remove_item(text, other_path, original.name)
-                if stripped != text:
-                    _write(other, stripped)
-                    written.append(other)
-    return written
-
-
-def _write(path: Path, text: str) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    with tmp.open("w", encoding="utf-8", newline="") as f:
-        f.write(text)
-    os.replace(tmp, path)
+        other = (layers.user_raw if original.source == "user" else layers.project_raw) or []
+        rest = remove(other, original.name)
+        if rest != other:
+            writes.append((original.source, rest or None))
+    return writes
 
 
 # -- secrets -----------------------------------------------------------------------------------
