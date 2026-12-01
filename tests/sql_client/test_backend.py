@@ -64,7 +64,13 @@ def test_select_first_page_and_values(handlers: Handlers, db: Db) -> None:
         f" (2, NULL, NULL, NULL, NULL)"
     )
     out, progress = run(handlers, db, f"select id, name, price, data, created from {t} order by id")
-    assert out == {"executed": 1, "total": 1, "error": False, "cancelled": False}
+    assert out == {
+        "executed": 1,
+        "total": 1,
+        "error": False,
+        "cancelled": False,
+        "schema_changed": False,
+    }
     (p,) = progress
     assert p["kind"] == "result" and p["index"] == 0
     result = p["result"]
@@ -123,7 +129,13 @@ def test_an_error_stops_the_run_and_says_where(handlers: Handlers, db: Db) -> No
     t = items_table(db, rows=1)
     text = f"select 1;\nselect id,\n  nmae\n from {t};\ninsert into {t} (id) values (99)"
     out, progress = run(handlers, db, text)
-    assert out == {"executed": 1, "total": 3, "error": True, "cancelled": False}
+    assert out == {
+        "executed": 1,
+        "total": 3,
+        "error": True,
+        "cancelled": False,
+        "schema_changed": False,
+    }
     err = progress[-1]
     assert err["kind"] == "error" and err["index"] == 1
     assert "nmae" in err["message"]
@@ -291,19 +303,13 @@ def test_plan_without_checks_never_connects(handlers: Handlers) -> None:
         handlers.plan({"text": "x", "mode": "bogus"})
 
 
-def test_schemas_and_columns(handlers: Handlers, db: Db) -> None:
-    t = items_table(db)
+def test_schemas(handlers: Handlers, db: Db) -> None:
     out = handlers.schemas(
         {"session": "s1", "connection": db.connection(), "password": db.password}
     )
     assert out["schemas"]
     expected = {"postgresql": "public", "sqlite": "main", "mysql": db.cfg.get("database")}
     assert out["current"] == expected[db.dialect]
-    cols = handlers.columns({"session": "s1", "table": t})
-    assert cols is not None
-    assert [c["name"] for c in cols] == ["id", "name", "price", "data", "created"]
-    assert handlers.columns({"session": "s1", "table": "no_such_table"}) == []
-    assert handlers.columns({"session": "other", "table": t}) is None
 
 
 def test_use_schema(handlers: Handlers, db: Db) -> None:

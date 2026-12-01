@@ -422,3 +422,23 @@ def is_query(sql: str) -> bool:
     if verb not in ("SELECT", "VALUES", "TABLE"):
         return False
     return not any(t.upper in ("INTO", "FOR") and t.keyword for t in _top(toks[i + 1 :]))
+
+
+SCHEMA_VERBS = frozenset("CREATE DROP ALTER RENAME COMMENT ATTACH DETACH".split())
+"""Statements that change what the database contains (tables, views, routines …)."""
+
+
+def changes_schema(sql: str) -> bool:
+    """``sql`` creates, drops, alters or renames something: the schema browser and the
+    completion read the database's catalog again after it ran (``CREATE TEMP …`` too)."""
+    toks = _tokens(sql)
+    i = _verb_index(toks)
+    if i < 0:
+        return False
+    verb = toks[i].upper
+    if verb == "EXPLAIN":
+        return False
+    if verb in SCHEMA_VERBS:
+        return True
+    # sqlparse reads CREATE OR REPLACE … as one DDL token: "CREATE OR REPLACE"
+    return toks[i].ttype in T.Keyword.DDL and verb.split()[0] in SCHEMA_VERBS

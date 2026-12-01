@@ -1,5 +1,5 @@
 """The databases: how to connect (read-only at the session level), cancel a running
-statement, read errors, list schemas and columns. The drivers are imported when first
+statement, read errors, list schemas. The drivers are imported when first
 needed, so a missing one only affects its own dialect.
 
 * PostgreSQL — psycopg 3: autocommit, ``SET default_transaction_read_only = on`` for a
@@ -95,9 +95,6 @@ class Dialect:
     def use_schema(self, conn: Any, schema: str) -> None:
         raise NotImplementedError
 
-    def columns(self, conn: Any, table: str) -> list[dict[str, Any]]:
-        raise NotImplementedError
-
     def cursor(self, conn: Any) -> Any:
         return conn.cursor()
 
@@ -112,13 +109,6 @@ class Dialect:
         """Close a result that was not read to its end."""
         with contextlib.suppress(Exception):
             cursor.close()
-
-
-def _split_name(table: str) -> tuple[str | None, str]:
-    parts = [p.strip().strip('"`[]') for p in table.split(".")]
-    if len(parts) >= 2:
-        return parts[-2], parts[-1]
-    return None, parts[0]
 
 
 # -- PostgreSQL ------------------------------------------------------------------------------
@@ -210,16 +200,6 @@ class Postgres(Dialect):
             conn.execute("SET search_path TO public")
         else:
             conn.execute(sql.SQL("SET search_path TO {}, public").format(sql.Identifier(schema)))
-
-    def columns(self, conn: Any, table: str) -> list[dict[str, Any]]:
-        schema, name = _split_name(table)
-        rows = conn.execute(
-            "SELECT column_name, data_type, is_nullable FROM information_schema.columns"
-            " WHERE table_schema = coalesce(%s, current_schema()) AND table_name = %s"
-            " ORDER BY ordinal_position",
-            (schema, name),
-        ).fetchall()
-        return [{"name": r[0], "type": r[1], "nullable": r[2] == "YES"} for r in rows]
 
     def column_type(self, conn: Any, type_code: Any) -> str:
         info = conn.adapters.types.get(type_code) if type_code is not None else None
@@ -329,18 +309,6 @@ class MySQL(Dialect):
         with conn.cursor() as cur:
             cur.execute("USE `" + schema.replace("`", "``") + "`")
 
-    def columns(self, conn: Any, table: str) -> list[dict[str, Any]]:
-        schema, name = _split_name(table)
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT column_name, column_type, is_nullable FROM information_schema.columns"
-                " WHERE table_schema = coalesce(%s, DATABASE()) AND table_name = %s"
-                " ORDER BY ordinal_position",
-                (schema, name),
-            )
-            rows = cur.fetchall()
-        return [{"name": r[0], "type": r[1], "nullable": r[2] == "YES"} for r in rows]
-
     def column_type(self, conn: Any, type_code: Any) -> str:
         from pymysql.constants import FIELD_TYPE
 
@@ -396,13 +364,6 @@ class SQLite(Dialect):
 
     def use_schema(self, conn: Any, schema: str) -> None:
         """SQLite has no default schema to switch: names without one search them all."""
-
-    def columns(self, conn: Any, table: str) -> list[dict[str, Any]]:
-        schema, name = _split_name(table)
-        quoted = '"' + name.replace('"', '""') + '"'
-        prefix = '"' + schema.replace('"', '""') + '".' if schema else ""
-        rows = conn.execute(f"PRAGMA {prefix}table_info({quoted})").fetchall()
-        return [{"name": r[1], "type": r[2] or "", "nullable": not r[3]} for r in rows]
 
 
 def dialect(name: str) -> Dialect:

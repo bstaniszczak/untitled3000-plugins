@@ -511,19 +511,6 @@ class Session:
         finally:
             self.lock.release()
 
-    def columns(self, table: str) -> list[dict[str, Any]] | None:
-        if not self.lock.acquire(timeout=0.2):
-            return None
-        try:
-            if self.conn is None or self.dialect is None:
-                return None
-            try:
-                return self.dialect.columns(self.conn, table)
-            except Exception:
-                return None
-        finally:
-            self.lock.release()
-
 
 def _ms(t0: float) -> int:
     return round((time.perf_counter() - t0) * 1000)
@@ -554,6 +541,10 @@ class Sessions:
             return False
         s.close()
         return True
+
+    def all(self) -> list[Session]:
+        with self._lock:
+            return list(self._sessions.values())
 
     def close_all(self) -> None:
         with self._lock:

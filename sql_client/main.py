@@ -394,13 +394,17 @@ class SqlClient:
                 self.refresh(tab)
 
     # == backend =================================================================================
+    def shared_backend(self) -> api.Backend:
+        """The plugin's backend process (the tabs' sessions and the schema cache)."""
+        b = self.ctx.backend("main")
+        if id(b) not in self._watched:
+            self._watched.add(id(b))
+            b.on_state(lambda state, b=b: self.on_backend_state(b, state))
+        return b
+
     def backend(self, tab: Tab) -> api.Backend:
         if tab.backend is None:
-            tab.backend = self.ctx.backend("main")
-            b = tab.backend
-            if id(b) not in self._watched:
-                self._watched.add(id(b))
-                b.on_state(lambda state, b=b: self.on_backend_state(b, state))
+            tab.backend = self.shared_backend()
         return tab.backend
 
     def on_backend_state(self, backend: api.Backend, state: str) -> None:
@@ -1105,7 +1109,8 @@ class SqlClient:
     # == hover: the columns of a table ==========================================================
     def hover(self, view: api.View, pos: int) -> Any:
         tab = self.tabs.get(view.id)
-        if tab is None or tab.backend is None or not tab.connected:
+        conn = self.find_connection(tab.connection) if tab is not None else None
+        if tab is None or conn is None:
             return None
         line = view.line_region(view.line_of(pos))
         text = view.substr(line)
@@ -1121,14 +1126,16 @@ class SqlClient:
         name = text[a:b].strip(".")
         if not name or name[0].isdigit():
             return None
-        backend = tab.backend
-        session = tab.session
+        backend = self.shared_backend()
+        params = {
+            "connection": conn.to_backend(self.project_root()),
+            "schema": tab.schema,
+            "table": name,
+        }
         region = api.Region(line.begin + a, line.begin + b)
 
         async def columns() -> api.Hover | None:
-            cols = await backend.request(
-                "columns", {"session": session, "table": name}, timeout=1.5
-            )
+            cols = await backend.request("columns", params, timeout=1.5)
             if not cols:
                 return None
             rows = [

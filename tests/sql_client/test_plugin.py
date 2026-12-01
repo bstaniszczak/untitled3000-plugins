@@ -444,10 +444,7 @@ def test_hover_shows_the_columns_of_a_table(ctx: SqlContext) -> None:
     text = "select * from items"
     view, _ = sql_tab(ctx, text)
     hover = ctx.hovers[0]
-    assert hover(view, 16) is None  # not connected yet
-    ctx.run_cmd("sql.run_statement", view)
-    ctx.run_all()
-    result = asyncio.run(hover(view, 16))
+    result = asyncio.run(hover(view, 16))  # SQLite: from the schema cache at once
     assert isinstance(result, api.Hover)
     assert "**items** (2 columns)" in result.markdown and "`id`" in result.markdown
     region = result.region

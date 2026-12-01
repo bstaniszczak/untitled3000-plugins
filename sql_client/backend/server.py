@@ -9,14 +9,29 @@ Methods (params → result); errors of our own are ``server.Error`` with the cod
   — the statements to run and why each needs a confirmation; ``count`` asks the database
   how many rows a DELETE / UPDATE without WHERE touches (connects when needed).
 * ``execute`` ``{session, connection, password, schema, statements, page_size, max_rows}``
-  → ``{executed, total, error, cancelled}``; each statement's outcome is streamed as
-  progress (``{"kind": "result" | "error", "index", "start", "end", …}``).
+  → ``{executed, total, error, cancelled, schema_changed}``; each statement's outcome is
+  streamed as progress (``{"kind": "result" | "error", "index", "start", "end", …}``).
+  ``schema_changed``: a statement that ran created / dropped / altered something (the
+  connection's schema cache is dropped then).
 * ``fetch`` ``{session, result, offset, count}`` → ``{id, rows, offset, has_more, total}``.
 * ``export`` ``{session, result, path, scope, offset, count, delimiter}`` → ``{rows, path}``.
 * ``cancel`` ``{session}`` → ``{cancelled}``; ``close`` ``{session}``.
 * ``schemas`` ``{session, connection, password, schema}`` → ``{schemas, current}``.
-* ``columns`` ``{session, table}`` → a list of ``{name, type, nullable}`` or None.
 * ``test`` ``{connection, password}`` → ``{version}``.
+
+The schema cache (``catalog.py``: one per connection, with its own read-only connection; a
+password not given is taken from a tab's session of the same connection):
+
+* ``catalog_schemas`` ``{connection, password}`` → ``{schemas, current, search}``.
+* ``catalog_objects`` ``{connection, password, schema}`` → ``{tables, views, matviews,
+  functions, sequences}`` (lists of ``{name, comment}`` / ``{name, args, kind, result}``).
+* ``catalog_table`` ``{connection, password, schema, table}`` → ``{columns, indexes,
+  foreign_keys}`` or None.
+* ``catalog_ddl`` ``{connection, password, schema, name, kind, args?}`` → ``{ddl}``.
+* ``catalog_refresh`` ``{connection}`` → ``{refreshed}`` — forget what was read.
+* ``columns`` ``{connection, schema, table}`` → the columns of a table or None — the hover:
+  it never asks for a password (it connects when a tab of the connection is connected, or
+  for SQLite) and waits for the cache only briefly.
 """
 
 from __future__ import annotations
@@ -24,6 +39,15 @@ from __future__ import annotations
 from typing import Any
 
 from . import statements as st
+from .catalog import (
+    LOCK_WAIT_S,
+    Catalog,
+    CatalogBusy,
+    CatalogError,
+    Catalogs,
+    config_key,
+    split_name,
+)
 from .dialects import ConnectError
 from .export import ExportCancelled
 from .sessions import DEFAULT_MAX_ROWS, DEFAULT_PAGE, SessionError, Sessions, test_connection
@@ -37,6 +61,11 @@ NO_RESULT = 1005
 ROWS_RELEASED = 1006
 CANCELLED = 1007
 BAD_REQUEST = 1008
+CATALOG_FAILED = 1009
+CATALOG_BUSY = 1010
+
+COMPLETE_WAIT_S = 0.5
+"""How long completion and hover wait for the schema cache (another request reads it)."""
 
 _SESSION_CODES = {
     "not_connected": NOT_CONNECTED,
@@ -60,6 +89,7 @@ class Handlers:
     def __init__(self, server: Any) -> None:
         self.server = server
         self.sessions = Sessions()
+        self.catalogs = Catalogs()
 
     def _error(self, code: int, message: str) -> Exception:
         return self.server.Error(code, message)
@@ -119,7 +149,7 @@ class Handlers:
         if not isinstance(stmts, list):
             raise self._error(BAD_REQUEST, "statements must be a list")
         try:
-            return session.run(
+            out = session.run(
                 stmts,
                 page_size=_int(params, "page_size", DEFAULT_PAGE, 1, 10_000),
                 max_rows=_int(params, "max_rows", DEFAULT_MAX_ROWS, 100, 10_000_000),
@@ -128,6 +158,15 @@ class Handlers:
             )
         except SessionError as e:
             raise self._wrap(e) from None
+        # the statements that ran (the failed one too: part of a script may have run)
+        ran = stmts[: int(out.get("executed", 0)) + (1 if out.get("error") else 0)]
+        changed = any(st.changes_schema(str(s.get("sql", ""))) for s in ran)
+        if changed:
+            catalog = self.catalogs.find(params["connection"])
+            if catalog is not None:
+                with catalog.lock:
+                    catalog.invalidate()
+        return {**out, "schema_changed": changed}
 
     def fetch(self, params: dict[str, Any]) -> dict[str, Any]:
         session = self._session(params)
@@ -178,12 +217,6 @@ class Handlers:
             raise self._wrap(e) from None
         return {"schemas": names, "current": current}
 
-    def columns(self, params: dict[str, Any]) -> list[dict[str, Any]] | None:
-        session = self.sessions.find(str(params.get("session") or ""))
-        if session is None:
-            return None
-        return session.columns(str(params.get("table") or ""))
-
     def test(self, params: dict[str, Any]) -> dict[str, Any]:
         cfg = params.get("connection")
         if not isinstance(cfg, dict):
@@ -195,8 +228,156 @@ class Handlers:
         except ValueError as e:
             raise self._error(BAD_REQUEST, str(e)) from None
 
+    # -- the schema cache -------------------------------------------------------------------------
+    def _known_password(self, cfg: dict[str, Any]) -> str | None:
+        """The password a tab's session of the same connection connected with."""
+        key = config_key(cfg)
+        for s in self.sessions.all():
+            if s.connected and s.password is not None and config_key(s.cfg) == key:
+                return s.password
+        return None
 
-METHODS = ("plan", "execute", "fetch", "export", "cancel", "close", "schemas", "columns", "test")
+    def _could_connect(self, cfg: dict[str, Any]) -> bool:
+        """Completion and hover connect the catalog only when no password needs to be
+        asked for: a SQLite file, or a tab of the same connection is connected."""
+        if cfg.get("dialect") == "sqlite":
+            return True
+        key = config_key(cfg)
+        return any(s.connected and config_key(s.cfg) == key for s in self.sessions.all())
+
+    def _catalog(self, params: dict[str, Any], wait: float) -> Catalog:
+        """The connection's catalog, connected, with its lock held (release it)."""
+        cfg = params.get("connection")
+        if not isinstance(cfg, dict):
+            raise self._error(BAD_REQUEST, "connection is required")
+        catalog = self.catalogs.get(cfg)
+        try:
+            catalog.acquire(wait)
+        except CatalogBusy as e:
+            raise self._error(CATALOG_BUSY, str(e)) from None
+        try:
+            password = params.get("password")
+            if password is None:
+                password = self._known_password(cfg) or catalog.password
+            catalog.ensure(cfg, password)
+        except ConnectError as e:
+            catalog.lock.release()
+            raise self._error(AUTH_FAILED if e.auth else CONNECT_FAILED, str(e)) from None
+        except ValueError as e:
+            catalog.lock.release()
+            raise self._error(BAD_REQUEST, str(e)) from None
+        except BaseException:
+            catalog.lock.release()
+            raise
+        return catalog
+
+    def _read(self, params: dict[str, Any], fn: Any) -> Any:
+        catalog = self._catalog(params, LOCK_WAIT_S)
+        try:
+            return fn(catalog)
+        except CatalogError as e:
+            raise self._error(CATALOG_FAILED, str(e)) from None
+        finally:
+            catalog.lock.release()
+
+    def catalog_schemas(self, params: dict[str, Any]) -> dict[str, Any]:
+        return self._read(params, lambda c: c.get_schemas())
+
+    def catalog_objects(self, params: dict[str, Any]) -> dict[str, Any]:
+        schema = str(params.get("schema") or "")
+        return self._read(params, lambda c: c.get_objects(schema))
+
+    def catalog_table(self, params: dict[str, Any]) -> dict[str, Any] | None:
+        schema, table = str(params.get("schema") or ""), str(params.get("table") or "")
+        return self._read(params, lambda c: c.get_table(schema, table))
+
+    def catalog_ddl(self, params: dict[str, Any]) -> dict[str, Any]:
+        schema, name = str(params.get("schema") or ""), str(params.get("name") or "")
+        kind, args = str(params.get("kind") or ""), params.get("args")
+        return self._read(
+            params, lambda c: {"ddl": c.ddl(schema, name, kind, str(args) if args else None)}
+        )
+
+    def catalog_refresh(self, params: dict[str, Any]) -> dict[str, Any]:
+        cfg = params.get("connection")
+        catalog = self.catalogs.find(cfg) if isinstance(cfg, dict) else None
+        if catalog is None:
+            return {"refreshed": False}
+        with catalog.lock:
+            catalog.invalidate()
+        return {"refreshed": True}
+
+    def _quick(self, params: dict[str, Any]) -> Catalog | None:
+        """The catalog for the hover with its lock held, or None (it could not
+        connect without a password prompt, it is busy, connecting failed)."""
+        cfg = params.get("connection")
+        if not isinstance(cfg, dict):
+            return None
+        found = self.catalogs.find(cfg)
+        if (found is None or not found.connected) and not self._could_connect(cfg):
+            return None
+        try:
+            return self._catalog({"connection": cfg}, COMPLETE_WAIT_S)
+        except Exception:
+            return None
+
+    def columns(self, params: dict[str, Any]) -> list[dict[str, Any]] | None:
+        """The columns of a table for the hover (``schema.table`` or a plain name)."""
+        parts = split_name(str(params.get("table") or ""))
+        if not parts:
+            return None
+        catalog = self._quick(params)
+        if catalog is None:
+            return None
+        try:
+            look = CatalogLookup(catalog, params.get("schema") or None)
+            found = look.find_table(parts[-1], parts[-2] if len(parts) >= 2 else None)
+            return look.columns(*found) if found is not None else None
+        except CatalogError:
+            return None
+        finally:
+            catalog.lock.release()
+
+
+class CatalogLookup:
+    """The schema cache seen by name lookups (its lock held)."""
+
+    def __init__(self, catalog: Catalog, schema: str | None) -> None:
+        self.catalog = catalog
+        self._search = catalog.search(schema)
+
+    def schemas(self) -> list[str]:
+        return list(self.catalog.get_schemas().get("schemas", []))
+
+    def search(self) -> list[str]:
+        return self._search
+
+    def objects(self, schema: str) -> dict[str, list[dict[str, Any]]]:
+        return self.catalog.get_objects(schema)
+
+    def find_table(self, name: str, schema: str | None) -> tuple[str, str] | None:
+        return self.catalog.find_table(name, schema, self._search)
+
+    def columns(self, schema: str, table: str) -> list[dict[str, Any]]:
+        return list((self.catalog.get_table(schema, table) or {}).get("columns", []))
+
+
+METHODS = (
+    "plan",
+    "execute",
+    "fetch",
+    "export",
+    "cancel",
+    "close",
+    "schemas",
+    "columns",
+    "test",
+    "catalog_schemas",
+    "catalog_objects",
+    "catalog_table",
+    "catalog_ddl",
+    "catalog_refresh",
+)
 
 
 def setup(server: Any) -> Handlers:
@@ -204,4 +385,5 @@ def setup(server: Any) -> Handlers:
     for name in METHODS:
         server.method(name)(getattr(handlers, name))
     server.on_shutdown(handlers.sessions.close_all)
+    server.on_shutdown(handlers.catalogs.close_all)
     return handlers
