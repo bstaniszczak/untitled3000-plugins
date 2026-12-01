@@ -6,6 +6,11 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-01
+
+Needs Untitled 3000 0.4.0 (plugin API 1.2). Known limitation: the preview toggle and the CAD
+panes also show on Python tabs that are not CAD scripts (limited to CAD scripts in 0.2.0).
+
 ### Added
 
 - The backend (in the project's Python 3.11–3.14 with CadQuery or build123d): runs a script
@@ -40,3 +45,5 @@ All notable changes to this plugin are documented here. The format follows
   Variables, CAD Console, CAD Log (+ Problems); each can be shown / hidden.
 - The export and screenshot (PNG) dialog: format, file next to the script by default.
 - Commands `cad.*`, the *CAD* menu and the settings `ocp_cad_preview.*`.
+
+[0.1.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/ocp_cad_preview/v0.1.0

@@ -13,7 +13,12 @@ CadQuery 2.8 and build123d 0.13 need different OCP versions, so they cannot shar
 environment.
 
 Install: `https://github.com/mstaniszczak/untitled3000-plugins#ocp_cad_preview` with
-**Plugins: Install from URL…** (once released).
+**Plugins: Install from URL…**.
+
+Known limitation of 0.1.0 (plugin API 1.2): the 3D preview toggle is offered on every
+Python tab and the CAD panes stay open on tabs that are not CAD scripts (running a plain
+Python file only says it is not a CadQuery / build123d script). 0.2.0 (editor 0.5.0)
+limits both to CAD scripts.
 
 ## Using it
 
