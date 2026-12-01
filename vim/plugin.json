@@ -43,7 +43,7 @@
       },
       "handle_keys": {
         "default": {},
-        "description": "Which Ctrl keys Vim takes, e.g. {\"ctrl+c\": true, \"ctrl+r\": false}. Default on Windows / Linux: all but Ctrl+C V X S Z A F P N W Q K (they keep the editor's shortcuts); on macOS all (Command keeps the editor's)."
+        "description": "Which Ctrl keys Vim takes (in every mode), e.g. {\"ctrl+c\": true, \"ctrl+r\": false}. Default on Windows / Linux: all but Ctrl+C V X S Z A F P N W Q K (they keep the editor's shortcuts), and in insert mode also not Ctrl+O D H R U Y; on macOS all (Command keeps the editor's)."
       },
       "ignorecase": {
         "default": true,
@@ -67,7 +67,7 @@
       },
       "vimrc": {
         "default": "~/.u3kvimrc",
-        "description": "A vimrc of Ex commands run at startup (mappings, :set, let mapleader). Missing file: nothing happens. Point it to ~/.vimrc to share yours; unsupported lines go to the Plugins log."
+        "description": "A vimrc of Ex commands run at startup (mappings, :set, let mapleader). Missing file: nothing happens. Point it to ~/.vimrc to share yours; unsupported lines go to the Plugins log. Read from the user settings only: a project's value is ignored."
       },
       "clipboard": {
         "default": "",
@@ -83,11 +83,11 @@
       },
       "makeprg": {
         "default": "",
-        "description": "The command :make runs (Vim's 'makeprg'; $* is where :make's arguments go, else they follow). Empty: \"make\", or the vimrc's set makeprg=…"
+        "description": "The command :make runs (Vim's 'makeprg'; $* is where :make's arguments go, else they follow). Empty: \"make\", or the vimrc's set makeprg=…. Read from the user settings only: a project's value is ignored."
       },
       "grepprg": {
         "default": "",
-        "description": "The command :grep runs (Vim's 'grepprg'). Empty: \"rg --vimgrep $*\" when ripgrep is installed, else \"grep -rn $* .\", or the vimrc's set grepprg=…"
+        "description": "The command :grep runs (Vim's 'grepprg'). Empty: \"rg --vimgrep $*\" when ripgrep is installed, else \"grep -rn $* .\" (with the program's absolute path), or the vimrc's set grepprg=…. Read from the user settings only: a project's value is ignored."
       }
     },
     "keymap": [
@@ -2079,7 +2079,7 @@
         "args": {
           "key": "ctrl+c"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.c"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ictrl.c"
       },
       {
         "keys": [
@@ -2089,7 +2089,7 @@
         "args": {
           "key": "super+c"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.c"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ictrl.c"
       },
       {
         "keys": [
@@ -2099,7 +2099,7 @@
         "args": {
           "key": "ctrl+o"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.o"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ictrl.o"
       },
       {
         "keys": [
@@ -2109,7 +2109,7 @@
         "args": {
           "key": "super+o"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.o"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ictrl.o"
       },
       {
         "keys": [
@@ -2119,7 +2119,7 @@
         "args": {
           "key": "ctrl+w"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.w"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ictrl.w"
       },
       {
         "keys": [
@@ -2129,7 +2129,7 @@
         "args": {
           "key": "super+w"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.w"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ictrl.w"
       },
       {
         "keys": [
@@ -2139,7 +2139,7 @@
         "args": {
           "key": "ctrl+u"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.u"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ictrl.u"
       },
       {
         "keys": [
@@ -2149,7 +2149,7 @@
         "args": {
           "key": "super+u"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.u"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ictrl.u"
       },
       {
         "keys": [
@@ -2159,7 +2159,7 @@
         "args": {
           "key": "ctrl+h"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.h"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ictrl.h"
       },
       {
         "keys": [
@@ -2169,7 +2169,7 @@
         "args": {
           "key": "super+h"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.h"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ictrl.h"
       },
       {
         "keys": [
@@ -2179,7 +2179,7 @@
         "args": {
           "key": "ctrl+t"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.t"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ictrl.t"
       },
       {
         "keys": [
@@ -2189,7 +2189,7 @@
         "args": {
           "key": "super+t"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.t"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ictrl.t"
       },
       {
         "keys": [
@@ -2199,7 +2199,7 @@
         "args": {
           "key": "ctrl+d"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.d"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ictrl.d"
       },
       {
         "keys": [
@@ -2209,7 +2209,7 @@
         "args": {
           "key": "super+d"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.d"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ictrl.d"
       },
       {
         "keys": [
@@ -2219,7 +2219,7 @@
         "args": {
           "key": "ctrl+n"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.n"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ictrl.n"
       },
       {
         "keys": [
@@ -2229,7 +2229,7 @@
         "args": {
           "key": "super+n"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.n"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ictrl.n"
       },
       {
         "keys": [
@@ -2239,7 +2239,7 @@
         "args": {
           "key": "ctrl+p"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.p"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ictrl.p"
       },
       {
         "keys": [
@@ -2249,7 +2249,7 @@
         "args": {
           "key": "super+p"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.p"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ictrl.p"
       },
       {
         "keys": [
@@ -2259,7 +2259,7 @@
         "args": {
           "key": "ctrl+e"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.e"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ictrl.e"
       },
       {
         "keys": [
@@ -2269,7 +2269,7 @@
         "args": {
           "key": "super+e"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.e"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ictrl.e"
       },
       {
         "keys": [
@@ -2279,7 +2279,7 @@
         "args": {
           "key": "ctrl+y"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.y"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ictrl.y"
       },
       {
         "keys": [
@@ -2289,7 +2289,7 @@
         "args": {
           "key": "super+y"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.y"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ictrl.y"
       },
       {
         "keys": [
@@ -2299,7 +2299,7 @@
         "args": {
           "key": "ctrl+r"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.r"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ictrl.r"
       },
       {
         "keys": [
@@ -2309,7 +2309,7 @@
         "args": {
           "key": "super+r"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.r"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ictrl.r"
       },
       {
         "keys": [
@@ -2319,7 +2319,7 @@
         "args": {
           "key": "ctrl+a"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.a"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ictrl.a"
       },
       {
         "keys": [
@@ -2329,7 +2329,7 @@
         "args": {
           "key": "super+a"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.a"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ictrl.a"
       },
       {
         "keys": [
@@ -2339,7 +2339,7 @@
         "args": {
           "key": "ctrl+v"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ctrl.v"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && !vim.mac && vim.ictrl.v"
       },
       {
         "keys": [
@@ -2349,7 +2349,7 @@
         "args": {
           "key": "super+v"
         },
-        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ctrl.v"
+        "when": "editor_focus && vim.on && vim.mode == 'insert' && vim.mac && vim.ictrl.v"
       }
     ]
   }

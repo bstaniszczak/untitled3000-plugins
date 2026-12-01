@@ -68,7 +68,9 @@ until you hand them over (see *Ctrl keys* below).
   commented out at their common indentation, or in again when they all are comments. The
   token comes from the editor's syntax (`#`, `//`, `--`, `<!-- -->` …) or the
   `vim.commentstring` setting.
-- **Insert mode** (Ctrl keys; typing itself stays the editor's):
+- **Insert mode** (Ctrl keys; typing itself stays the editor's; on Windows and Linux
+  `Ctrl-O D H R U Y` too keep the editor's shortcuts here until you hand them over, see
+  *Ctrl keys* below):
   - `Ctrl-R {reg}` puts a register (`Ctrl-R +` the clipboard), `Ctrl-V {key}` a key as it is
     (`Ctrl-V Tab`). While they wait, the status bar shows `^R` / `^V`.
   - `Ctrl-O {command}` runs one normal-mode command (also `:`), then insert mode goes on.
@@ -79,11 +81,20 @@ until you hand them over (see *Ctrl keys* below).
     / above, `Ctrl-A` types the last insert again.
 - **Quickfix**:
   - `:make [args]` runs `'makeprg'`, `:grep pattern [files]` runs `'grepprg'` (`rg --vimgrep`
-    when ripgrep is installed, else `grep -rn`), in the background in the project's folder
-    (they stop after 10 minutes). The output's `file:line:col: text` lines (compilers,
-    linters, grep), `file(line,col): text` (MSVC) and Python tracebacks fill the list.
+    when ripgrep is installed, else `grep -rn`; the program by its absolute path), in the
+    background in the project's folder (they stop after 10 minutes). The output's
+    `file:line:col: text` lines (compilers, linters, grep), `file(line,col): text` (MSVC)
+    and Python tracebacks fill the list. `:grep`'s columns are read as byte offsets (what
+    `rg --vimgrep` prints) and point at the right character in non-ASCII lines.
   - The list shows as diagnostics (squiggles, the gutter, **F8**, the Problems pane, which
-    `:copen` / `:cwindow` open). `:make` / `:grep` go to the first entry (`!`: they do not).
+    `:copen` / `:cwindow` open). `:make` / `:grep` go to the first entry (`!`: they do not;
+    nor when you went to another tab while they ran: the status bar then says how many
+    entries there are, `:cc` goes).
+  - At most 8 MB of output is read and the list holds at most 10,000 entries; the status bar
+    says when either cut it.
+  - `'makeprg'`, `'grepprg'` and `vim.vimrc` come from your user settings, `:set` or your
+    vimrc, never from a project's `.untitled/project.json`: a cloned repository cannot
+    choose what `:make` runs. A project value is ignored (the status bar says so once).
   - `:cnext :cNext :cprevious :cfirst :crewind :clast :cc [N] :clist` walk and list it.
 
   ![:grep TODO: the matches in the Problems pane, the first one selected, "(1 of 2)" in the status bar](docs/images/quickfix.png)
@@ -208,18 +219,21 @@ In the editor's settings, under `"vim": { … }`:
 | `vim.wrapscan` | `true` | Searches wrap around the end of the file |
 | `vim.hlsearch` | `true` | Highlight every match of the last search until `:noh` |
 | `vim.incsearch` | `true` | Highlight the match while typing a pattern |
-| `vim.vimrc` | `"~/.u3kvimrc"` | A vimrc run at startup. Nothing happens if the file is missing. Point it to `~/.vimrc` to share yours |
+| `vim.vimrc` | `"~/.u3kvimrc"` | A vimrc run at startup. Nothing happens if the file is missing. Point it to `~/.vimrc` to share yours. User settings only: a project's value is ignored |
 | `vim.clipboard` | `""` | `"unnamedplus"` / `"unnamed"`: yanks, deletes and puts without a register use the system clipboard too. Empty: only `"+` / `"*` do (or the vimrc's `set clipboard=…`) |
 | `vim.commentstring` | `{}` | `gc`'s comment per syntax id in Vim's form, e.g. `{"lua": "-- %s", "c": "/* %s */"}`; without one the editor's token for the syntax |
-| `vim.makeprg` | `""` | What `:make` runs (`$*`: the arguments). Empty: `make` (or the vimrc's `set makeprg=…`) |
-| `vim.grepprg` | `""` | What `:grep` runs. Empty: `rg --vimgrep $*` with ripgrep, else `grep -rn $* .` |
+| `vim.makeprg` | `""` | What `:make` runs (`$*`: the arguments). Empty: `make` (or the vimrc's `set makeprg=…`). User settings only: a project's value is ignored |
+| `vim.grepprg` | `""` | What `:grep` runs. Empty: `rg --vimgrep $*` with ripgrep, else `grep -rn $* .`, the program by its absolute path (or the vimrc's `set grepprg=…`). User settings only: a project's value is ignored |
 | `vim.remember` | `true` | Remember registers, histories, the last search and file marks between sessions (false forgets them) |
 
 **Ctrl keys.** On Windows and Linux, Vim takes every Ctrl key except Ctrl+C V X S Z A F P N W
 Q K by default. Those keep the editor's shortcuts (copy, paste, save, …). Turn one over to
 Vim with `handle_keys`, e.g. `{"ctrl+v": true}` for visual block or `{"ctrl+w": true}` for
 the split commands. This holds in insert mode too: there `Ctrl-W`, `Ctrl-A` and `Ctrl-V` keep
-the editor's shortcuts until you hand them over. On macOS, Vim's Ctrl is the physical Control key and Command keeps the editor's shortcuts, so Vim takes them all.
+the editor's shortcuts until you hand them over. In insert mode `Ctrl-O`, `D`, `H`, `R`, `U`
+and `Y` also stay the editor's by default (Ctrl+D adds the next occurrence while you type);
+`{"ctrl+d": true}` hands one over in every mode, `false` keeps it the editor's in every
+mode. On macOS, Vim's Ctrl is the physical Control key and Command keeps the editor's shortcuts, so Vim takes them all.
 
 ## Install
 
@@ -247,7 +261,8 @@ a command, scroll, open a file, jump to a mark in another tab. `main.py` glues i
 API.
 
 **Plugin API.** The plugin needs nothing but `untitled3000.api`:
-- `ctx.set_context` for `vim.on`, `vim.mac`, `vim.ctrl.<letter>` and `vim.mode` (per tab),
+- `ctx.set_context` for `vim.on`, `vim.mac`, `vim.ctrl.<letter>` (`vim.ictrl.<letter>` in
+  insert mode) and `vim.mode` (per tab),
 - `ctx.status_field` for the mode field and the command line field,
 - `view.set_caret` for the block caret and overtype (`R`),
 - `view.begin_undo_group` for an insert session (and the answers to `:s///c`) as one undo
@@ -259,7 +274,9 @@ API.
 - `ctx.run_async` for shell commands and reading the vimrc,
 - `window.groups`, `active_group` and `focus_group` (API 1.2) for `Ctrl-W h j k l w W p t b`,
 - `ctx.clipboard` (API 1.3) for `"+` / `"*`, `ctx.storage` (API 1.3) for what is
-  remembered between sessions, and `ctx.diagnostics` (API 1.3) for the quickfix list.
+  remembered between sessions, `ctx.diagnostics` (API 1.3) for the quickfix list, and
+  `ctx.settings.inspect` (API 1.3) to read `makeprg`, `grepprg` and `vimrc` from the user
+  settings without the project's layer.
 
 `engine/comments.py` (the comment token of each syntax) is generated from the editor's
 syntax table by `tools/vim_comments.py`; a test keeps it up to date.

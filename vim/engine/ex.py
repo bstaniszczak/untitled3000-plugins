@@ -721,7 +721,7 @@ def _set(eng: Engine, buf: Buffer, cmd: ExCmd) -> Effects:
             setattr(eng.shared, attr, m.group(3).replace("\\ ", " ").strip())
             return Effects()
         if m.group(2) == "&":
-            setattr(eng.shared, attr, quickfix.DEFAULTS[attr])
+            setattr(eng.shared, attr, eng.shared.prg_defaults[attr])
             return Effects()
         return Effects(message=f"  {attr}={getattr(eng.shared, attr)}")
     for word in cmd.arg.split():
@@ -993,6 +993,7 @@ class Shell:
     path: str | None = None  # :r file
     bang: bool = False  # :make! / :grep!: do not jump to the first entry
     cwd: str | None = None  # make / grep: the folder it ran in (set by the glue)
+    truncated: bool = False  # make / grep: the output was longer than the glue reads
 
 
 def _expand_shell(eng: Engine, arg: str) -> str:
@@ -1142,10 +1143,16 @@ def _grep(eng: Engine, buf: Buffer, cmd: ExCmd) -> Effects:
 def _finish_quickfix(eng: Engine, req: Shell, status: int, output: str) -> Effects:
     from .core import Effects
 
-    entries = quickfix.parse(output, req.cwd, grep=req.kind == "grep")
+    entries, cut = quickfix.read(output, req.cwd, grep=req.kind == "grep")
     shared = eng.shared
     shared.quickfix, shared.qf_index = entries, 0
     eff = Effects(quickfix=True)
+    notes = []
+    if req.truncated:
+        notes.append("the output was too long: only its start was read")
+    if cut:
+        notes.append(f"the list was cut at {quickfix.MAX_ENTRIES:,} entries")
+    note = f" ({'; '.join(notes)})" if notes else ""
     if not entries:
         if req.kind == "grep":
             eff.message = f"E480: No match: {req.path}"
@@ -1156,9 +1163,11 @@ def _finish_quickfix(eng: Engine, req: Shell, status: int, output: str) -> Effec
             eff.message = "make: no errors"
         return eff
     if req.bang:
-        eff.message = f"{len(entries)} entries in the quickfix list (:cc to go)"
+        eff.message = f"{len(entries)} entries in the quickfix list (:cc to go){note}"
         return eff
-    return _qf_go(eng, 0, eff)
+    eff = _qf_go(eng, 0, eff)
+    eff.message = f"{eff.message}{note}"
+    return eff
 
 
 def _qf_go(eng: Engine, index: int, eff: Effects | None = None) -> Effects:

@@ -627,6 +627,8 @@ class Shared:
         self.maps = Maps()  # :map, :nnoremap … and <Leader>
         self.quickfix: list[quickfix.Entry] = []  # :make / :grep
         self.qf_index = 0
+        # what :set makeprg& / grepprg& go back to (the glue puts rg's path in grepprg's)
+        self.prg_defaults = dict(quickfix.DEFAULTS)
         self.makeprg = quickfix.DEFAULTS["makeprg"]
         self.grepprg = quickfix.DEFAULTS["grepprg"]
 

@@ -16,9 +16,20 @@ from typing import Literal
 
 type Kind = Literal["error", "warning", "info"]
 MAX_ENTRIES = 10_000
-# 'makeprg' / 'grepprg' (the glue uses ``rg --vimgrep`` for grepprg when it is installed)
+# 'makeprg' / 'grepprg' (the glue uses ``rg --vimgrep`` for grepprg when it is installed,
+# with the program's absolute path: see :func:`grepprg`)
 DEFAULTS = {"makeprg": "make", "grepprg": "grep -rn $* ."}
 RG_GREPPRG = "rg --vimgrep $*"
+
+
+def grepprg(rg: str | None, grep: str | None = None) -> str:
+    """The default ``'grepprg'``: ``rg --vimgrep`` when ripgrep is installed, else
+    ``grep -rn``; ``rg`` / ``grep`` are the programs' paths, already quoted for the shell
+    (None: not found; a bare name then)."""
+    if rg:
+        return f"{rg} --vimgrep $*"
+    return f"{grep or 'grep'} -rn $* ."
+
 
 _FILE = r"(?P<file>(?:[A-Za-z]:[\\/])?[^:\n\t\"<>|]+?)"
 FORMATS = [
@@ -41,11 +52,22 @@ class Entry:
 
 
 def parse(output: str, base: str | None, *, grep: bool = False) -> list[Entry]:
-    """The entries in a command's output. Relative paths are taken from ``base``. ``grep``:
-    every match is an ``info`` entry, its text the matching line."""
+    """The entries in a command's output (at most :data:`MAX_ENTRIES`); see :func:`read`."""
+    return read(output, base, grep=grep)[0]
+
+
+def read(output: str, base: str | None, *, grep: bool = False) -> tuple[list[Entry], bool]:
+    """The entries in a command's output, and whether there were more than
+    :data:`MAX_ENTRIES` (the rest is dropped). Relative paths are taken from ``base``.
+    ``grep``: every match is an ``info`` entry, its text the matching line, and its column
+    (a byte offset in ``rg --vimgrep``, ``git grep --column``) becomes a character one."""
     out: list[Entry] = []
     for raw in output.replace("\r\n", "\n").split("\n"):
         if not raw.strip():
+            continue
+        if len(out) >= MAX_ENTRIES:  # one more entry: the list was cut
+            if any(rx.match(raw) for rx in FORMATS):
+                return out, True
             continue
         for rx in FORMATS:
             m = rx.match(raw)
@@ -60,12 +82,26 @@ def parse(output: str, base: str | None, *, grep: bool = False) -> list[Entry]:
             text = m.group("text").strip()
             if rx is FORMATS[3]:
                 text = "Traceback: " + text.lstrip(", ").strip() if text else "Traceback"
+            column = int(col) if col else 0
+            if grep and column > 1 and rx is FORMATS[0]:
+                column = char_column(_line_text(raw, m.end("col")), column)
             kind: Kind = "info" if grep else _kind(text)
-            out.append(Entry(path, int(m.group("line")), int(col) if col else 0, text, kind))
+            out.append(Entry(path, int(m.group("line")), column, text, kind))
             break
-        if len(out) >= MAX_ENTRIES:
-            break
-    return out
+    return out, False
+
+
+def _line_text(raw: str, col_end: int) -> str:
+    """The matched line after ``file:line:col:`` (its leading blanks kept)."""
+    return raw[col_end + 1 :] if raw[col_end : col_end + 1] == ":" else raw[col_end:]
+
+
+def char_column(line: str, byte_col: int) -> int:
+    """A 1-based byte column in the UTF-8 ``line`` as a 1-based character column."""
+    if line.isascii():
+        return byte_col
+    head = line.encode("utf-8")[: byte_col - 1]
+    return len(head.decode("utf-8", errors="ignore")) + 1
 
 
 def _kind(text: str) -> Kind:

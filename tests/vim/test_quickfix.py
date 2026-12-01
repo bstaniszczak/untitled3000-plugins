@@ -126,3 +126,60 @@ def test_set_makeprg_and_grepprg() -> None:
     assert eng.shared.makeprg == "make"
     feed(eng, buf, ":set gp=git\\ grep\\ -n<CR>")
     assert eng.shared.grepprg == "git grep -n"
+
+
+def test_set_grepprg_default_is_the_glues() -> None:
+    eng, buf = Engine(), FakeBuffer("|x")
+    eng.shared.prg_defaults["grepprg"] = "'/opt/rg' --vimgrep $*"
+    feed(eng, buf, ":set gp=ack<CR>")
+    feed(eng, buf, ":set gp&<CR>")
+    assert eng.shared.grepprg == "'/opt/rg' --vimgrep $*"
+
+
+def test_default_grepprg_uses_the_quoted_path() -> None:
+    assert quickfix.grepprg("'/usr/bin/rg'") == "'/usr/bin/rg' --vimgrep $*"
+    assert quickfix.grepprg('"C:\\Program Files\\rg.exe"', None) == (
+        '"C:\\Program Files\\rg.exe" --vimgrep $*'
+    )
+    assert quickfix.grepprg(None, "/bin/grep") == "/bin/grep -rn $* ."
+    assert quickfix.grepprg(None, None) == quickfix.DEFAULTS["grepprg"]
+
+
+def test_grep_byte_columns_become_character_columns() -> None:
+    # rg --vimgrep: the column is a byte offset; "zażółć " is 7 characters, 11 bytes
+    (e,) = quickfix.parse("a.txt:1:12:zażółć foo\n", BASE, grep=True)
+    assert e.col == 8 and e.text == "zażółć foo"
+    (e,) = quickfix.parse("a.txt:2:7:  ąę foo\n", BASE, grep=True)  # leading blanks count
+    assert e.col == 5
+    (e,) = quickfix.parse("a.txt:3:5:abc foo\n", BASE, grep=True)
+    assert e.col == 5
+    (e,) = quickfix.parse("a.c:1:12: error: zażółć\n", BASE)  # :make keeps the column
+    assert e.col == 12
+    assert quickfix.char_column("😀x", 5) == 2
+
+
+def test_entry_limit_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(quickfix, "MAX_ENTRIES", 3)
+    out = "".join(f"a.c:{i}:1: error: e{i}\n" for i in range(1, 6))
+    entries, cut = quickfix.read(out, BASE)
+    assert len(entries) == 3 and cut
+    entries, cut = quickfix.read(out + "noise\n", BASE)
+    assert cut
+    entries, cut = quickfix.read("".join(out.splitlines(True)[:3]) + "noise\n", BASE)
+    assert len(entries) == 3 and not cut
+    eng, buf = Engine(), FakeBuffer("|x")
+    eff = run_make(eng, buf, ":make<CR>", out)
+    assert eff.message == "(1 of 3): error: e1 (the list was cut at 3 entries)"
+    eff = run_make(eng, buf, ":make!<CR>", out)
+    assert (
+        eff.message == "3 entries in the quickfix list (:cc to go) (the list was cut at 3 entries)"
+    )
+
+
+def test_truncated_output_is_reported() -> None:
+    eng, buf = Engine(), FakeBuffer("|x")
+    eff = feed(eng, buf, ":make<CR>")
+    assert eff.shell is not None
+    req = Shell(**{**eff.shell.__dict__, "cwd": BASE, "truncated": True})
+    eff = eng.finish_shell(buf, req, 1, OUT)
+    assert eff.message == "(1 of 3): error: one (the output was too long: only its start was read)"
