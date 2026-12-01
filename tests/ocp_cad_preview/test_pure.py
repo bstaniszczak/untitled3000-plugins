@@ -53,11 +53,36 @@ def test_error_frame_is_the_innermost_in_the_script(tmp_path: Path) -> None:
     err = error_result(script, 7)["error"]
     frame = scripts.error_frame(err, script)
     assert frame is not None and frame["line"] == 7
-    # spelled differently by the backend (a container): the file name alone
-    assert scripts.error_frame(err, "/work/part.py") is not None
+    # spelled differently by the backend (a container): not the script — map_paths first
+    assert scripts.error_frame(err, "/work/part.py") is None
     assert scripts.error_frame(err, str(tmp_path / "other.py")) is None
     assert scripts.error_frame(None, script) is None
     assert scripts.error_frame({"frames": [{"file": script, "line": 0}]}, script) is None
+
+
+def test_problem_frames_and_mapped_paths(tmp_path: Path) -> None:
+    script = str(tmp_path / "part.py")
+    result = error_result("/work/part.py", 7)
+    result["objects"] = [{"path": "/Group/a", "file": "/work/part.py"}, {"path": "/b"}]
+    result["imports"] = ["/work/jig.py", 3, ""]
+    local = {"/work/part.py": script, "/work/jig.py": str(tmp_path / "jig.py")}
+    scripts.map_paths(result, local.get)
+    frames = result["error"]["frames"]
+    assert [f["file"] for f in frames] == [
+        "/elsewhere/lib.py",
+        script,
+        "/site-packages/cadquery/cq.py",
+    ]
+    assert result["objects"][0]["file"] == script and "file" not in result["objects"][1]
+    assert result["imports"] == [str(tmp_path / "jig.py")]
+    # the script's innermost frame, and the innermost of all (in another file)
+    rows = scripts.problem_frames(result["error"], script)
+    assert [(f["line"], mine) for f, mine in rows] == [(7, True), (99, False)]
+    assert scripts.problem_frames(result["error"], "/nowhere.py")[0][0]["line"] == 99
+    assert scripts.problem_frames(None, script) == []
+    only = {"frames": [{"file": script, "line": 3}]}
+    assert [(f["line"], mine) for f, mine in scripts.problem_frames(only, script)] == [(3, True)]
+    scripts.map_paths(None, local.get)  # nothing to do
 
 
 def test_error_summary() -> None:

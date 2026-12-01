@@ -26,10 +26,13 @@ name=…)` (CQ-editor style) or `show(…)` (ocp_vscode style); `debug(…)`,
 
 - The 3D preview is there only for Python files that import `cadquery` or `build123d`: on
   other Python files *View: Toggle Preview* says there is no preview.
-- A run that fails keeps the previous model on screen, **greyed out**, with the error; the
-  line of the error (the innermost frame in your script) gets a squiggle and the message
-  below it, and the **Problems** tab of the Log pane lists the frames (a click opens the
-  file at the line).
+- A run that fails keeps the previous model on screen, **greyed out**, with the error. The
+  error is a **problem** like a language server's: a squiggle on the line (the innermost
+  frame in your script — and in the module of your project that raised it, when that is
+  another file), the dot in the gutter, the hover, **F8** / Shift+F8 and the editor's
+  **Problems** pane (source `cad`). The **Problems** tab of the Log pane lists all the
+  frames (a click opens the file at the line). Paths of a script that runs in WSL or a
+  Docker container are mapped to the editor's.
 - A script that hangs: **CAD: Cancel** (Ctrl+Alt+K) stops it — the CAD backend (a process in
   your project's environment) is restarted, the model stays. After
   `ocp_cad_preview.run_timeout` seconds this happens by itself.

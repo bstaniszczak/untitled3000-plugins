@@ -180,7 +180,7 @@ def test_run_command_shows_the_preview(ctx: CadContext) -> None:
     assert "not a CadQuery" in window.statuses[-1]
 
 
-def test_an_error_greys_out_and_marks_the_line(ctx: CadContext) -> None:
+def test_an_error_greys_out_and_becomes_a_diagnostic(ctx: CadContext) -> None:
     view, surface, _tab = shown(ctx)
     assert view.path is not None
     backend(ctx).answer("run", lambda p: error_result(p["file"], 4, "No pending wires"))
@@ -189,26 +189,18 @@ def test_an_error_greys_out_and_marks_the_line(ctx: CadContext) -> None:
     status = surface.last("status")
     assert status["state"] == "error" and status["has_model"] is True
     assert status["summary"] == "ValueError: No pending wires"
-    regions, style = view.highlights[plugin.ERROR_KEY]
-    assert style == "squiggle"
-    assert view.substr(regions[0]) == 'pin = cq.Workplane("XY").cylinder(8, 1.5)'
-    assert view.annotations[plugin.ERROR_KEY] == (3, "ValueError: No pending wires")
-    problems = ctx.panes["log"].last("problems")["problems"]
-    assert problems[1]["line"] == 4 and problems[1]["file"] == str(view.path)
+    problems = ctx.collections["cad"]
+    (diag,) = problems.items[str(view.path)]
+    assert (diag.line, diag.severity, diag.code) == (3, "error", "ValueError")
+    assert diag.message == "ValueError: No pending wires"
+    assert view.highlights == {} and view.annotations == {}  # no decorations any more
+    rows = ctx.panes["log"].last("problems")["problems"]
+    assert rows[1]["line"] == 4 and rows[1]["file"] == str(view.path)
     assert surface.last("model")["run"] == 1  # the old model was not replaced
-    # the next good run clears the mark
+    # the next good run clears it
     ctx.run_cmd("cad.run", view)
     ctx.run_all()
-    assert plugin.ERROR_KEY not in view.highlights
-
-
-def test_no_mark_when_the_text_changed_meanwhile(ctx: CadContext) -> None:
-    view, _surface, _tab = shown(ctx)
-    backend(ctx).answer("run", lambda p: error_result(p["file"], 4))
-    ctx.run_cmd("cad.run", view)
-    view.type_text(0, "# edited\n")
-    ctx.run_all()
-    assert plugin.ERROR_KEY not in view.highlights
+    assert problems.items == {}
 
 
 def test_a_save_while_running_runs_again_after(ctx: CadContext) -> None:

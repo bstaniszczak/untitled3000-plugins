@@ -49,10 +49,10 @@ from .scripts import (
     CAD_CONTENT,
     TEMPLATES,
     detect_library,
-    error_frame,
     error_summary,
     identifier_at,
-    line_offsets,
+    map_paths,
+    problem_frames,
     same_file,
     summarize_names,
 )
@@ -62,8 +62,8 @@ NAME = "ocp_cad_preview"
 SYNTAX = "python"
 PROVIDER = "viewer"
 RUNNING_KEY = f"{NAME}.running"
-ERROR_KEY = "cad_error"
 OBJECT_KEY = "cad_object"
+DIAGNOSTICS = "cad"
 PANE_TITLES = {
     "objects": "CAD Objects",
     "inspector": "CAD Inspector",
@@ -126,6 +126,7 @@ class Tab:
     page_info: dict[str, Any] = field(default_factory=dict)  # the page's hello (WebGL …)
     rendered: dict[str, Any] = field(default_factory=dict)  # the page's last "rendered"
     probe: dict[str, Any] = field(default_factory=dict)  # the page's last "probe" (tests)
+    problems: list[api.View | str] = field(default_factory=list)  # where diagnostics are
 
     @property
     def title(self) -> str:
@@ -187,6 +188,7 @@ class CadPreview:
         self.auto_opened = False
         self.screenshots: dict[int, tuple[Tab, Path]] = {}
         self.provider: api.PreviewProvider | None = None
+        self.problems: api.DiagnosticCollection | None = None
         self._ids = itertools.count(1)
         self._watched: set[int] = set()
 
@@ -222,6 +224,7 @@ class CadPreview:
             debounce_ms=500,
             content=CAD_CONTENT,  # only Python files that import cadquery / build123d
         )
+        self.problems = ctx.diagnostics(DIAGNOSTICS)
         for pane, title in PANE_TITLES.items():
             surface = ctx.web_pane(pane, title=title, entry=f"web/{pane}.html")
             surface.on_message(lambda msg, pane=pane: self.pane_message(pane, msg))
@@ -251,6 +254,7 @@ class CadPreview:
             del self.tabs[tab.view.id]
         if self.current is tab:
             self.current = None
+        self.clear_problems(tab)
 
     def gc(self) -> None:
         for tab in [t for t in self.tabs.values() if not t.view.is_alive]:
@@ -478,12 +482,9 @@ class CadPreview:
             tab.rerun = True
             return
         settings = self.settings()
-        window = self.ctx.window
-        root = window.project_root if window is not None else None
+        root = self.project_root(view)
         path = view.path
-        file = str(path) if path is not None else str((root or Path.home()) / "untitled.py")
-        if root is None:
-            root = path.parent if path is not None else Path.home()
+        file = str(path) if path is not None else str(root / "untitled.py")
         tab.token += 1
         token = tab.token
         tab.running, tab.rerun = True, False
@@ -505,9 +506,10 @@ class CadPreview:
             backend.request(
                 "run",
                 {
-                    "file": file,
+                    # the backend's own paths (WSL, a container: Backend.remote_path)
+                    "file": backend.remote_path(file) or file,
                     "text": text,
-                    "root": str(root),
+                    "root": backend.remote_path(root) or str(root),
                     "settings": settings.run_settings(),
                 },
                 timeout=settings.run_timeout or None,
@@ -517,10 +519,29 @@ class CadPreview:
             on_error=lambda e: self.run_failed(tab, token, e),
         )
 
+    def project_root(self, view: api.View) -> Path:
+        """The folder a script runs in: its project's, else its own, else the home."""
+        root = view.project_root
+        if root is None:
+            window = self.ctx.window
+            root = window.project_root if window is not None else None
+        if root is None:
+            root = view.path.parent if view.path is not None else Path.home()
+        return root
+
     def _end_run(self, tab: Tab) -> None:
         tab.running = False
         if tab.view.is_alive:
             self.ctx.set_context(RUNNING_KEY, None, view=tab.view)
+
+    def local_path(self, tab: Tab, remote: str) -> str | None:
+        """A backend path (a traceback's, an imported module's) as the editor's."""
+        backend = tab.backend
+        try:
+            local = backend.local_path(remote) if backend is not None else None
+        except (TypeError, ValueError):
+            local = None
+        return str(local) if local is not None else None
 
     def finished(self, tab: Tab, token: int, result: Any) -> None:
         if token != tab.token:
@@ -528,6 +549,7 @@ class CadPreview:
         self._end_run(tab)
         settings = self.settings()
         first = tab.state.runs == 0
+        map_paths(result, lambda remote: self.local_path(tab, remote))
         lines = tab.state.apply(
             result,
             preserve=settings.preserve_properties,
@@ -558,7 +580,7 @@ class CadPreview:
             self.log(tab, "error", summary)
             self.status(f"CAD: {summary}")
             self.post_page(tab, state.page_status(summary))
-        self.mark_error(tab)
+        self.set_problems(tab)
         self.refresh_panes(tab)
         if tab.rerun:
             tab.rerun = False
@@ -582,8 +604,7 @@ class CadPreview:
         self.log(tab, "warning" if cancelled else "error", text)
         self.status(f"CAD: {text}")
         self.post_page(tab, tab.state.page_status(text))
-        if tab.view.is_alive:
-            tab.view.clear_decorations(ERROR_KEY)
+        self.clear_problems(tab)
         self.refresh_panes(tab)
         if tab.rerun and not cancelled:
             tab.rerun = False
@@ -595,23 +616,46 @@ class CadPreview:
             backend.cancel_all()
             self.ctx.run_async(_quiet(backend.stop()))
 
-    def mark_error(self, tab: Tab) -> None:
-        view = tab.view
-        if not view.is_alive:
+    # -- diagnostics ------------------------------------------------------------------------------
+    def clear_problems(self, tab: Tab) -> None:
+        collection = self.problems
+        for target in tab.problems:
+            if collection is not None and (not isinstance(target, api.View) or target.is_alive):
+                collection.clear(target)
+        tab.problems = []
+
+    def set_problems(self, tab: Tab) -> None:
+        """The last run's error as diagnostics (``cad``): the innermost frame in the script
+        (on its tab) and the innermost one of all when that is in another project file."""
+        self.clear_problems(tab)
+        state, collection, view = tab.state, self.problems, tab.view
+        if collection is None or state.status != "error" or state.error is None:
             return
-        view.clear_decorations(ERROR_KEY)
-        state = tab.state
-        if state.status != "error" or state.error is None:
-            return
-        frame = error_frame(state.error, tab.run_file)
-        if frame is None or view.text() != tab.run_text:
-            return  # elsewhere, or edited meanwhile: the line may no longer fit
-        line = int(frame["line"])
-        spot = line_offsets(tab.run_text, line)
-        if spot is None:
-            return
-        view.highlight(ERROR_KEY, [api.Region(*spot)], style="squiggle", color="#e05252")
-        view.annotate(ERROR_KEY, line - 1, error_summary(state.error))
+        summary = error_summary(state.error, 1000)
+        code = str(state.error.get("type") or "") or None
+        for frame, in_script in problem_frames(state.error, tab.run_file):
+            line = int(frame["line"]) - 1
+            target: api.View | str
+            if in_script:
+                if not view.is_alive:
+                    continue
+                line = min(line, max(view.line_count() - 1, 0))
+                # the file (the tab shows them; they can be cleared after it closed), or the
+                # untitled tab itself
+                target = str(view.path) if view.path is not None else view
+                message = summary
+            else:
+                file = str(frame.get("file") or "")
+                if not Path(file).is_absolute():
+                    continue
+                target = file
+                message = f"{summary} (running {tab.title})"
+            try:
+                collection.set(target, [api.Diagnostic(message, "error", line=line, code=code)])
+            except (TypeError, ValueError) as e:
+                self.ctx.log.warning(f"CAD: no diagnostic for {target}: {e}")
+                continue
+            tab.problems.append(target)
 
     def refresh_panes(self, tab: Tab) -> None:
         if tab is not self.current:

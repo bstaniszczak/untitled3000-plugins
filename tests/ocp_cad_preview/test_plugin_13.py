@@ -7,12 +7,15 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
+from untitled3000 import api
 
 from ocp_cad_preview import main as plugin
 from ocp_cad_preview.scripts import CAD_CONTENT
 
+from .cad_data import error_result
 from .fakes_cad import CadContext, CadView, CadWindow, FakeSurface
 
 SCRIPT = """import cadquery as cq
@@ -65,3 +68,73 @@ def lines(tab: plugin.Tab) -> list[str]:
 # -- the content condition ---------------------------------------------------------------------
 def test_the_preview_applies_to_cad_scripts_only(ctx: CadContext) -> None:
     assert ctx.providers["viewer"]["content"] == CAD_CONTENT
+
+
+# -- paths and diagnostics ---------------------------------------------------------------------
+def test_backend_paths_are_mapped_both_ways(ctx: CadContext, tmp_path: Path) -> None:
+    """A project in a container: the backend gets its own paths, tracebacks come back."""
+    fake = ctx.fake_backend
+    remote_root = "/work"
+
+    def to_remote(local: Any) -> str:
+        rel = Path(local).relative_to(tmp_path).as_posix()
+        return remote_root if rel == "." else f"{remote_root}/{rel}"
+
+    def to_local(remote: str) -> Path | None:
+        if not remote.startswith(remote_root + "/"):
+            return None
+        return tmp_path / remote.removeprefix(remote_root + "/")
+
+    fake.remote_path = to_remote  # type: ignore[method-assign]
+    fake.path_map = to_local
+    jig = tmp_path / "jig.py"
+    jig.write_text("WIDTH = 1\n", encoding="utf-8")
+
+    def failing(params: dict[str, Any]) -> dict[str, Any]:
+        result = error_result(params["file"], 4, "bad width")
+        result["error"]["frames"].append(
+            {"file": "/work/jig.py", "line": 1, "name": "<module>", "text": "WIDTH = 1"}
+        )
+        result["imports"] = ["/work/jig.py", "/usr/lib/python3/elsewhere.py"]
+        return result
+
+    fake.answer("run", failing)
+    view, _surface, tab = shown(ctx)
+    params = fake.params("run")
+    assert params["file"] == "/work/part.py" and params["root"] == "/work"
+    problems = ctx.collections["cad"]
+    (in_script,) = problems.items[str(view.path)]
+    assert in_script.line == 3 and in_script.message == "ValueError: bad width"
+    (in_jig,) = problems.items[str(jig)]
+    assert in_jig.line == 0 and in_jig.message == "ValueError: bad width (running part.py)"
+    rows = tab.state.problems()  # the Log pane's Problems tab: innermost first, mapped
+    assert [r["file"] for r in rows] == [
+        str(jig),
+        "/site-packages/cadquery/cq.py",
+        str(view.path),
+        "/elsewhere/lib.py",
+    ]
+    # a run that works clears both
+    fake.answer("run", fake.ok_run)
+    ctx.run_cmd("cad.run", view)
+    ctx.run_all()
+    assert problems.items == {}
+
+
+def test_a_failed_run_and_a_closed_tab_clear_the_diagnostics(ctx: CadContext) -> None:
+    fake = ctx.fake_backend
+    fake.answer("run", lambda p: error_result(p["file"], 4))
+    view, _surface, tab = shown(ctx)
+    problems = ctx.collections["cad"]
+    assert str(view.path) in problems.items
+    fake.answer("run", api.BackendError(plugin.NO_LIBRARY, "no cadquery"))
+    ctx.run_cmd("cad.run", view)
+    ctx.run_all()
+    assert problems.items == {} and tab.problems == []
+    fake.answer("run", lambda p: error_result(p["file"], 4))
+    ctx.run_cmd("cad.run", view)
+    ctx.run_all()
+    assert str(view.path) in problems.items
+    view.close()
+    cad(ctx).forget(tab)
+    assert problems.items == {}

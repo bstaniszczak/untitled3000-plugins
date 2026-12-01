@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 LIBRARIES = ("cadquery", "build123d")
@@ -48,27 +48,55 @@ def same_file(a: str | None, b: str | None) -> bool:
     return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
 
 
-def _basename(path: str) -> str:
-    return re.split(r"[\\/]", path)[-1]
+def _frames(error: Any) -> list[dict[str, Any]]:
+    if not isinstance(error, dict):
+        return []
+    frames = [f for f in error.get("frames") or [] if isinstance(f, dict)]
+    return [f for f in frames if isinstance(f.get("line"), int) and f["line"] >= 1]
 
 
 def error_frame(error: Any, script: str | None) -> dict[str, Any] | None:
     """The frame of an ``ErrorInfo`` to mark in the script: the innermost one in the
-    script's file (the backend's path may differ in spelling — WSL, a container — so the
-    file name alone is the fallback), else None (the error is in another module)."""
-    if not isinstance(error, dict):
-        return None
-    frames = [f for f in error.get("frames") or [] if isinstance(f, dict)]
-    lines = [f for f in frames if isinstance(f.get("line"), int) and f["line"] >= 1]
-    for f in reversed(lines):
+    script's file (the paths already mapped to the editor's side — :func:`map_paths`),
+    else None (the error is in another module)."""
+    for f in reversed(_frames(error)):
         if same_file(str(f.get("file") or ""), script):
             return f
-    if script:
-        name = _basename(script)
-        for f in reversed(lines):
-            if _basename(str(f.get("file") or "")) == name:
-                return f
     return None
+
+
+def problem_frames(error: Any, script: str | None) -> list[tuple[dict[str, Any], bool]]:
+    """The frames of an ``ErrorInfo`` that become diagnostics, each with "it is in the
+    script": the innermost one in the script and the innermost one of all when that is in
+    another file (a jig module of the project)."""
+    frames = _frames(error)
+    out: list[tuple[dict[str, Any], bool]] = []
+    mine = error_frame(error, script)
+    if mine is not None:
+        out.append((mine, True))
+    if frames and frames[-1] is not mine and not same_file(str(frames[-1].get("file")), script):
+        out.append((frames[-1], False))
+    return out
+
+
+def map_paths(result: Any, local: Callable[[str], str | None]) -> None:
+    """The backend's paths in a ``RunResult`` (error frames, the objects' files, the
+    imported modules) → the editor's, in place (``local``: ``Backend.local_path``; a path
+    it cannot map stays as it is — WSL / Docker paths the editor cannot reach)."""
+    if not isinstance(result, dict):
+        return
+
+    def mapped(path: Any) -> Any:
+        return (local(path) or path) if isinstance(path, str) and path else path
+
+    for f in _frames(result.get("error")):
+        f["file"] = mapped(f.get("file"))
+    for o in result.get("objects") or []:
+        if isinstance(o, dict) and o.get("file"):
+            o["file"] = mapped(o["file"])
+    imports = result.get("imports")
+    if isinstance(imports, list):
+        result["imports"] = [mapped(p) for p in imports if isinstance(p, str) and p]
 
 
 def error_summary(error: Any, limit: int = 300) -> str:
