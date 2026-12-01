@@ -2,7 +2,7 @@
 
 A live 3D preview for **CadQuery** and **build123d** scripts in
 [Untitled 3000](https://github.com/mstaniszczak/untitled3000) — the panels of CQ-editor
-(objects, workplane inspector, variables, console, log) next to a full editor.
+(objects, workplane inspector, variables, parameters, console, log) next to a full editor.
 
 **Work in progress** — not released yet. Needs **Untitled 3000 0.5.0** (plugin API 1.3).
 
@@ -101,6 +101,16 @@ up when it is shown.
 - **CAD Log** — the script's output (`print`, `log()`, warnings, stderr) and the plugin's own
   messages, filtered by level, **Clear**; the **Problems** tab: the last run's error with its
   frames.
+- **CAD Parameters** — like CQ-editor's parameters: the script's module-level constants
+  assigned literally (`width = 80.0`, `holes = 4`, `chamfer = True`, `label = "A1"`,
+  `length, width = 80.0, 60.0`, `n: int = 3`; not names starting with `_`, not inside
+  blocks). Change a value and the script **runs with it** — the file stays as it is, the
+  changed names are bold, the Log says `Run part.py (cadquery) with width=100.0`; **reset**
+  (one, or **Reset all**, **CAD: Reset Parameters**) goes back to the script's values.
+  **Write to code** (**CAD: Write Parameters to Code**) puts the changed values into the
+  script, replacing their literals in one undo step. The values are kept per tab until the
+  editor closes; a parameter that is gone from the script, or of another type now, is
+  dropped. The debugger runs the file as saved (the values apply to runs).
 
 ### Export and screenshots
 
@@ -251,6 +261,9 @@ height. A combination the library cannot write fails with its message.
 | CAD: Toggle Variables Pane | `cad.toggle_variables` | |
 | CAD: Toggle Console Pane | `cad.toggle_console` | |
 | CAD: Toggle Log Pane | `cad.toggle_log` | |
+| CAD: Toggle Parameters Pane | `cad.toggle_parameters` | |
+| CAD: Write Parameters to Code | `cad.write_parameters` | |
+| CAD: Reset Parameters | `cad.reset_parameters` | |
 
 The main ones are in the **CAD** menu too. Bind others in your keymap, e.g.
 `{"keys": ["ctrl+k", "5"], "command": "cad.view_iso"}`.
@@ -307,8 +320,9 @@ of `backend/server.py`) and the **pages** (`web/`).
   that talks to three-cad-viewer (vendored, exact version and integrity in
   `web/vendor/three-cad-viewer/VERSION.json`), `web/viewer_logic.js` the pure helpers (paths,
   picks, display plans, exact measurements) tested under node.
-- `web/objects|inspector|variables|console|log.html` — the panes (each gets messages only
-  while it is visible, and a snapshot when it is shown).
+- `web/objects|inspector|variables|console|log|parameters.html` — the panes (each gets
+  messages only while it is visible, and a snapshot when it is shown); `params.py` finds
+  the parameters (`ast`) and replaces their literals in the text a run gets.
 
 Messages between the shim and the 3D page (`kind`):
 

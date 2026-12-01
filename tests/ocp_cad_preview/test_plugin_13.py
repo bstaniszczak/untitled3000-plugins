@@ -486,3 +486,79 @@ def test_debug_needs_a_saved_cad_script_and_reports_start_failures(ctx: CadConte
     assert window.errors[-1] == (
         "CAD: the debugger did not start — a session is running in this window: stop it first"
     )
+
+
+# -- the Parameters pane -------------------------------------------------------------------------
+PARAMS = """import cadquery as cq
+
+width = 20.0
+holes, label = 4, "A"
+plate = cq.Workplane("XY").box(width, 10, 4)
+show_object(plate, name="plate")
+"""
+
+
+def test_parameters_run_with_other_values_and_go_into_the_code(ctx: CadContext) -> None:
+    view, _surface, tab = shown(ctx, PARAMS)
+    pane = ctx.panes["parameters"]
+    rows = pane.last("parameters")["params"]
+    assert [(r["name"], r["kind"], r["value"], r["overridden"]) for r in rows] == [
+        ("width", "float", 20.0, False),
+        ("holes", "int", 4, False),
+        ("label", "str", "A", False),
+    ]
+    fake = ctx.fake_backend
+    pane.send({"kind": "set", "name": "width", "value": 35})
+    ctx.run_all()
+    assert fake.runs == 2
+    ran = fake.params("run")["text"]
+    assert "width = 35.0\n" in ran and ran.count("\n") == PARAMS.count("\n")
+    assert view.text() == PARAMS  # the file stays as it is
+    assert "Run part.py (cadquery) with width=35.0" in lines(tab)
+    message = pane.last("parameters")
+    assert message["changed"] == 1 and message["params"][0]["override"] == 35.0
+    # a save runs with them too; a bad value is refused
+    cad(ctx).on_saved(tab)
+    ctx.run_all()
+    assert "width = 35.0" in fake.params("run")["text"]
+    pane.send({"kind": "set", "name": "holes", "value": "many"})
+    window = ctx.window
+    assert isinstance(window, CadWindow) and "holes needs an integer" in window.statuses[-1]
+    pane.send({"kind": "set", "name": "label", "value": "B"})
+    ctx.run_all()
+    assert "holes, label = 4, 'B'" in fake.params("run")["text"]
+    # one back to the code's value
+    pane.send({"kind": "reset", "name": "label"})
+    ctx.run_all()
+    assert tab.overrides == {"width": 35.0}
+    # write to the code: one undo step, no override left
+    groups = view.edit_groups
+    pane.send({"kind": "write"})
+    assert view.text() == PARAMS.replace("width = 20.0", "width = 35.0")
+    assert view.edit_groups == groups + 1 and tab.overrides == {}
+    assert pane.last("parameters")["changed"] == 0
+    assert "Wrote 1 parameter to the code" in lines(tab)
+    pane.send({"kind": "write"})
+    assert "no parameter was changed" in window.statuses[-1]
+
+
+def test_parameters_gone_from_the_script_are_dropped(ctx: CadContext) -> None:
+    view, _surface, tab = shown(ctx, PARAMS)
+    pane = ctx.panes["parameters"]
+    pane.send({"kind": "set", "name": "holes", "value": 6})
+    pane.send({"kind": "set", "name": "width", "value": 1.5})
+    ctx.run_all()
+    assert tab.overrides == {"holes": 6, "width": 1.5}
+    view.set_text(PARAMS.replace('holes, label = 4, "A"', 'holes = "four"'))
+    ctx.run_cmd("cad.run", view)
+    ctx.run_all()
+    assert tab.overrides == {"width": 1.5}  # holes is a str now
+    ctx.run_cmd("cad.reset_parameters", view)
+    ctx.run_all()
+    assert tab.overrides == {} and "width = 20.0" in ctx.fake_backend.params("run")["text"]
+    # written while the parameter moved: the literal where it is now
+    pane.send({"kind": "set", "name": "width", "value": 7})
+    ctx.run_all()
+    view.set_text("# moved\n" + view.text())
+    ctx.run_cmd("cad.write_parameters", view)
+    assert "# moved\nimport cadquery as cq\n\nwidth = 7.0\n" in view.text()

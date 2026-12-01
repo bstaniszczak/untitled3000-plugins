@@ -126,7 +126,18 @@
       { "id": "cad.toggle_inspector", "title": "CAD: Toggle Inspector Pane", "description": "Show or hide the Inspector pane (a Workplane's stack or a ShapeList, highlighted in 3D)." },
       { "id": "cad.toggle_variables", "title": "CAD: Toggle Variables Pane", "description": "Show or hide the Variables pane (the script's variables after the last run)." },
       { "id": "cad.toggle_console", "title": "CAD: Toggle Console Pane", "description": "Show or hide the Console pane (Python in the namespace of the last run)." },
-      { "id": "cad.toggle_log", "title": "CAD: Toggle Log Pane", "description": "Show or hide the Log pane (the script's output and log, and the Problems of the last run)." }
+      { "id": "cad.toggle_log", "title": "CAD: Toggle Log Pane", "description": "Show or hide the Log pane (the script's output and log, and the Problems of the last run)." },
+      { "id": "cad.toggle_parameters", "title": "CAD: Toggle Parameters Pane", "description": "Show or hide the Parameters pane (the script's module-level constants: change one to run with it, without editing the file)." },
+      {
+        "id": "cad.write_parameters",
+        "title": "CAD: Write Parameters to Code",
+        "description": "Put the values changed in the Parameters pane into the script, replacing their literals (one undo step)."
+      },
+      {
+        "id": "cad.reset_parameters",
+        "title": "CAD: Reset Parameters",
+        "description": "Forget the values changed in the Parameters pane and run with the script's own."
+      }
     ],
     "keymap": [
       { "keys": ["ctrl+alt+r"], "command": "cad.run", "when": "syntax == 'python'" },
@@ -151,14 +162,17 @@
       { "menu": "CAD", "command": "cad.toggle_inspector" },
       { "menu": "CAD", "command": "cad.toggle_variables" },
       { "menu": "CAD", "command": "cad.toggle_console" },
-      { "menu": "CAD", "command": "cad.toggle_log" }
+      { "menu": "CAD", "command": "cad.toggle_log" },
+      { "menu": "CAD", "command": "cad.toggle_parameters" },
+      { "menu": "CAD", "command": "cad.write_parameters" }
     ],
     "panes": [
       { "id": "objects", "title": "CAD Objects", "entry": "web/objects.html", "placement": "right" },
       { "id": "inspector", "title": "CAD Inspector", "entry": "web/inspector.html", "placement": "right" },
       { "id": "variables", "title": "CAD Variables", "entry": "web/variables.html", "placement": "right" },
       { "id": "console", "title": "CAD Console", "entry": "web/console.html", "placement": "bottom" },
-      { "id": "log", "title": "CAD Log", "entry": "web/log.html", "placement": "bottom" }
+      { "id": "log", "title": "CAD Log", "entry": "web/log.html", "placement": "bottom" },
+      { "id": "parameters", "title": "CAD Parameters", "entry": "web/parameters.html", "placement": "right" }
     ],
     "settings": {
       "run_on_save": {
@@ -231,7 +245,7 @@
       },
       "auto_open_panes": {
         "default": ["objects", "log"],
-        "description": "Panes that open by themselves the first time a CAD preview is ever shown (once: afterwards they stay as you leave them; any of \"objects\", \"inspector\", \"variables\", \"console\", \"log\"; [] for none)"
+        "description": "Panes that open by themselves the first time a CAD preview is ever shown (once: afterwards they stay as you leave them; any of \"objects\", \"inspector\", \"variables\", \"console\", \"log\", \"parameters\"; [] for none)"
       },
       "export_stl_binary": {
         "default": true,

@@ -11,7 +11,7 @@ from typing import Any
 MODES = ("shaded", "wireframe", "transparent")
 PROJECTIONS = ("ortho", "perspective")
 CONTROLS = ("orbit", "trackball")
-PANES = ("objects", "inspector", "variables", "console", "log")
+PANES = ("objects", "inspector", "variables", "console", "log", "parameters")
 _COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 

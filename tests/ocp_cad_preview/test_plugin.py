@@ -88,7 +88,7 @@ def test_activate_registers_the_preview_panes_and_commands(ctx: CadContext) -> N
     assert provider["entry"] == "web/viewer.html"
     assert provider["syntaxes"] == ["python"]
     assert (provider["placement"], provider["mode"]) == ("side", "toggle")
-    assert set(ctx.panes) == {"objects", "inspector", "variables", "console", "log"}
+    assert set(ctx.panes) == {"objects", "inspector", "variables", "console", "log", "parameters"}
     assert ctx.pane_args["log"]["entry"] == "web/log.html"
     assert "cad.run" in ctx.commands.registered and "cad.toggle_console" in ctx.commands.registered
     assert ctx.commands.registered["cad.view_iso"].fn.__doc__

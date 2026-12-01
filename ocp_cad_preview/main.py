@@ -55,6 +55,7 @@ from untitled3000.api.backend import (
 )
 
 from . import debugging
+from . import params as cadparams
 from .debugging import DebugCallError
 from .exports import (
     FORMATS,
@@ -69,6 +70,7 @@ from .exports import (
     write_file,
 )
 from .model import RunState, log_line
+from .params import Param, apply_overrides, clean_overrides, coerce, find_parameters
 from .scripts import (
     CAD_CONTENT,
     TEMPLATES,
@@ -100,6 +102,7 @@ PANE_TITLES = {
     "variables": "CAD Variables",
     "console": "CAD Console",
     "log": "CAD Log",
+    "parameters": "CAD Parameters",
 }
 REQUEST_TIMEOUT_S = 60.0
 CONSOLE_TIMEOUT_S = 120.0
@@ -161,6 +164,8 @@ class Tab:
     watched: tuple[str, ...] = ()
     problems: list[api.View | str] = field(default_factory=list)  # where diagnostics are
     debug: DebugRun | None = None  # CAD: Debug Script, while its session lives
+    params: list[Param] = field(default_factory=list)  # the script's (CAD Parameters)
+    overrides: dict[str, Any] = field(default_factory=dict)  # their values for the runs
 
     @property
     def title(self) -> str:
@@ -255,6 +260,8 @@ class CadPreview:
             "cad.inspect_at_caret": self.cmd_inspect_at_caret,
             "cad.clear": self.cmd_clear,
             "cad.new_script": self.cmd_new_script,
+            "cad.write_parameters": self.cmd_write_parameters,
+            "cad.reset_parameters": self.cmd_reset_parameters,
         }
         for cid in VIEW_ACTIONS:
             commands[cid] = self._view_command(cid)
@@ -419,6 +426,8 @@ class CadPreview:
                 pane, {"kind": "log", "title": title, "reset": True, "lines": list(state.log)}
             )
             self.post_pane(pane, {"kind": "problems", "problems": state.problems()})
+        elif pane == "parameters":
+            self.post_pane(pane, self.parameters_message(tab))
         elif pane in ("console", "inspector"):
             self.post_pane(
                 pane,
@@ -578,10 +587,20 @@ class CadPreview:
         tab.running, tab.rerun = True, False
         tab.run_text, tab.run_file, tab.run_started = text, file, time.monotonic()
         tab.state.begin()
+        # the CAD Parameters pane's values: the literals replaced in the text that runs
+        tab.params = find_parameters(text)
+        tab.overrides = clean_overrides(tab.params, tab.overrides)
+        changed = ""
+        if tab.overrides:
+            text = apply_overrides(text, tab.params, tab.overrides)
+            values = ", ".join(f"{k}={cadparams.code(v)}" for k, v in tab.overrides.items())
+            changed = f" with {values}"
         self.ctx.set_context(RUNNING_KEY, True, view=view)
         self.post_page(tab, tab.state.page_status(f"Running {tab.title}…"))
-        self.log(tab, "info", f"Run {tab.title} ({library})")
+        self.log(tab, "info", f"Run {tab.title} ({library}){changed}")
         self.focus_tab(tab)
+        if tab is self.current:
+            self.snapshot("parameters")
         backend = self.backend(tab)
 
         def progress(value: Any) -> None:
@@ -751,7 +770,7 @@ class CadPreview:
     def refresh_panes(self, tab: Tab) -> None:
         if tab is not self.current:
             return
-        for pane in ("objects", "variables", "console", "inspector"):
+        for pane in ("objects", "variables", "console", "inspector", "parameters"):
             self.snapshot(pane)
         self.post_pane("log", {"kind": "problems", "problems": tab.state.problems()})
 
@@ -1616,6 +1635,93 @@ class CadPreview:
             frames(frames=[], error=self.describe_error(e))
 
         self.query(tab, "inspect", {"run": tab.state.run, "variable": variable}, done, failed)
+
+    # -- Parameters -------------------------------------------------------------------------------
+    def parameters_message(self, tab: Tab | None) -> dict[str, Any]:
+        params = tab.params if tab is not None else []
+        overrides = tab.overrides if tab is not None else {}
+        return {
+            "kind": "parameters",
+            "title": tab.title if tab is not None else "",
+            "params": [
+                p.message(overrides.get(p.name), overridden=p.name in overrides) for p in params
+            ],
+            "changed": len(overrides),
+            "debugging": tab is not None and tab.debug is not None,
+        }
+
+    def on_parameters_message(self, tab: Tab, msg: dict[str, Any]) -> None:
+        kind = msg.get("kind")
+        name = msg.get("name") if isinstance(msg.get("name"), str) else None
+        if kind == "set" and name is not None:
+            param = next((p for p in tab.params if p.name == name), None)
+            if param is None:
+                return
+            value = coerce(param.kind, msg.get("value"))
+            if value is None:
+                need = {"int": "an integer", "float": "a number", "bool": "true or false"}
+                self.status(f"CAD: {name} needs {need.get(param.kind, 'a string')}")
+                self.snapshot("parameters")
+                return
+            if value == param.value and type(value) is type(param.value):
+                tab.overrides.pop(name, None)
+            else:
+                tab.overrides[name] = value
+            self.parameters_changed(tab)
+        elif kind == "reset":
+            if name is None:
+                tab.overrides.clear()
+            else:
+                tab.overrides.pop(name, None)
+            self.parameters_changed(tab)
+        elif kind == "write":
+            self.write_parameters(tab)
+
+    def parameters_changed(self, tab: Tab) -> None:
+        """Run with the pane's values (not while debugging: the debugger runs the file)."""
+        self.snapshot("parameters")
+        if tab.debug is not None:
+            self.status("CAD: the debugger runs the file as saved; parameters apply to runs")
+            return
+        self.run(tab, force=True)
+
+    def cmd_write_parameters(self, c: api.CommandContext) -> None:
+        """Write the values set in the CAD Parameters pane into the script (one undo step)."""
+        tab = self.tab_of(c)
+        if tab is not None:
+            self.write_parameters(tab)
+
+    def cmd_reset_parameters(self, c: api.CommandContext) -> None:
+        """Forget the values set in the CAD Parameters pane: run with the script's own."""
+        tab = self.tab_of(c)
+        if tab is not None and tab.overrides:
+            tab.overrides.clear()
+            self.parameters_changed(tab)
+
+    def write_parameters(self, tab: Tab) -> None:
+        """The pane's values replace the literals in the tab's text — as it is now (one undo
+        step); written ones are no longer overrides."""
+        view = tab.view
+        if not view.is_alive or not tab.overrides:
+            self.status("CAD: no parameter was changed in the CAD Parameters pane")
+            return
+        params = find_parameters(view.text())
+        values = {n: v for n, v in tab.overrides.items() if any(p.name == n for p in params)}
+        changes = cadparams.edits(params, clean_overrides(params, values))
+        if changes:
+            with view.edit():
+                for begin, end, source in changes:
+                    view.replace(api.Region(begin, end), source)
+        for name in values:
+            tab.overrides.pop(name, None)
+        tab.params = find_parameters(view.text())
+        missing = sorted(set(tab.overrides))
+        text = f"wrote {len(values)} parameter{'s' if len(values) != 1 else ''} to the code"
+        if missing:
+            text += f" ({', '.join(missing)}: not in the script any more)"
+        self.status(f"CAD: {text}")
+        self.log(tab, "info", text[:1].upper() + text[1:])
+        self.snapshot("parameters")
 
     # -- Log --------------------------------------------------------------------------------------
     def on_log_message(self, tab: Tab, msg: dict[str, Any]) -> None:

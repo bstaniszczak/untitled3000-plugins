@@ -21,6 +21,10 @@ All notable changes to this plugin are documented here. The format follows
 - Autoreload: the script runs again when another program changes it or a module of the
   project that the last run imported (settings `autoreload`, `watch_imports`, both on).
   The backend's run result reports those modules (`imports`).
+- The CAD Parameters pane (`cad.toggle_parameters`): the script's literal module-level
+  constants; a changed value runs the script with it without editing the file,
+  *CAD: Write Parameters to Code* (`cad.write_parameters`) puts the values into the script
+  in one undo step, *CAD: Reset Parameters* (`cad.reset_parameters`) forgets them.
 - Settings `autoreload`, `watch_imports`, `export_stl_binary`.
 
 - The backend (in the project's Python 3.11–3.14 with CadQuery or build123d): runs a script
