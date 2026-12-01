@@ -116,6 +116,12 @@ class FakeSurface(api.WebSurface):
     def visible(self) -> bool:
         return self.shown
 
+    def on_blob(self, handler: Callable[[str, bytes], None]) -> api.Disposable:
+        return api.Disposable()
+
+    def on_visible(self, handler: Callable[[bool], None]) -> api.Disposable:
+        return api.Disposable()
+
     def kinds(self) -> list[str]:
         return [str(m.get("kind")) for m in self.posted if isinstance(m, dict)]
 
@@ -185,6 +191,57 @@ class FakeToolbar(api.TabToolbar):
         return next(i for i in self.items if i.id == item_id)
 
 
+class FakePreviewProvider(api.PreviewProvider):
+    """The layout of an ``always`` / ``toggle`` preview per tab (API 1.3): expanded until
+    hidden; ``show`` / ``hide`` tell the tab's session (``layout_changed``)."""
+
+    def __init__(self, pid: str, mode: api.PreviewMode) -> None:
+        self._id = pid
+        self.mode: api.PreviewMode = mode
+        self.collapsed: dict[int, bool] = {}
+        self.sessions: dict[int, Any] = {}
+        self.calls: list[tuple[str, int]] = []
+        self.foreign: set[int] = set()  # tabs that show another provider's preview
+
+    @property
+    def id(self) -> str:
+        return self._id
+
+    def state(self, view: api.View) -> api.PreviewLayoutState | None:
+        if view.id in self.foreign:
+            return None
+        collapsed = self.collapsed.get(view.id, False)
+        return api.PreviewLayoutState(
+            provider=self._id,
+            mode=self.mode,
+            layout="split",
+            shown="preview",
+            collapsed=collapsed,
+            editor_visible=True,
+            preview_visible=not collapsed,
+        )
+
+    def _set(self, view: api.View, collapsed: bool, call: str) -> bool:
+        if view.id in self.foreign:
+            return False
+        self.calls.append((call, view.id))
+        changed = self.collapsed.get(view.id, False) != collapsed
+        self.collapsed[view.id] = collapsed
+        session = self.sessions.get(view.id)
+        if changed and session is not None:
+            (session.hidden if collapsed else session.shown)()
+            state = self.state(view)
+            assert state is not None
+            session.layout_changed(state)
+        return True
+
+    def show(self, view: api.View, *, layout: api.PreviewLayout | None = None) -> bool:
+        return self._set(view, False, "show")
+
+    def hide(self, view: api.View) -> bool:
+        return self._set(view, True, "hide")
+
+
 class FakeBackend(api.Backend):
     """The real handlers, in this process (requests run one at a time)."""
 
@@ -241,6 +298,12 @@ class FakeBackend(api.Backend):
         self.handlers.sessions.close_all()
         for fn in self.state_handlers:
             fn("stopped")
+
+    def local_path(self, remote: str) -> Path | None:
+        return Path(remote)
+
+    def remote_path(self, local: Path | str) -> str | None:
+        return str(local)
 
     def methods(self) -> list[str]:
         return [m for m, _ in self.requests]
@@ -309,6 +372,7 @@ class SqlContext(FakeContext):
         self._secrets = FakeSecrets()
         self.fake_backend = FakeBackend()
         self.providers: dict[str, dict[str, Any]] = {}
+        self.preview_providers: dict[str, FakePreviewProvider] = {}
         self.toolbar: FakeToolbar | None = None
         self.hovers: list[Callable[..., Any]] = []
         self.context: dict[tuple[str, int | None], Any] = {}
@@ -327,9 +391,11 @@ class SqlContext(FakeContext):
     def secrets(self) -> FakeSecrets:
         return self._secrets
 
-    def preview_provider(self, provider_id: str, **kwargs: Any) -> api.Disposable:
+    def preview_provider(self, provider_id: str, **kwargs: Any) -> api.PreviewProvider:
         self.providers[provider_id] = kwargs
-        return api.Disposable()
+        provider = FakePreviewProvider(f"sql_client.{provider_id}", kwargs.get("mode", "toggle"))
+        self.preview_providers[provider_id] = provider
+        return provider
 
     def tab_toolbar(self, toolbar_id: str, **kwargs: Any) -> api.TabToolbar:
         self.toolbar = FakeToolbar(kwargs["items"])
