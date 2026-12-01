@@ -6,6 +6,8 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-01
+
 The first version. Needs Untitled 3000 0.4.0 (plugin API 1.2).
 
 ### Added
@@ -53,3 +55,5 @@ The first version. Needs Untitled 3000 0.4.0 (plugin API 1.2).
   module is set up in a fresh process.
 - Paths of a backend in WSL map through the distribution's share; in Docker, files in the
   project folder map by themselves, others through `django_map.path_mappings`.
+
+[0.1.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/django_map/v0.1.0
