@@ -126,10 +126,80 @@ def test_plan_c_and_cpp(tmp_path: Path) -> None:
     p = tc.plan("cpp", src, tc.Options(cxx="g++"), which={"g++": "/usr/bin/g++"})
     assert isinstance(p, tc.Plan) and p.argv[:3] == ["/usr/bin/g++", "-x", "c++"]
     assert tc.plan("c", src, tc.Options(), which={}) == "no C compiler found (setting asm_view.cc)"
-    entry = ("/opt/esp/xtensa-esp32-elf-gcc", ["-DX=1", "-I/inc"])
-    p = tc.plan("c", src, tc.Options(intel=True), which=WHICH, db_entry=entry)
-    assert isinstance(p, tc.Plan) and p.argv[0] == "/opt/esp/xtensa-esp32-elf-gcc"
+    gcc = "/opt/esp/bin/xtensa-esp32-elf-gcc"
+    entry = tc.DbEntry(gcc, tmp_path, ["-DX=1", "-I", "/inc"])
+    # the database's compiler runs only when PATH resolves its name to the same file
+    which = {**WHICH, "xtensa-esp32-elf-gcc": gcc}
+    p = tc.plan("c", src, tc.Options(intel=True), which=which, db_entry=entry)
+    assert isinstance(p, tc.Plan) and p.argv[0] == gcc and not p.hint
     assert "-DX=1" in p.argv and "-masm=intel" not in p.argv  # not an x86 target
+    p = tc.plan("c", src, tc.Options(), which=WHICH, db_entry=entry)  # not on PATH
+    assert isinstance(p, tc.Plan) and p.argv[0] == "/usr/bin/clang" and "-DX=1" in p.argv
+    assert "xtensa-esp32-elf-gcc, which is not run" in p.hint and "asm_view.cc" in p.hint
+    # the user's setting wins over the database; a missing one is reported, not skipped
+    p = tc.plan("c", src, tc.Options(cc="gcc"), which=which, db_entry=entry)
+    assert isinstance(p, tc.Plan) and p.argv[0] == "/usr/bin/gcc"
+    assert tc.plan("c", src, tc.Options(cc="tcc"), which=WHICH) == (
+        "tcc not found (setting asm_view.cc)"
+    )
+
+
+def test_trusted_compiler(tmp_path: Path) -> None:
+    real = tmp_path / "bin" / "arm-none-eabi-gcc"
+    real.parent.mkdir()
+    real.write_text("")
+    link = tmp_path / "toolchain" / "arm-none-eabi-gcc"
+    link.parent.mkdir()
+    try:
+        link.symlink_to(real)
+    except OSError:  # Windows without the right to make links
+        link = real
+    which = {"arm-none-eabi-gcc": str(real), "gcc": "/usr/bin/gcc", "cc": "/usr/bin/cc"}
+
+    def trusted(compiler: str) -> str | None:
+        return tc.trusted_compiler(tc.DbEntry(compiler, tmp_path, []), which)
+
+    assert trusted(str(real)) == str(real)
+    assert trusted(str(link)) == str(real)  # the same file through a link
+    assert trusted("arm-none-eabi-gcc") == str(real)  # a bare name: PATH decides
+    assert trusted("toolchain/arm-none-eabi-gcc") == str(real)  # relative to "directory"
+    assert trusted("./evil.sh") is None and trusted("/abs/evil") is None  # not a compiler
+    assert trusted("/tmp/repo/gcc") is None  # a compiler name, but not the one on PATH
+    assert trusted("./gcc") is None
+    assert trusted("xtensa-esp32-elf-gcc") is None  # not on PATH
+    assert tc.compiler_name("C:\\esp\\bin\\Xtensa-ESP32-elf-GCC.EXE") == "Xtensa-ESP32-elf-GCC"
+    known = ("gcc", "g++", "cc", "c++", "clang", "clang++", "gcc-13", "clang++-17.0",
+             "xtensa-esp32-elf-gcc", "arm-none-eabi-g++", "x86_64-w64-mingw32-gcc")  # fmt: skip
+    for name in known:
+        assert tc.KNOWN_COMPILER.match(name), name
+    for name in ("evil.sh", "sh", "python3", "cl", "gcc-ar", "clang-tidy", "ccache"):
+        assert not tc.KNOWN_COMPILER.match(name), name
+
+
+def test_flags_allow_list(tmp_path: Path) -> None:
+    args = [
+        "-Iinc", "-I", "/abs", "-isystem", "sys", "-iquote", "q", "-isystem/s2", "-DA=1", "-D",
+        "B", "-UC", "-std=c++20", "-target", "armv7-none-eabi", "--target=riscv32",
+        "-mcpu=esp32", "-mlongcalls", "-fno-exceptions", "-fvisibility=hidden",
+        "-fno-builtin-memcpy", "--sysroot=sr",
+        # dropped: output / mode / debug / optimisation / warnings / the file
+        "-o", "a.o", "-c", "-S", "-E", "-g", "-O3", "-Wall", "-MD", "-MF", "a.d", "../a.c",
+        # dropped: code loading and file writing
+        "-fplugin=/x/evil.so", "-fplugin-arg-evil-x=1", "-Xclang", "-load", "-Xclang", "e.so",
+        "-wrapper", "/bin/sh", "-B/evil", "-B", "/evil", "-specs=evil.specs", "@args.rsp",
+        "-Xpreprocessor", "-x", "-Xassembler", "--defsym", "-save-temps", "-save-temps=obj",
+        "-fdump-tree-all", "-fdump-rtl-expand", "-mllvm", "-info-output-file=/x",
+        "-include", "evil.h", "-fprofile-generate", "-flto", "-ftime-trace", "--gcc-toolchain=/x",
+    ]  # fmt: skip
+    # tmp_path / "/abs": "/abs" on POSIX, the drive's \\abs on Windows (not absolute there)
+    assert tc.safe_flags(args, tmp_path) == [
+        "-I", str(tmp_path / "inc"), "-I", str(tmp_path / "/abs"), "-isystem",
+        str(tmp_path / "sys"), "-iquote", str(tmp_path / "q"), "-isystem", str(tmp_path / "/s2"),
+        "-DA=1", "-D", "B", "-UC",
+        "-std=c++20", "-target", "armv7-none-eabi", "--target=riscv32", "-mcpu=esp32",
+        "-mlongcalls", "-fno-exceptions", "-fvisibility=hidden", "-fno-builtin-memcpy",
+        f"--sysroot={tmp_path / 'sr'}",
+    ]  # fmt: skip
 
 
 def test_plan_rust_and_go(tmp_path: Path) -> None:
@@ -158,9 +228,11 @@ def test_compile_commands(tmp_path: Path) -> None:
         {"directory": str(tmp_path), "file": "other.c", "arguments": ["cc", "other.c"]},
     ]))  # fmt: skip
     assert tc.find_compile_commands(src, tmp_path) == db
-    compiler, flags = tc.entry_for(db, src)  # type: ignore[misc]
-    assert compiler == "/usr/bin/cc"
-    assert flags == ["-DDEBUG", f"-I{tmp_path / 'build' / 'inc'}", "-isystem", "/sys"]
+    entry = tc.entry_for(db, src)
+    assert entry is not None and entry.compiler == "/usr/bin/cc"
+    assert entry.directory == tmp_path / "build"
+    build = tmp_path / "build"
+    assert entry.flags == ["-DDEBUG", "-I", str(build / "inc"), "-isystem", str(build / "/sys")]
     assert tc.entry_for(db, tmp_path / "nope.c") is None
     assert tc.find_compile_commands(tmp_path / "x" / "y.c", tmp_path / "x") is None
 

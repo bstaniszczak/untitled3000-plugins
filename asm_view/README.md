@@ -46,9 +46,52 @@ when several previews apply).
 
 | | Compiler | Notes |
 |---|---|---|
-| C / C++ | the compiler of the nearest `compile_commands.json` entry for the file, else `clang` / `gcc` / `cc` (`clang++` / `g++` / `c++`) | the entry's include paths, defines, standard and target are used — a cross compiler (ESP-IDF's `xtensa-esp32-elf-gcc`, `arm-none-eabi-gcc`) shows its target's assembly. The source goes in on stdin with the file's folder on the include path |
+| C / C++ | `asm_view.cc` / `asm_view.cxx` from your user settings, else the compiler of the nearest `compile_commands.json` entry when it passes the check below, else `clang` / `gcc` / `cc` (`clang++` / `g++` / `c++`) from PATH | flags from `compile_commands.json` (see below); the source goes in on stdin with the file's folder on the include path |
 | Rust | `rustc --crate-type lib --emit asm` | a single file, no Cargo dependencies; code that is neither `pub` nor used is optimised away |
 | Go | `go build -gcflags=-S` (`-N -l` at `-O0`) | a single file, the standard library only; Go's own (Plan 9) syntax |
+
+### C / C++: which compiler runs, and `compile_commands.json`
+
+The pane compiles as soon as a file is shown, and a project folder can come from anywhere
+(a cloned repository), so a project never chooses the program that runs:
+
+- **The compiler** is `asm_view.cc` (C) / `asm_view.cxx` (C++) from your **user settings**
+  when set. Otherwise the compiler the `compile_commands.json` entry names is used only when
+  its file name is a known compiler — `gcc`, `g++`, `cc`, `c++`, `clang`, `clang++`, with an
+  optional target prefix (`arm-none-eabi-`, `xtensa-esp32-elf-`) and version
+  (`gcc-13`, `clang++-17`) — **and** that name on your PATH is the very same file. Anything
+  else (`./build.sh`, a compiler inside the repository, one not on PATH) is not run:
+  `clang` / `gcc` / `cc` from PATH is used instead, and a failed compile says so.
+- **`compile_commands.json` contributes flags only**, from an allow-list: include paths
+  (`-I`, `-isystem`, `-iquote`, `-idirafter`, `-isysroot`, `--sysroot`), defines (`-D`,
+  `-U`), the standard (`-std=`), the target (`-target`, `--target=`), `-m…` and a set of
+  `-f…` that change code generation (`-fno-exceptions`, `-fPIC`, `-fvisibility=…` …).
+  Everything else is dropped — among others plugins (`-fplugin=`, `-Xclang -load`),
+  `-B`, `-specs=`, `-wrapper`, response files (`@file`), `-Xpreprocessor` /
+  `-Xassembler`, and flags that write files (`-save-temps`, `-fdump-*`, `-o`, `-MF`).
+- **Cross compilers** (ESP-IDF's `xtensa-esp32-elf-gcc`, `arm-none-eabi-gcc`): put the
+  toolchain on PATH (ESP-IDF's `export` script does) and the database's compiler is used,
+  or name it in your user settings:
+
+  ```json
+  { "asm_view.cc": "/opt/esp/tools/xtensa-esp-elf/bin/xtensa-esp32-elf-gcc" }
+  ```
+
+  Either way the target's flags come from the database, and the pane shows the target's
+  assembly.
+- `asm_view.cc`, `cxx`, `cflags`, `rustc` and `go` are read from your user settings only:
+  the same settings in a project's `.untitled/project.json` are ignored (the status bar
+  says so once).
+
+### Compiling
+
+- One compile runs per tab: typing on starts a new one and stops the old one (its
+  processes are killed), as does closing the tab. A compile has 60 s.
+- At most 8 MB of the compiler's output is read; a longer listing is cut there (the pane's
+  label says so) and the compiler is stopped.
+- Go builds are heavier, so a Go tab compiles 1.5 s later after typing than other tabs
+  (saving the file, or changing the level, compiles at once); cgo is off
+  (`CGO_ENABLED=0`), so a file with `import "C"` does not build.
 
 Errors: C and C++ files have clangd for them, so they only appear in the pane; for Rust and
 Go files they are also diagnostics (squiggles, Problems pane).
@@ -67,19 +110,21 @@ Go files they are also diagnostics (squiggles, Problems pane).
 |---|---|---|
 | `asm_view.default_opt` | `"-O2"` | The optimisation level a tab starts with |
 | `asm_view.intel_syntax` | `true` | x86: Intel syntax instead of AT&T |
-| `asm_view.cc` | `""` | The C compiler (empty: compile_commands.json's, else clang, gcc, cc) |
-| `asm_view.cxx` | `""` | The C++ compiler (empty: compile_commands.json's, else clang++, g++, c++) |
-| `asm_view.cflags` | `[]` | More C / C++ flags, e.g. `["-std=c++20", "-march=native"]` |
-| `asm_view.use_compile_commands` | `true` | Use the nearest `compile_commands.json` (its folder, the folders above up to the project, and their `build/`) |
-| `asm_view.rustc` | `"rustc"` | The Rust compiler |
+| `asm_view.cc` | `""` | The C compiler, user settings only (empty: compile_commands.json's when it passes the check above, else clang, gcc, cc) |
+| `asm_view.cxx` | `""` | The C++ compiler, user settings only (empty: as for `cc`, else clang++, g++, c++) |
+| `asm_view.cflags` | `[]` | More C / C++ flags, user settings only, e.g. `["-std=c++20", "-march=native"]` |
+| `asm_view.use_compile_commands` | `true` | Take the flags of the nearest `compile_commands.json` (its folder, the folders above up to the project, and their `build/`) |
+| `asm_view.rustc` | `"rustc"` | The Rust compiler, user settings only |
 | `asm_view.rust_edition` | `"2021"` | The Rust edition |
-| `asm_view.go` | `"go"` | The Go tool |
+| `asm_view.go` | `"go"` | The Go tool, user settings only |
 | `asm_view.demangle` | `true` | Demangle C++ / Rust names with c++filt / rustfilt |
 
 ## How it works
 
 `toolchains.py` builds the command and parses the output (pure functions, tested on
-captured gcc, clang and Go listings); `runner.py` runs it in a temporary folder;
+captured gcc, clang and Go listings) and checks the `compile_commands.json` entry;
+`runner.py` runs it in a temporary folder, reading its output up to the cap, and stops it
+when a newer compile of the tab starts;
 `main.py` is a preview provider (`ctx.preview_provider`) whose session compiles on
 `text_changed` / `saved` / `shown` and follows `caret_moved`. Only `untitled3000.api` and
 the standard library are imported.

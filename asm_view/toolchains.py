@@ -4,8 +4,10 @@ Pure functions: :func:`plan` builds the command (and how the source reaches it),
 parsers turn the compiler's output into :class:`Row` s that know their source line, and
 :func:`parse_errors` reads the compiler's messages about the file.
 
-* C / C++: ``clang`` / ``gcc`` (or the compiler of the file's ``compile_commands.json``
-  entry, e.g. ``xtensa-esp32-elf-gcc``) with ``-S -g -o -``, the source on stdin. Lines come
+* C / C++: the compiler of the user's settings, else the compiler of the file's
+  ``compile_commands.json`` entry when it is a known compiler found on PATH (e.g.
+  ``xtensa-esp32-elf-gcc``), else ``clang`` / ``gcc``; with ``-S -g -o -``, the source on
+  stdin, and only an allow-list of the entry's flags. Lines come
   from the ``.loc`` directives; only text sections are kept, without the directives and
   the assembler's own labels.
 * Rust: ``rustc --crate-type lib --emit asm`` on a copy of the file (``pub`` / used items
@@ -56,13 +58,14 @@ class Plan:
     label: str = ""  # shown in the pane: "clang -O2", "rustc opt-level=2" …
     intel: bool = False  # the Intel / AT&T choice applies (an x86 target)
     output_on_stderr: bool = False  # Go prints the listing on stderr
+    hint: str = ""  # added to a failed compile's message
 
 
 @dataclass
 class Options:
     opt: str = "-O2"
     intel: bool = True  # x86 Intel syntax (C / C++ / Rust)
-    cc: str = ""  # "": the compile_commands.json entry's, else clang, gcc, cc
+    cc: str = ""  # "": the compile_commands.json entry's when trusted, else clang, gcc, cc
     cxx: str = ""
     rustc: str = "rustc"
     go: str = "go"
@@ -90,13 +93,130 @@ def find_compile_commands(source: Path, root: Path | None) -> Path | None:
         d = d.parent
 
 
-DROP_WITH_ARG = {"-o", "-MF", "-MT", "-MQ", "-Xclang"}
-DROP = re.compile(r"^(-c|-S|-E|-M[DMG]?|-MMD|-MP|-g.*|-O.*|-W[a-z]*,.*|-fdiagnostics-color.*)$")
+# -- compile_commands.json -------------------------------------------------------------------
+# The database belongs to the project folder, which may come from anywhere (a cloned repo), and
+# the pane compiles as soon as a file is shown. So its compiler (``arguments[0]``) is run only
+# when it is a known compiler that PATH resolves to the very same file (:func:`trusted_compiler`),
+# and only an allow-list of its flags is kept: include paths, defines, the standard, the target
+# and the flags that change code generation — nothing that loads code (``-fplugin=``, ``-Xclang
+# -load``, ``-B``, ``-specs=``, ``-wrapper``, ``@file``) or writes files (``-save-temps``,
+# ``-fdump-*``, ``-o``, ``-MF``).
+KNOWN_COMPILER = re.compile(
+    r"^(?:[a-z0-9_.]+(?:-[a-z0-9_.]+)*-)?"  # a target prefix: arm-none-eabi-, xtensa-esp32-elf-
+    r"(?:gcc|g\+\+|cc|c\+\+|clang|clang\+\+)"
+    r"(?:-\d+(?:\.\d+)*)?$",  # a version: gcc-13, clang++-17
+    re.IGNORECASE,
+)
+_PATH_FLAGS = ("-I", "-isystem", "-iquote", "-idirafter", "-isysroot")  # with a folder
+_VALUE_FLAGS = ("-D", "-U", "-target")  # with a value (joined, -D/-U, or the next argument)
+_SAFE_EXACT = {"-ansi", "-nostdinc", "-nostdinc++", "-nostdlibinc", "-pthread"}
+_SAFE_PREFIX = ("-std=", "--target=", "--std=")
+_F_NAMES = {
+    "exceptions", "cxx-exceptions", "rtti", "pic", "PIC", "pie", "PIE", "common", "short-enums",
+    "short-wchar", "signed-char", "unsigned-char", "strict-aliasing", "function-sections",
+    "data-sections", "builtin", "freestanding", "hosted", "omit-frame-pointer",
+    "threadsafe-statics", "wrapv", "trapv", "delete-null-pointer-checks", "fast-math",
+    "math-errno", "finite-math-only", "signed-zeros", "trapping-math", "strict-overflow",
+    "strict-volatile-bitfields", "jump-tables", "plt", "ms-extensions",
+    "asynchronous-unwind-tables", "unwind-tables", "inline", "inline-functions",
+    "inline-small-functions", "shrink-wrap",
+    "semantic-interposition", "permissive", "char8_t", "coroutines", "concepts", "stack-protector",
+    "stack-protector-strong", "stack-protector-all", "zero-initialized-in-bss", "tree-vectorize",
+    "vectorize", "slp-vectorize", "unroll-loops", "merge-constants", "sized-deallocation",
+    "aligned-new", "gnu89-inline", "gnu-keywords", "operator-names", "visibility-inlines-hidden",
+    "use-cxa-atexit", "elide-constructors", "lax-vector-conversions", "single-precision-constant",
+    "short-double", "pack-struct", "dollars-in-identifiers", "access-control",
+}  # fmt: skip
+_F_VALUES = {
+    "visibility", "cf-protection", "pack-struct", "align-functions", "align-loops",
+    "align-jumps", "align-labels", "template-depth", "constexpr-depth", "constexpr-steps",
+    "fp-contract", "max-type-align", "wchar-type", "abi-version", "sanitize", "no-sanitize",
+    "trivial-auto-var-init", "zero-call-used-regs", "stack-protector-guard",
+}  # fmt: skip
+_F_FLAG = re.compile(r"^-f(?:no-)?(?P<name>[A-Za-z0-9_+-]+?)(?:=(?P<value>.*))?$")
+_M_UNSAFE = {"-mllvm"}  # passes options to LLVM (some of which write files)
 
 
-def entry_for(db: Path, source: Path) -> tuple[str, list[str]] | None:
-    """The compiler and the flags (include paths, defines, standard, target …) the
-    compilation database gives ``source``; None when it has no entry for it."""
+@dataclass(frozen=True)
+class DbEntry:
+    """A ``compile_commands.json`` entry: the compiler it names (never run as such, see
+    :func:`trusted_compiler`), its folder, and the flags kept by the allow-list."""
+
+    compiler: str
+    directory: Path
+    flags: list[str]
+
+
+def safe_flags(args: list[str], directory: Path) -> list[str]:
+    """The flags of ``args`` (without the compiler) that are known to be safe: include
+    paths (relative ones made absolute against ``directory``), defines, the standard, the
+    target, ``-m…`` and a set of ``-f…`` that change code generation. Everything else —
+    ``-o`` / ``-c`` / ``-S``, the source file, warnings, response files, plugins — is
+    dropped."""
+    out: list[str] = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        i += 1
+        if not a.startswith("-"):
+            continue  # the source file, an object file, @response-file …
+        path_flag = next((f for f in _PATH_FLAGS if a.startswith(f)), None)
+        if path_flag is not None:
+            value = a[len(path_flag) :]
+            if not value:
+                if i >= len(args):
+                    break
+                value = args[i]
+                i += 1
+            if not value or value.startswith("-"):
+                continue
+            p = Path(value)
+            out += [path_flag, str(p if p.is_absolute() else directory / p)]
+            continue
+        if a.startswith("--sysroot"):
+            value = a[len("--sysroot=") :] if a.startswith("--sysroot=") else ""
+            if a == "--sysroot":
+                if i >= len(args):
+                    break
+                value = args[i]
+                i += 1
+            if value:
+                p = Path(value)
+                out.append("--sysroot=" + str(p if p.is_absolute() else directory / p))
+            continue
+        value_flag = next(
+            (f for f in _VALUE_FLAGS if a == f or (f != "-target" and a.startswith(f))), None
+        )
+        if value_flag is not None:
+            if a == value_flag:
+                if i >= len(args):
+                    break
+                out += [a, args[i]]
+                i += 1
+            else:
+                out.append(a)
+            continue
+        if a in _SAFE_EXACT or a.startswith(_SAFE_PREFIX):
+            out.append(a)
+            continue
+        if a.startswith("-m") and len(a) > 2 and a not in _M_UNSAFE:
+            out.append(a)
+            continue
+        m = _F_FLAG.match(a)
+        if m is not None:
+            name, val = m.group("name"), m.group("value")
+            if val is None:  # -fno-builtin-memcpy too
+                ok = name in _F_NAMES or name.startswith("builtin-")
+            else:
+                ok = name in _F_VALUES
+            if ok:
+                out.append(a)
+    return out
+
+
+def entry_for(db: Path, source: Path) -> DbEntry | None:
+    """The compiler, folder and safe flags (:func:`safe_flags`) the compilation database
+    gives ``source``; None when it has no entry for it."""
     try:
         entries = json.loads(db.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -118,21 +238,48 @@ def entry_for(db: Path, source: Path) -> tuple[str, list[str]] | None:
                 return None
         if not args:
             return None
-        flags: list[str] = []
-        it = iter(args[1:])
-        for a in it:
-            if a in DROP_WITH_ARG:
-                next(it, None)
-                continue
-            if DROP.match(a) or os.path.normcase(a) in (want, os.path.normcase(str(e.get("file")))):
-                continue
-            if a.startswith(("-I", "-isystem", "-iquote")) and len(a) > 2 and a[2:3] != "s":
-                p = Path(a[2:])
-                if not p.is_absolute():
-                    a = "-I" + str(directory / p)
-            flags.append(a)
-        return str(args[0]), flags
+        args = [str(a) for a in args]
+        return DbEntry(args[0], directory, safe_flags(args[1:], directory))
     return None
+
+
+def compiler_name(program: str) -> str:
+    """The base name of ``program`` without a Windows ``.exe`` (either slash)."""
+    base = re.split(r"[\\/]", program)[-1]
+    return base[:-4] if base.lower().endswith(".exe") else base
+
+
+def db_compiler_lookup(entry: DbEntry | None) -> str | None:
+    """The name to look up on PATH for :func:`trusted_compiler` (None: not a known compiler)."""
+    if entry is None:
+        return None
+    name = compiler_name(entry.compiler)
+    return name if KNOWN_COMPILER.match(name) else None
+
+
+def trusted_compiler(entry: DbEntry, which: Mapping[str, str | None]) -> str | None:
+    """The database's compiler when it may be run: its base name is a known compiler
+    (``gcc``, ``clang++``, ``arm-none-eabi-gcc``, ``xtensa-esp32-elf-gcc``, ``gcc-13`` …) and
+    PATH (``which``) resolves that name to the same file the entry names. Else None."""
+    name = db_compiler_lookup(entry)
+    if name is None:
+        return None
+    on_path = which.get(name)
+    if not on_path:
+        return None
+    named = entry.compiler
+    if not re.search(r"[\\/]", named):
+        return on_path  # a bare name: PATH decides
+    p = Path(named)
+    p = p if p.is_absolute() else entry.directory / p
+
+    def real(x: str | Path) -> str:
+        return os.path.normcase(os.path.realpath(x))
+
+    candidates = {real(p)}
+    if os.name == "nt" and not p.suffix:
+        candidates.add(real(str(p) + ".exe"))
+    return on_path if real(on_path) in candidates else None
 
 
 def plan(
@@ -141,22 +288,36 @@ def plan(
     opts: Options,
     *,
     which: Mapping[str, str | None],
-    db_entry: tuple[str, list[str]] | None = None,
+    db_entry: DbEntry | None = None,
 ) -> Plan | str:
     """The command for ``lang``, or a message when no compiler is found. ``which`` maps
-    program names to their full path (``shutil.which`` results) for the auto choices."""
+    program names to their full path (``shutil.which`` results) for the auto choices; for a
+    ``db_entry`` it also holds its compiler's base name (see :func:`trusted_compiler`)."""
     opt = opts.opt if opts.opt in OPT_LEVELS else "-O2"
     folder = str(source.parent) if source is not None else None
     if lang in ("c", "cpp"):
         names = (
             (opts.cc, "clang", "gcc", "cc") if lang == "c" else (opts.cxx, "clang++", "g++", "c++")
         )
-        compiler = db_entry[0] if db_entry and not names[0] else None
-        flags = list(db_entry[1]) if db_entry else []
+        what, key = ("C", "cc") if lang == "c" else ("C++", "cxx")
+        compiler = None
+        hint = ""
+        if names[0]:  # the user's setting
+            compiler = which.get(names[0]) or (names[0] if os.path.isabs(names[0]) else None)
+            if compiler is None:
+                return f"{names[0]} not found (setting asm_view.{key})"
+        elif db_entry is not None:
+            compiler = trusted_compiler(db_entry, which)
+            if compiler is None:
+                hint = (
+                    f"compile_commands.json names {db_entry.compiler}, which is not run "
+                    f"(only its flags are used); to use it, set asm_view.{key} in your user "
+                    "settings"
+                )
+        flags = list(db_entry.flags) if db_entry else []
         if compiler is None:
-            compiler = next((which.get(n) for n in names if n and which.get(n)), None)
+            compiler = next((which.get(n) for n in names[1:] if which.get(n)), None)
         if compiler is None:
-            what, key = ("C", "cc") if lang == "c" else ("C++", "cxx")
             return f"no {what} compiler found (setting asm_view.{key})"
         argv = [compiler, "-x", "c" if lang == "c" else "c++", *flags, *opts.extra]
         if folder:
@@ -173,6 +334,7 @@ def plan(
             cwd=folder,
             label=f"{name} {opt}" + (" · Intel" if opts.intel and x86 else ""),
             intel=x86,
+            hint=hint,
         )
     if lang == "rust":
         rustc = which.get(opts.rustc) or (opts.rustc if os.path.isabs(opts.rustc) else None)

@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import shutil
 import sys
+import threading
+import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -49,6 +52,44 @@ def test_copy_and_asm_file() -> None:
 def test_missing_compiler() -> None:
     result = runner.compile_text(tc.Plan("c", ["/no/such/cc", "-"]), "")
     assert result.error == "/no/such/cc: not found"
+
+
+def test_output_is_capped_while_it_streams(monkeypatch: Any) -> None:
+    # a compiler that never stops writing: killed once the cap is reached, its start shown
+    monkeypatch.setattr(runner, "MAX_OUTPUT", 64 * 1024)
+    code = (
+        f'import sys\nsys.stdout.write("{ASM}")\n'
+        "while True:\n    sys.stdout.write('\\tnop\\n' * 1000)\n"
+    )
+    started = time.monotonic()
+    result = runner.compile_text(fake(code), "")
+    assert time.monotonic() - started < 30
+    assert result.error is None and result.truncated
+    assert result.rows[:2] == [tc.Row("f:", None, "label"), tc.Row("ret", 2)]
+    assert 1000 < len(result.rows) < 64 * 1024 // 4
+
+
+def test_cancel_kills_the_compiler() -> None:
+    job = runner.Job()
+    threading.Timer(0.5, job.cancel).start()
+    started = time.monotonic()
+    result = runner.compile_text(fake("import time\ntime.sleep(30)\n"), "", job=job)
+    assert result.cancelled and time.monotonic() - started < 20
+    job2 = runner.Job()
+    job2.cancel()  # cancelled before it started: nothing runs
+    assert runner.compile_text(fake("raise SystemExit(3)"), "", job=job2).cancelled
+
+
+def test_go_runs_without_cgo() -> None:
+    code = "import os, sys\nsys.exit(0 if os.environ.get('CGO_ENABLED') == '0' else 1)\n"
+    plan = tc.Plan("go", [sys.executable, "-c", code], stdin=False, copy_as="main.go",
+                   output_on_stderr=True)  # fmt: skip
+    assert runner.compile_text(plan, "package main\n").error is None
+
+
+def test_hint_follows_a_failure() -> None:
+    plan = tc.Plan("c", [sys.executable, "-c", "raise SystemExit(1)"], hint="set asm_view.cc")
+    assert runner.compile_text(plan, "").error == "exit code 1\n\nset asm_view.cc"
 
 
 @pytest.mark.skipif(not (shutil.which("clang") or shutil.which("gcc")), reason="no C compiler")

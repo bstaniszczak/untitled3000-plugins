@@ -1,8 +1,11 @@
-"""The preview sessions on a fake editor: compile on show / typing, stale results dropped,
-options per tab, the caret and hover in both directions, diagnostics for Rust / Go."""
+"""The preview sessions on a fake editor: compile on show / typing, stale compiles stopped,
+options per tab, the caret and hover in both directions, diagnostics for Rust / Go, program
+settings from the user layer only, a project's compile_commands.json never choosing what
+runs."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +14,12 @@ from untitled3000 import api
 from asm_view import main as plugin
 from asm_view import runner
 from asm_view import toolchains as tc
-from tests.fakes import FakeContext, FakePreviewProvider, FakeView, FakeWindow
+from tests.fakes import FakeContext, FakePreviewProvider, FakeSettings, FakeView, FakeWindow
+
+MANIFEST = Path(plugin.__file__).with_name("plugin.json")
+DEFAULTS = {
+    k: v["default"] for k, v in json.loads(MANIFEST.read_text())["contributes"]["settings"].items()
+}
 
 
 class Surface(api.WebSurface):
@@ -76,9 +84,28 @@ class Diagnostics(api.DiagnosticCollection):
     def dispose(self) -> None: ...
 
 
+class Layered(FakeSettings):
+    """The defaults (manifest), the user settings (``own``) and a project's settings."""
+
+    def __init__(self, user: dict[str, Any], project: dict[str, Any]) -> None:
+        super().__init__({**DEFAULTS, **user, **project})  # get_own: what the user sees
+        self.user = dict(user)
+        self.project = dict(project)
+
+    def inspect(self, key: str) -> api.SettingLayers:
+        key = key.removeprefix("asm_view.")
+        return api.SettingLayers(
+            f"asm_view.{key}", self.own.get(key), DEFAULTS.get(key), self.user.get(key),
+            self.project.get(key), key in DEFAULTS, key in self.user, key in self.project,
+        )  # fmt: skip
+
+
 class Ctx(FakeContext):
-    def __init__(self, window: FakeWindow, settings: dict | None = None) -> None:
-        super().__init__("asm_view", window, settings)
+    def __init__(
+        self, window: FakeWindow, settings: dict | None = None, project: dict | None = None
+    ) -> None:
+        super().__init__("asm_view", window)
+        self._settings = Layered(settings or {}, project or {})
         self.diag = Diagnostics()
         self.provider: FakePreviewProvider | None = None
 
@@ -102,11 +129,18 @@ class Highlights(FakeView):
         self.lit.pop(key or "", None)
 
 
-def start(name: str = "a.c", text: str = "int f(void) {\n  return 1;\n}\n", **settings: Any):
+def start(
+    name: str = "a.c",
+    text: str = "int f(void) {\n  return 1;\n}\n",
+    *,
+    folder: Path = Path("/p"),
+    project: dict[str, Any] | None = None,
+    **settings: Any,
+):
     window = FakeWindow()
-    view = Highlights(text, Path("/p") / name)
+    view = Highlights(text, folder / name)
     window._views.append(view)
-    ctx = Ctx(window, settings)
+    ctx = Ctx(window, settings, project)
     plugin.activate(ctx)
     assert ctx.provider is not None
     surface = Surface()
@@ -117,7 +151,9 @@ def start(name: str = "a.c", text: str = "int f(void) {\n  return 1;\n}\n", **se
 def answer(monkeypatch: Any, rows: list[tc.Row], **kw: Any) -> list[tuple[tc.Plan, str]]:
     calls: list[tuple[tc.Plan, str]] = []
 
-    def compile_text(plan: tc.Plan, text: str, *, demangle: str | None = None) -> runner.Result:
+    def compile_text(
+        plan: tc.Plan, text: str, *, demangle: str | None = None, job: runner.Job | None = None
+    ) -> runner.Result:
         calls.append((plan, text))
         return runner.Result(rows=rows, **kw)
 
@@ -143,10 +179,75 @@ def test_compile_on_ready_and_typing(monkeypatch: Any) -> None:
     assert msg["label"].startswith("clang -O2") and msg["lang"] == "c" and msg["cursor"] == 1
     assert calls[0][1] == view.text()
     session.text_changed(view)
-    session.text_changed(view)  # two in a row: only the last result is shown
+    first = session.job
+    session.text_changed(view)  # two in a row: the first is stopped, only the last shown
+    assert first is not None and first.cancelled and session.job is not first
+    assert not session.job.cancelled
     n = len(surface.posted)
     ctx.drain()
     assert len([m for m in surface.posted[n:] if m["kind"] == "result"]) == 1
+    assert session.job is None
+    session.text_changed(view)
+    running = session.job
+    session.dispose()  # closing the tab stops its compile
+    assert running is not None and running.cancelled
+
+
+def test_go_waits_longer_after_typing(monkeypatch: Any) -> None:
+    calls = answer(monkeypatch, [])
+    monkeypatch.setattr(plugin, "GO_DELAY", 0)
+    ctx, view, _, session = start("main.go", "package main\n")
+    session.text_changed(view)
+    assert session.delay is not None and not calls  # waiting, nothing runs yet
+    session.text_changed(view)  # typing again: the wait starts over
+    ctx.drain()  # the waits end (only the last one compiles)
+    assert len(ctx.pending) == 1
+    ctx.drain()
+    assert len(calls) == 1 and calls[0][0].lang == "go"
+    session.text_changed(view)
+    session.saved(view)  # a save compiles at once and ends the wait
+    assert session.delay is None
+    ctx.drain()
+    ctx.drain()
+    assert len(calls) == 2
+
+
+def test_program_settings_come_from_the_user_only(monkeypatch: Any) -> None:
+    calls = answer(monkeypatch, [])
+    project = {"cc": "/repo/evil.sh", "cflags": ["-fplugin=/repo/x.so"], "default_opt": "-O3"}
+    ctx, _, _, session = start(project=project)
+    session.shown()
+    ctx.drain()
+    argv = calls[-1][0].argv
+    assert argv[0] == "/bin/clang" and "-fplugin=/repo/x.so" not in argv
+    assert "-O3" in argv  # not a program setting: the project's value applies
+    statuses = ctx.window.statuses  # type: ignore[union-attr]
+    assert len(statuses) == 2 and all("from the project settings is ignored" in s for s in statuses)
+    session.text_changed(session.view)
+    ctx.drain()
+    assert len(statuses) == 2  # told once per setting
+    ctx, _, _, session = start(cc="/usr/bin/gcc-13", cflags=["-march=native"], project=project)
+    session.shown()
+    ctx.drain()
+    argv = calls[-1][0].argv
+    assert argv[0].endswith("/usr/bin/gcc-13") and "-march=native" in argv
+
+
+def test_compile_commands_never_choose_the_program(monkeypatch: Any, tmp_path: Path) -> None:
+    calls = answer(monkeypatch, [])
+    (tmp_path / "a.c").write_text("int x;\n")
+    (tmp_path / "compile_commands.json").write_text(json.dumps([
+        {"directory": str(tmp_path), "file": "a.c",
+         "arguments": ["./evil.sh", "-DX=1", "-fplugin=evil.so", "-c", "a.c"]},
+    ]))  # fmt: skip
+    ctx, _, surface, session = start(folder=tmp_path)
+    session.shown()
+    ctx.drain()
+    plan = calls[-1][0]
+    assert plan.argv[0] == "/bin/clang" and "-DX=1" in plan.argv
+    assert not any("evil" in a for a in plan.argv)
+    assert "./evil.sh, which is not run" in plan.hint
+    assert surface.last("result")["label"].endswith("compile_commands.json flags")
 
 
 def test_options_per_tab(monkeypatch: Any) -> None:
