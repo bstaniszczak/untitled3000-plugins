@@ -32,6 +32,7 @@ from untitled3000.api.backend import BACKEND_CRASHED, BACKEND_STOPPED, REQUEST_C
 from . import connections as cx
 from .positions import error_spot
 from .results import ResultsModel, duration, outcome_text, summary
+from .schema_tree import SchemaTree
 
 NAME = "sql_client"
 SYNTAX = "sql"
@@ -140,6 +141,7 @@ class SqlClient:
         self.problems: list[str] = []
         self.toolbar: api.TabToolbar | None = None
         self._watched: set[int] = set()
+        self.schema_tree = SchemaTree(self)
 
     # == setup ===================================================================================
     def activate(self) -> None:
@@ -152,6 +154,12 @@ class SqlClient:
             "sql.add_connection": self.cmd_add_connection,
             "sql.edit_connection": self.cmd_edit_connection,
             "sql.choose_connection": self.cmd_choose_connection,
+            "sql.refresh_databases": self.schema_tree.cmd_refresh,
+            "sql.select_rows": self.schema_tree.cmd_select_rows,
+            "sql.open_console": self.schema_tree.cmd_open_console,
+            "sql.copy_name": self.schema_tree.cmd_copy_name,
+            "sql.insert_name": self.schema_tree.cmd_insert_name,
+            "sql.show_ddl": self.schema_tree.cmd_show_ddl,
         }
         for cid, fn in commands.items():
             ctx.commands.register(cid, fn)
@@ -204,6 +212,7 @@ class SqlClient:
         ctx.completion_provider(
             self.complete, syntaxes=[SYNTAX], trigger_characters=["."], timeout=COMPLETE_TIMEOUT_S
         )
+        self.schema_tree.create(ctx)
         ctx.events.on("settings_changed", self.on_settings_changed)
         ctx.events.on("view_activated", self.on_view_activated)
         ctx.events.on("file_opened", self.on_view_activated)
@@ -241,6 +250,9 @@ class SqlClient:
     def known_connections(self) -> list[cx.Connection]:
         return self.connections.get(self._key(), [])
 
+    def connections_loaded(self) -> bool:
+        return self._key() in self.connections
+
     def find_connection(self, name: str | None) -> cx.Connection | None:
         return next((c for c in self.known_connections() if c.name == name), None)
 
@@ -264,6 +276,7 @@ class SqlClient:
                 if tab.connection is None:
                     tab.connection = self.default_connection()
             self.refresh_all()
+            self.schema_tree.refresh()
             if then is not None:
                 then()
 
@@ -695,6 +708,8 @@ class SqlClient:
                     self.note(tab, "info", f"{n} statements done ({took})")
             elif isinstance(summary_, dict) and summary_.get("cancelled"):
                 self.note(tab, "warning", f"Cancelled ({took})")
+            if isinstance(summary_, dict) and summary_.get("schema_changed"):
+                self.schema_tree.refresh(conn.name)  # the backend dropped its cache
             self.finish(tab, token)
 
         self.ctx.run_async(
@@ -903,8 +918,7 @@ class SqlClient:
             return
 
         def open_for(name: str) -> None:
-            view = window.new_file(title=f"SQL: {name}", syntax=SYNTAX, state={"connection": name})
-            self.tab(view)
+            self.open_console(name)
 
         if connection is not None:
             open_for(connection)
@@ -924,6 +938,50 @@ class SqlClient:
 
         window.quick_panel(items, picked, placeholder="Console for connection…")
 
+    def open_console(self, name: str, *, schema: str | None = None) -> api.View | None:
+        """A new untitled SQL tab of the connection ``name`` (and ``schema``)."""
+        window = self.ctx.window
+        if window is None:
+            return None
+        state = {"connection": name, **({"schema": schema} if schema else {})}
+        view = window.new_file(title=f"SQL: {name}", syntax=SYNTAX, state=state)
+        self.tab(view)
+        return view
+
+    def run_in_console(self, name: str, sql: str) -> None:
+        """Append ``sql`` to a console of the connection ``name`` — the active tab when it
+        is one, else another console that shows its results panel, else a new console —
+        select it and run it."""
+        window = self.ctx.window
+        if window is None:
+            return
+
+        def usable(v: api.View) -> bool:
+            if not v.is_alive or v.path is not None or v.syntax != SYNTAX:
+                return False
+            tab = self.tabs.get(v.id)
+            return tab is not None and tab.connection == name and not tab.running
+
+        view = window.active_view()
+        if view is None or not usable(view):
+            view = None
+            for v in reversed(window.views()):
+                tab = self.tabs.get(v.id)
+                if usable(v) and tab is not None and tab.page is not None:
+                    tab.page.surface.focus()  # shows the tab (the API has no View.focus)
+                    view = v
+                    break
+        if view is None:
+            view = self.open_console(name)
+        if view is None:
+            return
+        text = view.text()
+        sep = "" if not text.strip() else ("\n" if text.endswith("\n") else "\n\n")
+        start = view.length() + len(sep)
+        view.insert(view.length(), sep + sql)
+        view.set_selections([(start, start + len(sql))])
+        self.run(view, "selection")
+
     def cmd_add_connection(self, c: api.CommandContext) -> None:
         """Add a connection with a form: dialect, server or SQLite file, read-only, and a
         password kept in the system keychain."""
@@ -931,11 +989,15 @@ class SqlClient:
         tab = self.tab(view) if view is not None and view.syntax == SYNTAX else None
         self.open_form(None, tab)
 
-    def cmd_edit_connection(self, c: api.CommandContext, name: str | None = None) -> None:
+    def cmd_edit_connection(
+        self, c: api.CommandContext, name: str | None = None, item: dict[str, Any] | None = None
+    ) -> None:
         """Edit a connection in the form (this tab's, else one you pick)."""
         window = c.window
         if window is None:
             return
+        if name is None and isinstance(item, dict) and isinstance(item.get("data"), dict):
+            name = item["data"].get("conn")  # the Databases tree's context menu
         view = c.view or window.active_view()
         tab = self.tab(view) if view is not None and view.syntax == SYNTAX else None
         target = name or (tab.connection if tab is not None else None)

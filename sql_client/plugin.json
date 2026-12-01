@@ -48,6 +48,36 @@
         "id": "sql.choose_connection",
         "title": "SQL: Choose Connection…",
         "description": "Choose the connection this SQL tab runs against (kept with the tab)."
+      },
+      {
+        "id": "sql.refresh_databases",
+        "title": "SQL: Refresh Databases",
+        "description": "Read the schema of every connection again (from the Databases tree's context menu: of that connection) — the tree, the completion and the hover."
+      },
+      {
+        "id": "sql.select_rows",
+        "title": "SQL: Select First 100 Rows",
+        "description": "Run SELECT * … LIMIT 100 on the table or view selected in the Databases tree, in a console of its connection (the active one, else a new console)."
+      },
+      {
+        "id": "sql.open_console",
+        "title": "SQL: Open Console Here",
+        "description": "Open a SQL console for the connection (and the schema) of the item selected in the Databases tree."
+      },
+      {
+        "id": "sql.copy_name",
+        "title": "SQL: Copy Name",
+        "description": "Copy the name of the table, view, column … selected in the Databases tree to the clipboard (schema-qualified, quoted where needed)."
+      },
+      {
+        "id": "sql.insert_name",
+        "title": "SQL: Insert Name at Caret",
+        "description": "Insert the name of the table, view, column … selected in the Databases tree at the caret of the active tab."
+      },
+      {
+        "id": "sql.show_ddl",
+        "title": "SQL: Show DDL",
+        "description": "Open the CREATE statement of the table, view, function, sequence or index selected in the Databases tree in a new SQL tab (PostgreSQL tables: put together from the catalog)."
       }
     ],
     "keymap": [
@@ -83,6 +113,58 @@
         "default": ",",
         "description": "The field separator of CSV exports (one character, e.g. \";\")"
       }
+    },
+    "tree_views": [
+      {
+        "id": "databases",
+        "title": "Databases",
+        "placement": "left"
+      }
+    ],
+    "menus": {
+      "tree/sql_client.databases": [
+        {
+          "command": "sql.select_rows",
+          "caption": "Select First 100 Rows",
+          "when": "tree_item_context == 'table' || tree_item_context == 'view' || tree_item_context == 'matview'",
+          "group": "1_run"
+        },
+        {
+          "command": "sql.open_console",
+          "caption": "Open Console Here",
+          "when": "tree_item_context != 'folder'",
+          "group": "1_run"
+        },
+        {
+          "command": "sql.copy_name",
+          "caption": "Copy Name",
+          "when": "tree_item_context == 'table' || tree_item_context == 'view' || tree_item_context == 'matview' || tree_item_context == 'function' || tree_item_context == 'sequence' || tree_item_context == 'column' || tree_item_context == 'index' || tree_item_context == 'foreign_key'",
+          "group": "2_name"
+        },
+        {
+          "command": "sql.insert_name",
+          "caption": "Insert Name at Caret",
+          "when": "tree_item_context == 'table' || tree_item_context == 'view' || tree_item_context == 'matview' || tree_item_context == 'function' || tree_item_context == 'sequence' || tree_item_context == 'column' || tree_item_context == 'index' || tree_item_context == 'foreign_key'",
+          "group": "2_name"
+        },
+        {
+          "command": "sql.show_ddl",
+          "caption": "Show DDL",
+          "when": "tree_item_context == 'table' || tree_item_context == 'view' || tree_item_context == 'matview' || tree_item_context == 'function' || tree_item_context == 'sequence' || tree_item_context == 'index'",
+          "group": "3_ddl"
+        },
+        {
+          "command": "sql.edit_connection",
+          "caption": "Edit Connection…",
+          "when": "tree_item_context == 'connection'",
+          "group": "4_connection"
+        },
+        {
+          "command": "sql.refresh_databases",
+          "caption": "Refresh",
+          "group": "5_refresh"
+        }
+      ]
     }
   }
 }

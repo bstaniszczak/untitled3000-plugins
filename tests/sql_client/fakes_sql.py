@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import inspect
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
@@ -242,6 +243,101 @@ class FakePreviewProvider(api.PreviewProvider):
         return self._set(view, True, "hide")
 
 
+class DonePending[T](api.Pending[T]):
+    """A :class:`api.Pending` that is already there."""
+
+    def __init__(self, value: T) -> None:
+        self.value = value
+
+    @property
+    def done(self) -> bool:
+        return True
+
+    def result(self) -> T:
+        return self.value
+
+    def then(
+        self, fn: Callable[[T], None], on_error: Callable[[BaseException], None] | None = None
+    ) -> None:
+        fn(self.value)
+
+    def future(self) -> concurrent.futures.Future[T]:
+        f: concurrent.futures.Future[T] = concurrent.futures.Future()
+        f.set_result(self.value)
+        return f
+
+
+class FakeTreeView(api.TreeView):
+    """A tree view: the provider, the refreshes asked for, a selection and the message."""
+
+    def __init__(self, view_id: str, provider: api.TreeDataProvider, **kwargs: Any) -> None:
+        self._id = f"sql_client.{view_id}"
+        self.provider = provider
+        self.kwargs = kwargs
+        self.refreshed: list[str | None] = []
+        self.selected: api.TreeItem | None = None
+        self.message: str | None = None
+        self._title = "Databases"
+
+    @property
+    def id(self) -> str:
+        return self._id
+
+    @property
+    def title(self) -> str:
+        return self._title
+
+    @title.setter
+    def title(self, value: str) -> None:
+        self._title = value
+
+    def refresh(self, item: api.TreeItem | str | None = None) -> api.Pending[None]:
+        self.refreshed.append(item.id if isinstance(item, api.TreeItem) else item)
+        return DonePending(None)
+
+    def reveal(
+        self, item: api.TreeItem | str | Sequence[str], *, select: bool = True, expand: bool = True
+    ) -> api.Pending[api.TreeItem | None]:
+        return DonePending(None)
+
+    @property
+    def selection(self) -> api.TreeItem | None:
+        return self.selected
+
+    def set_message(self, text: str | None) -> None:
+        self.message = text
+
+    def focus(self) -> None: ...
+
+    @property
+    def visible(self) -> bool:
+        return True
+
+    def on_visible(self, handler: Callable[[bool], None]) -> api.Disposable:
+        return api.Disposable()
+
+    def dispose(self) -> None: ...
+
+    def children(self, parent: api.TreeItem | None = None) -> list[api.TreeItem]:
+        """The provider's answer (a coroutine is run to its end)."""
+        out = self.provider.children(parent)
+        if inspect.isawaitable(out):
+            out = asyncio.run(_wait(out))
+        return list(out)
+
+    def find(self, *labels: str) -> api.TreeItem:
+        """The item at the path of ``labels`` from the top (each level asked for)."""
+        item: api.TreeItem | None = None
+        for label in labels:
+            item = next(i for i in self.children(item) if i.label == label)
+        assert item is not None
+        return item
+
+
+async def _wait(aw: Any) -> Any:
+    return await aw
+
+
 class FakeBackend(api.Backend):
     """The real handlers, in this process (requests run one at a time)."""
 
@@ -376,6 +472,7 @@ class SqlContext(FakeContext):
         self.toolbar: FakeToolbar | None = None
         self.hovers: list[Callable[..., Any]] = []
         self.completions: list[tuple[Callable[..., Any], dict[str, Any]]] = []
+        self.trees: dict[str, FakeTreeView] = {}
         self.context: dict[tuple[str, int | None], Any] = {}
         self.executed: list[str] = []
 
@@ -406,6 +503,10 @@ class SqlContext(FakeContext):
     def hover_provider(self, fn: Any, **kwargs: Any) -> api.Disposable:
         self.hovers.append(fn)
         return api.Disposable()
+
+    def tree_view(self, view_id: str, **kwargs: Any) -> api.TreeView:
+        self.trees[view_id] = FakeTreeView(view_id, **kwargs)
+        return self.trees[view_id]
 
     def completion_provider(self, fn: Any, **kwargs: Any) -> api.Disposable:
         self.completions.append((fn, kwargs))

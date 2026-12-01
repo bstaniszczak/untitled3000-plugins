@@ -118,6 +118,38 @@ The keys work while the editor has the focus in a tab with SQL syntax. Every tab
 with another tab. Statements run in autocommit mode — a transaction is yours to begin and
 end. A tab's session closes with the tab.
 
+### The Databases tree
+
+**View → Databases** (or `plugins.toggle_pane` with `{"pane": "sql_client.databases"}`)
+shows a tree of every connection in a pane on the left — the editor's own tree control:
+arrow keys, a filter box, the expanded rows kept across restarts:
+
+- **connection** → **schema** (PostgreSQL schemas, MySQL databases; SQLite has none — its
+  folders come right under the connection) →
+- **Tables**, **Views**, **Materialized Views** (PostgreSQL), **Functions / Procedures**,
+  **Sequences** (PostgreSQL, MariaDB) →
+- a table's **Columns** (type, `PK`, `NOT NULL`, default), **Indexes** and **Foreign Keys**;
+  a view's columns.
+
+Each level is read when you first open it, from the [schema cache](#the-schema-cache) (a
+connection with a password asks for it like a statement does). The right-click menu:
+
+| Entry | Command | |
+|---|---|---|
+| *Select First 100 Rows* | **SQL: Select First 100 Rows** (`sql.select_rows`) | tables and views: `SELECT * … LIMIT 100`, appended to the active console of that connection (else another console of it, else a new one) and run |
+| *Open Console Here* | **SQL: Open Console Here** (`sql.open_console`) | a new console of the connection, set to the item's schema |
+| *Copy Name* | **SQL: Copy Name** (`sql.copy_name`) | the name to the clipboard — schema-qualified for tables, views, functions and sequences, quoted where needed |
+| *Insert Name at Caret* | **SQL: Insert Name at Caret** (`sql.insert_name`) | the same name into the active tab (double-clicking a column does it too) |
+| *Show DDL* | **SQL: Show DDL** (`sql.show_ddl`) | the `CREATE` statement of a table, view, function, sequence or index in a new SQL tab: MySQL `SHOW CREATE …`, SQLite's own text, PostgreSQL's definitions — a PostgreSQL table's is put together from the catalog (columns, constraints, indexes, comment) |
+| *Edit Connection…* | **SQL: Edit Connection…** | the connection form |
+| *Refresh* | **SQL: Refresh Databases** (`sql.refresh_databases`) | read the connection's schema again (from the palette: every connection's) |
+
+The commands also work from the palette on the tree's selected item. The tree is read again
+after a statement that creates, drops, alters or renames something. The schema of a SQLite
+`:memory:` connection is not shown (every connection has its own in-memory database). The
+system databases of MySQL (`mysql`, `sys`, `information_schema`, `performance_schema`) are
+left out unless the connection's own database is one of them.
+
 ### The toolbar
 
 Above the editor of every SQL tab:

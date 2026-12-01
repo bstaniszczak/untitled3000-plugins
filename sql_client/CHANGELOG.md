@@ -10,6 +10,12 @@ Needs Untitled 3000 0.5.0 (plugin API 1.3).
 
 ### Added
 
+- The **Databases tree** (plugin API 1.3 tree views; *View → Databases*): connection →
+  schema / database → Tables, Views, Materialized Views, Functions / Procedures, Sequences →
+  a table's Columns, Indexes and Foreign Keys, read lazily from the schema cache. Its
+  context menu: **SQL: Select First 100 Rows**, **SQL: Open Console Here**, **SQL: Copy
+  Name**, **SQL: Insert Name at Caret**, **SQL: Show DDL**, **SQL: Edit Connection…** and
+  **SQL: Refresh Databases**; the tree is read again after a DDL statement.
 - **Completion while typing** (plugin API 1.3 completion providers): tables and views after
   `FROM` / `JOIN` / `INTO` / `UPDATE` / `TABLE`, a schema's objects after `schema.`, the
   columns of a table after `alias.` (aliases of the statement resolved, also when `FROM`

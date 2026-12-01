@@ -92,7 +92,14 @@ def test_activation_registers_everything(ctx: SqlContext) -> None:
         "sql.add_connection",
         "sql.edit_connection",
         "sql.choose_connection",
+        "sql.refresh_databases",
+        "sql.select_rows",
+        "sql.open_console",
+        "sql.copy_name",
+        "sql.insert_name",
+        "sql.show_ddl",
     }
+    assert set(ctx.trees) == {"databases"}
     results = ctx.providers["results"]
     assert results["placement"] == "bottom" and results["mode"] == "always"
     assert results["syntaxes"] == ["sql"] and results["entry"] == "web/results.html"
