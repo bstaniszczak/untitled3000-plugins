@@ -169,13 +169,17 @@ jobs:
     # the editor checkout) and wxPython, so it runs from an editor checkout with the
     # editor's dev environment. Windows: wxPython wheels, and the editor's GUI tests run
     # there in its own CI. The SQL client's tests skip on editors without plugin API 1.2;
-    # they create the plugin's environment with the editor's uv (on PATH here).
+    # they create the plugin's environment with the editor's uv (on PATH here). OCP CAD
+    # Preview 0.2 needs plugin API 1.3 (editor 0.5.0, until its release the editor's branch
+    # "api13"): that leg also gets a Python 3.14 environment with CadQuery for the real
+    # backend and CAD: Debug Script under the editor's debugpy (U3K_TEST_CAD_PYTHON).
     name: Plugins in the editor (Windows, editor ${{ matrix.editor }})
     strategy:
       fail-fast: false
       matrix:
-        # vim needs editor 0.3.0 (plugin API 1.1); sql_client needs 0.4.0 (plugin API 1.2)
-        editor: ["v0.3.0", "v0.4.0"]
+        # vim needs editor 0.3.0 (plugin API 1.1); sql_client needs 0.4.0 (plugin API 1.2);
+        # ocp_cad_preview 0.2 needs plugin API 1.3 (branch api13 until editor 0.5.0)
+        editor: ["v0.3.0", "v0.4.0", "api13"]
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -209,6 +213,12 @@ jobs:
       - name: The editor's dev environment
         working-directory: editor
         run: env -u UV_PYTHON uv sync --locked
+      - name: A Python 3.14 environment with CadQuery (the CAD preview's real backend)
+        if: ${{ matrix.editor == 'api13' }}
+        run: |
+          uv venv --python 3.14 .cad-venv
+          uv pip install --python .cad-venv "cadquery>=2.8.0"
+          echo "U3K_TEST_CAD_PYTHON=$(cygpath -w "$PWD/.cad-venv/Scripts/python.exe")" >> "$GITHUB_ENV"
       - name: pytest editor_tests
         working-directory: editor
         run: env -u UV_PYTHON uv run python -m pytest -c ../editor_tests/pytest.ini ../editor_tests
@@ -217,7 +227,8 @@ jobs:
     # OCP CAD Preview's 3D page in the real editor on Linux: WebKitGTK under Xvfb (does it
     # get WebGL 2? Without it the page must show its fallback message). The editor's Linux
     # setup (its tests.yml): Ubuntu 22.04, wxPython built from its sdist, the build cached.
-    name: CAD preview in the editor (Linux, Xvfb, editor v0.4.0)
+    # OCP CAD Preview 0.2 needs plugin API 1.3: the editor's branch "api13" until 0.5.0.
+    name: CAD preview in the editor (Linux, Xvfb, editor api13)
     runs-on: ubuntu-22.04
     timeout-minutes: 150
     env:
@@ -226,11 +237,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check out the editor at v0.4.0
+      - name: Check out the editor at api13
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: mstaniszczak/untitled3000
-          ref: v0.4.0
+          ref: api13
           path: editor
           persist-credentials: false
       - name: System packages (wxPython source build, virtual display)
@@ -256,7 +267,10 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.wx.outputs.cache-dir }}
-          key: wxpython-${{ steps.wx.outputs.version }}-editor-v0.4.0-uv${{ env.UV_VERSION }}-ubuntu-22.04
+          # the same wxPython build serves every editor ref with that wxPython version
+          key: wxpython-${{ steps.wx.outputs.version }}-uv${{ env.UV_VERSION }}-ubuntu-22.04
+          restore-keys: |
+            wxpython-${{ steps.wx.outputs.version }}-
       - name: The editor's dev environment (builds wxPython on a cache miss)
         timeout-minutes: 120
         working-directory: editor
