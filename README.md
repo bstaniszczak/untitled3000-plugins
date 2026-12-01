@@ -17,6 +17,7 @@ with tags `<plugin>/vX.Y.Z`.
 | **isort** | [`isort_format`](isort_format/README.md) | Sorts the imports of Python files with the project's isort, by command or **on save** (before black) | [mstaniszczak](https://github.com/mstaniszczak) | `isort_format/v0.2.0` |
 | **Vim** | [`vim`](vim/README.md) | Vim emulation: modes, motions, operators, text objects, registers, visual block, search, Ex commands, marks, macros | [pstankiewicz](https://github.com/pstankiewicz) | `vim/v0.3.0` |
 | **SQL Client** | [`sql_client`](sql_client/README.md) | PostgreSQL, MySQL / MariaDB and SQLite from `.sql` files and consoles: results below the editor (paging, CSV), a connection toolbar, read-only connections, a confirmation before risky statements; needs editor 0.4.0 | [mstaniszczak](https://github.com/mstaniszczak) | `sql_client/v0.1.0` |
+| **Django Map** | [`django_map`](django_map/README.md) | A map of a Django project: go to definition / hover for URL and template names, a URLs pane, model and migration diagrams (Mermaid), views using a template; reads the project with its own Python and Django (also WSL / Docker), never the database unless asked, static mode as a fallback; needs editor 0.4.0 | [mstaniszczak](https://github.com/mstaniszczak) | not released yet |
 
 The formatters run the **project's** tool as an external process (the project interpreter, its
 `.venv`, `PATH`, or `uvx`), so the project's tool version and configuration apply. They
@@ -89,8 +90,10 @@ basedpyright on Windows and Linux for every push and pull request, and for a pus
 tag; on a tag its *Plugin tag matches plugin.json* job checks that `<plugin>/vX.Y.Z` is
 the version in `<plugin>/plugin.json` and that the CHANGELOG has the release. Its *SQL
 client with PostgreSQL and MySQL* job runs `tests/sql_client/` against both databases in
-service containers (Linux). Its *Plugins in the editor* job runs `editor_tests/` (the Vim
-plugin and the SQL client inside the real editor, wxPython) on Windows from a checkout of
+service containers (Linux). Its *django_map with Django* job runs `tests/django_map/` with
+the Django map's live backend in a separate Python 3.12 with Django (Windows and Linux).
+Its *Plugins in the editor* job runs `editor_tests/` (the Vim plugin, the SQL client and
+the Django map inside the real editor, wxPython) on Windows from a checkout of
 the editor at its pinned tags (v0.3.0 for plugin API 1.1, v0.4.0 for 1.2). Pull requests
 from first-time contributors run after a maintainer approves them in the Actions tab.
 
@@ -118,6 +121,12 @@ from first-time contributors run after a maintainer approves them in the Actions
   `U3K_TEST_MYSQL=mysql://user:password@host:port/db` name a server (otherwise those cases
   are skipped). On CI the Linux job starts both as service containers. The database
   drivers and sqlparse are dev dependencies, like the formatters' tools.
+- **Django map tests**: `tests/django_map/` — the pure parts, the plugin against fakes of
+  API 1.2 (`tests/django_map/fakes_dj.py`), static mode, and the live backend with real
+  Django (a dev dependency): the editor's own backend runner as a process against the test
+  project `tests/django_map/fixture_project/`. `U3K_TEST_DJANGO_PYTHON=<python>` runs that
+  backend with another interpreter that has Django. Mermaid (vendored) is updated with
+  `uv run python tools/bump_mermaid.py X.Y.Z`.
 - **Tests**: a fake tool (`tests/fake_tool.py`) covers timeouts, errors and the command
   line. The real black and isort (dev dependencies) cover the results and the project
   config. In-memory fakes of the editor API 1.1 (`tests/fakes.py`) cover the commands, the

@@ -4,7 +4,9 @@
 #
 # The plugins have no GUI (the editor's wxPython is switched off in pyproject.toml), so no
 # virtual display is needed. The SQL client's backend runs against PostgreSQL and MySQL in
-# service containers (Linux only; throwaway passwords, nothing secret). Pull requests from first-time contributors wait for approval in
+# service containers (Linux only; throwaway passwords, nothing secret). The Django map's live
+# backend runs with real Django in a separate Python 3.12 (Windows and Linux). Pull requests
+# from first-time contributors wait for approval in
 # the Actions tab. No secrets; every action pinned to a commit SHA (the comment names its
 # release), uv pinned as in the editor's workflows.
 name: Tests
@@ -121,17 +123,54 @@ jobs:
       - name: pytest tests/sql_client
         run: uv run pytest tests/sql_client -ra
 
+  django-map:
+    # django_map's live backend in a project's Python other than this environment's 3.15:
+    # Django's oldest supported Python (3.12) with the Django the tests pin, as a project's
+    # .venv would be (U3K_TEST_DJANGO_PYTHON; the Tests job above runs them with 3.15)
+    name: django_map with Django (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - name: Check out with LF line endings (like the local checkouts)
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked
+      - name: A project environment (Python 3.12, Django 6.1.3)
+        run: |
+          uv venv --python 3.12 "$RUNNER_TEMP/django-project"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            py="$RUNNER_TEMP/django-project/Scripts/python.exe"
+          else
+            py="$RUNNER_TEMP/django-project/bin/python"
+          fi
+          uv pip install --python "$py" "django==6.1.3"
+          echo "U3K_TEST_DJANGO_PYTHON=$py" >> "$GITHUB_ENV"
+      - name: pytest tests/django_map
+        run: uv run pytest tests/django_map -ra
+
   plugins-in-editor:
     # The plugins inside the real editor: the editor's own GUI test fixtures (tests/ui of
     # the editor checkout) and wxPython, so it runs from an editor checkout with the
     # editor's dev environment. Windows: wxPython wheels, and the editor's GUI tests run
-    # there in its own CI. The SQL client's tests skip on editors without plugin API 1.2;
-    # they create the plugin's environment with the editor's uv (on PATH here).
+    # there in its own CI. The SQL client's and the Django map's tests skip on editors
+    # without plugin API 1.2; they create the plugin's / the Django project's environment
+    # with uv (on PATH here; Django from PyPI).
     name: Plugins in the editor (Windows, editor ${{ matrix.editor }})
     strategy:
       fail-fast: false
       matrix:
-        # vim needs editor 0.3.0 (plugin API 1.1); sql_client needs 0.4.0 (plugin API 1.2)
+        # vim needs editor 0.3.0 (plugin API 1.1); sql_client, django_map need 0.4.0 (API 1.2)
         editor: ["v0.3.0", "v0.4.0"]
     runs-on: windows-latest
     timeout-minutes: 45

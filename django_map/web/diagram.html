@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Django diagram</title>
+    <link rel="stylesheet" href="common.css" />
+    <link rel="stylesheet" href="diagram.css" />
+    <!-- Mermaid (MIT, vendor/mermaid/VERSION.json): a classic script, sets window.mermaid -->
+    <script src="vendor/mermaid/mermaid.min.js"></script>
+    <script type="module" src="diagram.js"></script>
+  </head>
+  <body>
+    <div class="bar">
+      <span id="title" class="grow">No diagram yet</span>
+      <button id="zoom-out" type="button" title="Zoom out (Ctrl+wheel)">−</button>
+      <button id="zoom-in" type="button" title="Zoom in (Ctrl+wheel)">+</button>
+      <button id="fit" type="button" title="Fit the diagram into the pane">Fit</button>
+      <button id="actual" type="button" title="Actual size">1:1</button>
+    </div>
+    <div id="status" class="status muted" hidden></div>
+    <div id="viewport" tabindex="0">
+      <div id="canvas"></div>
+      <div id="empty" class="muted">
+        Run <b>Django: Show Model Diagram</b> or <b>Django: Show Migration Graph</b> — the
+        diagram appears here. Drag to move, Ctrl+wheel to zoom, click a model or migration to
+        open it.
+      </div>
+    </div>
+  </body>
+</html>

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Django URLs</title>
+    <link rel="stylesheet" href="common.css" />
+    <link rel="stylesheet" href="urls.css" />
+    <script type="module" src="urls.js"></script>
+  </head>
+  <body>
+    <div class="bar">
+      <input id="search" class="grow" type="search" placeholder="Filter: route, name, view…" />
+      <select id="group" title="Group by">
+        <option value="namespace">by namespace</option>
+        <option value="app">by app</option>
+        <option value="none">no groups</option>
+      </select>
+      <button id="refresh" type="button" title="Read the project again (Django: Refresh)">⟳</button>
+    </div>
+    <div id="status" class="status muted">Loading…</div>
+    <div id="list" tabindex="0"></div>
+    <div id="empty" class="muted" hidden></div>
+  </body>
+</html>
