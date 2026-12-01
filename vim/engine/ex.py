@@ -13,7 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
-from . import maps
+from . import maps, quickfix
 from .motions import first_nonblank
 from .search import PatternError, compile_pattern, replacer
 
@@ -52,7 +52,9 @@ NAMES = [
     ("marks", "marks"), ("delmarks", "delm"), ("jumps", "ju"), ("changes", "changes"),
     ("k", "k"), ("read", "r"), ("let", "let"), ("source", "so"), ("split", "sp"),
     ("vsplit", "vs"), ("only", "on"), ("close", "clo"), ("new", "new"), ("vnew", "vne"),
-    ("wincmd", "winc"),
+    ("wincmd", "winc"), ("make", "mak"), ("grep", "gr"), ("cnext", "cn"), ("cNext", "cN"),
+    ("cprevious", "cp"), ("cfirst", "cfir"), ("crewind", "cr"), ("clast", "cla"), ("cc", "cc"),
+    ("clist", "cl"), ("copen", "cope"), ("cwindow", "cw"),
     *maps.NAMES_EX,
 ]  # fmt: skip
 SYMBOLS = {"&": "&", "&&": "&&", "<": "<", ">": ">", "!": "!", "=": "="}
@@ -712,6 +714,16 @@ def _set(eng: Engine, buf: Buffer, cmd: ExCmd) -> Effects:
     aliases = {"ic": "ignorecase", "scs": "smartcase", "hls": "hlsearch", "is": "incsearch",
                "ws": "wrapscan", "tw": "textwidth"}  # fmt: skip
     msgs = []
+    m = re.match(r"\s*(makeprg|mp|grepprg|gp)(\?|&|=(.*))?\s*$", cmd.arg)
+    if m is not None:  # a string option whose value may hold escaped blanks: the rest
+        attr = "makeprg" if m.group(1) in ("makeprg", "mp") else "grepprg"
+        if m.group(3) is not None:
+            setattr(eng.shared, attr, m.group(3).replace("\\ ", " ").strip())
+            return Effects()
+        if m.group(2) == "&":
+            setattr(eng.shared, attr, eng.shared.prg_defaults[attr])
+            return Effects()
+        return Effects(message=f"  {attr}={getattr(eng.shared, attr)}")
     for word in cmd.arg.split():
         name = word.partition("=")[0].rstrip("?!&+-^")
         if name in ("clipboard", "cb"):  # the one string option
@@ -973,12 +985,15 @@ class Shell:
     """A shell command (or a file to read) for the glue to run in the background; the result
     comes back through :func:`finish_shell`."""
 
-    kind: Literal["show", "filter", "read", "source"]
+    kind: Literal["show", "filter", "read", "source", "make", "grep"]
     command: str | None  # None: read ``path``
     input: str | None = None  # filter: the lines given to the command
     first: int = 0  # filter: the lines replaced; read: the output goes below ``last``
     last: int = 0
     path: str | None = None  # :r file
+    bang: bool = False  # :make! / :grep!: do not jump to the first entry
+    cwd: str | None = None  # make / grep: the folder it ran in (set by the glue)
+    truncated: bool = False  # make / grep: the output was longer than the glue reads
 
 
 def _expand_shell(eng: Engine, arg: str) -> str:
@@ -1049,6 +1064,8 @@ def finish_shell(eng: Engine, buf: Buffer, req: Shell, status: int, output: str)
     from .core import Effects
 
     title = f"Vim :!{req.command}" if req.command is not None else f"Vim :r {req.path}"
+    if req.kind in ("make", "grep"):
+        return _finish_quickfix(eng, req, status, output)
     if req.kind == "source":
         if status != 0:
             return Effects(message=output.strip() or f"E484: Can't open file {req.path}")
@@ -1097,6 +1114,118 @@ def finish_shell(eng: Engine, buf: Buffer, req: Shell, status: int, output: str)
     buf.replace(at, at, eol + eol.join(lines))
     eng.goto(buf, (line + 1, first_nonblank(buf.line(line + 1))))
     return Effects()
+
+
+# -- quickfix --------------------------------------------------------------------------------
+def _make(eng: Engine, buf: Buffer, cmd: ExCmd) -> Effects:
+    from .core import Effects
+
+    prg = eng.shared.makeprg
+    if not prg:
+        raise ExError("E35: 'makeprg' is empty (:set makeprg=…)")
+    command = quickfix.command(prg, _expand_shell(eng, cmd.arg.strip()))
+    return Effects(shell=Shell("make", command, bang=cmd.bang), message=f":!{command}")
+
+
+def _grep(eng: Engine, buf: Buffer, cmd: ExCmd) -> Effects:
+    from .core import Effects
+
+    arg = cmd.arg.strip()
+    if not arg:
+        raise ExError("E471: Argument required")
+    prg = eng.shared.grepprg
+    if not prg:
+        raise ExError("E35: 'grepprg' is empty (:set grepprg=…)")
+    command = quickfix.command(prg, _expand_shell(eng, arg))
+    return Effects(shell=Shell("grep", command, path=arg, bang=cmd.bang), message=f":!{command}")
+
+
+def _finish_quickfix(eng: Engine, req: Shell, status: int, output: str) -> Effects:
+    from .core import Effects
+
+    entries, cut = quickfix.read(output, req.cwd, grep=req.kind == "grep")
+    shared = eng.shared
+    shared.quickfix, shared.qf_index = entries, 0
+    eff = Effects(quickfix=True)
+    notes = []
+    if req.truncated:
+        notes.append("the output was too long: only its start was read")
+    if cut:
+        notes.append(f"the list was cut at {quickfix.MAX_ENTRIES:,} entries")
+    note = f" ({'; '.join(notes)})" if notes else ""
+    if not entries:
+        if req.kind == "grep":
+            eff.message = f"E480: No match: {req.path}"
+        elif status:
+            first = output.strip().splitlines()[-1:] or [""]
+            eff.message = f"shell returned {status}" + (f": {first[0]}" if first[0] else "")
+        else:
+            eff.message = "make: no errors"
+        return eff
+    if req.bang:
+        eff.message = f"{len(entries)} entries in the quickfix list (:cc to go){note}"
+        return eff
+    eff = _qf_go(eng, 0, eff)
+    eff.message = f"{eff.message}{note}"
+    return eff
+
+
+def _qf_go(eng: Engine, index: int, eff: Effects | None = None) -> Effects:
+    from .core import Effects
+
+    entries = eng.shared.quickfix
+    eng.shared.qf_index = index
+    e = entries[index]
+    eff = eff or Effects()
+    eff.goto = (e.path, max(e.line - 1, 0), e.col - 1 if e.col else -1)
+    eff.message = f"({index + 1} of {len(entries)}): {e.text}"
+    return eff
+
+
+def _cnav(eng: Engine, buf: Buffer, cmd: ExCmd) -> Effects:
+    from .core import Effects
+
+    entries = eng.shared.quickfix
+    if not entries:
+        raise ExError("E42: No Errors")
+    arg = cmd.arg.strip()
+    if arg and not arg.isdigit():
+        raise ExError(f"E488: Trailing characters: {arg}")
+    n = int(arg) if arg else (cmd.count or 1)
+    last = len(entries) - 1
+    i = eng.shared.qf_index
+    if cmd.name == "cnext":
+        target = i + n
+    elif cmd.name in ("cNext", "cprevious"):
+        target = i - n
+    elif cmd.name in ("cfirst", "crewind"):
+        target = n - 1 if arg else 0
+    elif cmd.name == "clast":
+        target = n - 1 if arg else last
+    else:  # :cc [N]
+        target = n - 1 if arg else i
+    if target < 0 or target > last:
+        if cmd.name in ("cnext", "cNext", "cprevious"):
+            raise ExError("E553: No more items")
+        target = max(0, min(target, last))
+    return _qf_go(eng, target, Effects())
+
+
+def _clist(eng: Engine, buf: Buffer, cmd: ExCmd) -> Effects:
+    from .core import Effects
+
+    if not eng.shared.quickfix:
+        raise ExError("E42: No Errors")
+    rows = quickfix.listing(eng.shared.quickfix, eng.shared.qf_index)
+    return Effects(show_text=("Vim quickfix", rows))
+
+
+def _copen(eng: Engine, buf: Buffer, cmd: ExCmd) -> Effects:
+    from .core import Effects
+
+    if cmd.name == "cwindow" and not eng.shared.quickfix:
+        return Effects()
+    return Effects(commands=["view.show_problems"])
 
 
 # -- mappings, :let, :source -----------------------------------------------------------------
@@ -1162,6 +1291,18 @@ HANDLERS: dict[str, Callable[[Engine, Buffer, ExCmd], Effects]] = {
     "source": _source,
     "!": _bang,
     "read": _read,
+    "make": _make,
+    "grep": _grep,
+    "cnext": _cnav,
+    "cNext": _cnav,
+    "cprevious": _cnav,
+    "cfirst": _cnav,
+    "crewind": _cnav,
+    "clast": _cnav,
+    "cc": _cnav,
+    "clist": _clist,
+    "copen": _copen,
+    "cwindow": _copen,
     "goto": _goto,
     "mark": _mark,
     "k": _mark,

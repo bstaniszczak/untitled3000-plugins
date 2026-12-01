@@ -18,3 +18,10 @@ def test_every_bound_key_translates() -> None:
         key = b["args"]["key"]
         mac = key.startswith("super+")
         assert translate(key, mac=mac) is not None, key
+
+
+def test_comment_table_is_up_to_date() -> None:
+    from tools import vim_comments
+
+    module = vim_comments.MODULE.read_text(encoding="utf-8")
+    assert module == vim_comments.render(), "run tools/vim_comments.py"

@@ -23,7 +23,7 @@ import textwrap
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
-from . import ex
+from . import ex, quickfix, surround
 from .maps import MAX_DEPTH as MAP_DEPTH
 from .maps import MapMode, Mapping, Maps
 from .marks import (
@@ -44,6 +44,7 @@ from .motions import (
     MotionCtx,
     Pos,
     Target,
+    char_class,
     find_in_line,
     first_nonblank,
     motion,
@@ -97,6 +98,7 @@ class Effects:
     failed: bool = False  # a motion / search / mark failed: a macro stops (Vim beeps)
     shell: ex.Shell | None = None  # a shell command to run in the background (:!, :r !)
     window: str | None = None  # go to another tab group: next prev left right up down …
+    quickfix: bool = False  # the quickfix list changed: show it again (diagnostics)
 
     def fails(self) -> bool:
         return self.failed or bool(self.message and re.match(r"E\d+", self.message))
@@ -212,7 +214,7 @@ class Registers:
         return Register(text, linewise=text.endswith("\n"))
 
 
-OPERATORS = ("d", "c", "y", ">", "<", "=", "g~", "gu", "gU", "g?", "gq", "gw", "!")
+OPERATORS = ("d", "c", "y", ">", "<", "=", "g~", "gu", "gU", "g?", "gq", "gw", "!", "gc")
 PREFIXES = frozenset(["g", "z", "Z", "<C-w>"])  # two-key commands
 # CTRL-W window commands (:help CTRL-W) → (editor commands, tab group to go to). A Vim window is
 # a tab group here; a split moves the tab into a new group (the editor shows a file once).
@@ -248,6 +250,7 @@ class Cmd:
     obj: tuple[str, str] | None = None  # ("i"|"a", object)
     action: str | None = None
     doubled: bool = False  # dd, cc, >>, g~~ …
+    surround: str | None = None  # ys / cs / visual S: what to put around ("(", "<div>" …)
 
 
 class Incomplete(Exception):
@@ -294,6 +297,8 @@ def parse(keys: list[str]) -> Cmd | None:
         c2 = count()
         cmd.count = c1 * c2 if c1 and c2 else (c1 or c2)
         k2 = token()
+        if k in ("y", "d", "c") and k2 == "s":  # surround.vim: ys / ds / cs
+            return _surround_into(cmd, keys, i)
         if k2 == k or k2 == k[-1] or (k[0] == "g" and k2 == "g" + k[-1]):
             cmd.doubled = True
             return cmd
@@ -316,7 +321,7 @@ def parse(keys: list[str]) -> Cmd | None:
 
 
 VISUAL_ACTIONS = frozenset(
-    "d x X D y Y c s C S R > < ~ u U J p P o O v V = <Del> g~ gu gU g? gq gw gv : I A "
+    "d x X D y Y c s C S R > < ~ u U J p P o O v V = <Del> g~ gu gU g? gq gw gc gv : I A "
     "<C-v> <C-q> !".split()
 )
 
@@ -358,6 +363,12 @@ def parse_visual(keys: list[str]) -> Cmd | None:
             raise Incomplete
         cmd.action, cmd.char = "r", keys[i]
         return cmd
+    if k == "S":  # surround.vim: S{target} wraps the selection
+        got = _surround_target(keys, i, tag=True)
+        if got is None:
+            return None
+        cmd.action, cmd.surround = "S", got[0]
+        return cmd
     if k in VISUAL_ACTIONS:
         cmd.action = k
         return cmd
@@ -369,6 +380,88 @@ MARK_MOTIONS = frozenset("'`")
 # motions that are jumps: the position before them goes to the jumplist and the ' mark
 JUMPS = frozenset("G gg / ? n N * # g* g# % ( ) { } H M L ' `".split())
 MACRO_DEPTH = 100
+
+
+def _surround_target(keys: list[str], i: int, *, tag: bool) -> tuple[str, int] | None:
+    """A surround target at ``keys[i]`` and the index after it; ``<`` / ``t`` (with ``tag``)
+    read a tag up to ``>``. None: cancelled (``<Esc>``) or not a target."""
+    if i >= len(keys):
+        raise Incomplete
+    k = keys[i]
+    if k == "<Esc>" or len(k) != 1 or k.isspace():
+        return None
+    if tag and k in ("<", "t"):
+        try:
+            end = keys.index(">", i + 1)
+        except ValueError:
+            if "<Esc>" in keys[i + 1 :]:
+                return None
+            raise Incomplete from None
+        name = "".join(keys[i + 1 : end]).lstrip("<").strip()
+        if not name or any(len(x) != 1 for x in keys[i + 1 : end]):
+            return None
+        return f"<{name}>", end + 1
+    return k, i + 1
+
+
+def _surround_into(cmd: Cmd, keys: list[str], i: int) -> Cmd | None:
+    """After ``ys`` / ``ds`` / ``cs``: ``ds{target}``, ``cs{old}{new}``,
+    ``ys{motion or text object}{new}``, ``yss{new}``."""
+    op = cmd.op
+    if op == "d":
+        got = _surround_target(keys, i, tag=False)
+        if got is None:
+            return None
+        cmd.op, cmd.char = "ds", got[0]
+        return cmd
+    if op == "c":
+        old = _surround_target(keys, i, tag=False)
+        if old is None:
+            return None
+        new = _surround_target(keys, old[1], tag=True)
+        if new is None:
+            return None
+        cmd.op, cmd.char, cmd.surround = "cs", old[0], new[0]
+        return cmd
+    cmd.op = "ys"
+    if i >= len(keys):
+        raise Incomplete
+    if keys[i] == "s":
+        cmd.doubled, i = True, i + 1
+    else:
+        digits = ""
+        while i < len(keys) and keys[i].isdigit() and (keys[i] != "0" or digits):
+            digits += keys[i]
+            i += 1
+        if digits:
+            cmd.count = (cmd.count or 1) * int(digits)
+        if i >= len(keys):
+            raise Incomplete
+        k = keys[i]
+        i += 1
+        if k in PREFIXES:
+            if i >= len(keys):
+                raise Incomplete
+            k += keys[i]
+            i += 1
+        if k in ("i", "a"):
+            if i >= len(keys):
+                raise Incomplete
+            if keys[i] not in OBJECTS:
+                return None
+            cmd.obj, i = (k, keys[i]), i + 1
+        else:
+            if _motion_into(cmd, k, keys, i) is None:
+                return None
+            if cmd.motion in ("/", "?"):
+                i = keys.index("<CR>", i) + 1
+            elif cmd.motion in CHAR_MOTIONS or cmd.motion in MARK_MOTIONS:
+                i += 1
+    got = _surround_target(keys, i, tag=True)
+    if got is None:
+        return None
+    cmd.surround = got[0]
+    return cmd
 
 
 def _motion_into(cmd: Cmd, k: str, keys: list[str], i: int) -> Cmd | None:
@@ -532,6 +625,12 @@ class Shared:
         self.last_macro: str | None = None  # for @@
         self.last_shell: str | None = None  # the last :! command (! in the next one)
         self.maps = Maps()  # :map, :nnoremap … and <Leader>
+        self.quickfix: list[quickfix.Entry] = []  # :make / :grep
+        self.qf_index = 0
+        # what :set makeprg& / grepprg& go back to (the glue puts rg's path in grepprg's)
+        self.prg_defaults = dict(quickfix.DEFAULTS)
+        self.makeprg = quickfix.DEFAULTS["makeprg"]
+        self.grepprg = quickfix.DEFAULTS["grepprg"]
 
 
 def _shared(name: str) -> property:
@@ -593,9 +692,14 @@ class Engine:
         # visual block I / A / c: (lines below the first, column or -1 for the line end, pad)
         self._block_insert: tuple[list[int], int, bool] | None = None
         self.confirm: ex.Confirm | None = None  # :s///c waiting for y / n / a / q / l
+        # gc: the buffer's line comment token, or its block comment pair (set by the glue)
+        self.comment: str | tuple[str, str] | None = "#"
         # mappings: keys typed that may still become a longer mapping's lhs; no-remap depth
         self._typeahead: list[str] = []
         self._no_maps = 0
+        # insert mode: CTRL-R / CTRL-V waiting for their key; CTRL-O's one command
+        self._insert_pending: str | None = None
+        self._insert_once = False
         self._map_depth = 0
 
     # -- positions ----------------------------------------------------------------------------
@@ -649,6 +753,18 @@ class Engine:
         return eff
 
     def _feed(self, key: str, buf: Buffer) -> Effects:
+        once = self._insert_once  # set before this key: its command runs now
+        eff = self._feed_mode(key, buf)
+        # insert-mode CTRL-O: back to insert mode once the command is done
+        if once and self.mode == "normal" and not self.keys:
+            self._insert_once = False
+            self.enter_insert(buf)
+            eff.mode = "insert"
+        elif once and self.mode == "insert":
+            self._insert_once = False  # the command itself went to insert mode (o, A …)
+        return eff
+
+    def _feed_mode(self, key: str, buf: Buffer) -> Effects:
         if self.mode == "insert":
             return self._insert_key(key, buf)
         if self.mode == "cmdline":
@@ -818,9 +934,91 @@ class Engine:
 
     # -- insert mode --------------------------------------------------------------------------
     def _insert_key(self, key: str, buf: Buffer) -> Effects:
+        """The keys insert mode gives the plugin (Esc and a few Ctrl keys; typing itself is
+        the editor's)."""
+        if self._insert_pending is not None:
+            kind, self._insert_pending = self._insert_pending, None
+            if key in ("<Esc>", "<C-c>"):
+                return Effects()
+            if kind == "<C-r>":  # a register's text
+                if len(key) != 1:
+                    return Effects()
+                self._insert_text(buf, self.registers.get(key).text)
+            else:  # CTRL-V: the next key as it is
+                literal = {"<Tab>": "\t", "<CR>": "\r", "<Esc>": "\x1b", " ": " "}
+                self._insert_text(buf, literal.get(key, key if len(key) == 1 else ""))
+            return Effects()
         if key in ("<Esc>", "<C-c>"):
             return self._leave_insert(buf)
+        if key in ("<C-r>", "<C-v>", "<C-q>"):
+            self._insert_pending = "<C-r>" if key == "<C-r>" else "<C-v>"
+            return Effects()
+        if key == "<C-o>":  # one normal-mode command, then back (see _feed)
+            caret = buf.caret()
+            eff = self._leave_insert(buf)
+            buf.set_caret(caret)  # the cursor does not step back as with Esc
+            self._insert_once = True
+            return eff
+        at = buf.caret()
+        line = buf.line_of(at)
+        start = buf.line_start(line)
+        before = buf.line(line)[: at - start]
+        if key in ("<C-w>", "<C-u>", "<C-h>"):
+            if key == "<C-h>":
+                n = 1 if at > start else len(buf.eol()) if at > 0 else 0
+            elif not before:  # at a line start: join with the line above, as Vim does
+                n = len(buf.eol()) if at > 0 else 0
+            elif key == "<C-u>":
+                indent = first_nonblank(before) if before.strip() else 0
+                n = len(before) - indent if len(before) > indent else len(before)
+            else:
+                stripped = before.rstrip(" \t")
+                n = len(before) - len(stripped)
+                if stripped:
+                    cls = char_class(stripped[-1])
+                    k = len(stripped)
+                    while k > 0 and char_class(stripped[k - 1]) == cls:
+                        k -= 1
+                    n += len(stripped) - k
+            if n:
+                buf.replace(at - n, at, "")
+                buf.set_caret(at - n)
+            return Effects()
+        if key in ("<C-t>", "<C-d>"):
+            length = buf.length()
+            self._shift(buf, line, ">" if key == "<C-t>" else "<", 1)
+            buf.set_caret(max(start, at + buf.length() - length))
+            return Effects()
+        if key in ("<C-e>", "<C-y>"):  # the character below / above the cursor
+            other = line + (1 if key == "<C-e>" else -1)
+            if 0 <= other < buf.line_count() and len(buf.line(other)) > at - start:
+                self._insert_text(buf, buf.line(other)[at - start])
+            return Effects()
+        if key == "<C-a>":  # the text the last insert typed
+            if self._last_insert_text:
+                self._insert_text(buf, self._last_insert_text)
+            return Effects()
         return Effects(handled=False)
+
+    def _insert_text(self, buf: Buffer, text: str) -> None:
+        at = buf.caret()
+        buf.replace(at, at, text)
+        buf.set_caret(at + len(text))
+
+    @property
+    def insert_pending(self) -> str | None:
+        """Insert-mode ``<C-r>`` / ``<C-v>`` waiting for its key."""
+        return self._insert_pending
+
+    @property
+    def insert_once(self) -> bool:
+        """Insert-mode CTRL-O: one command, then back to insert mode."""
+        return self._insert_once
+
+    def context_mode(self) -> str:
+        """The mode for the key map's ``vim.mode``: while insert-mode CTRL-R / CTRL-V wait
+        for their key, every key must come to the plugin."""
+        return "insert_key" if self.mode == "insert" and self._insert_pending else self.mode
 
     def enter_insert(self, buf: Buffer, change: Change | None = None) -> Effects:
         self.mode = "insert"
@@ -873,6 +1071,18 @@ class Engine:
     # -- normal mode --------------------------------------------------------------------------
     def _normal(self, cmd: Cmd, keys: list[str], buf: Buffer) -> Effects:
         cur = self.cursor(buf)
+        if cmd.op in ("ds", "cs"):
+            spans = surround.find(buf, cur, cmd.char or "")
+            if spans is None:
+                return Effects(failed=True)
+            if cmd.op == "ds":
+                at = surround.delete(buf, spans)
+            else:
+                at = surround.change(buf, spans, cmd.surround or "")
+            self.goto(buf, self.pos(buf, at))
+            eff = Effects()
+            self._record(cmd, keys, eff)
+            return eff
         if cmd.op is not None:
             span = self._op_span(cmd, cur, buf)
             if span is None:
@@ -882,6 +1092,15 @@ class Engine:
                 self.goto(buf, (first, cur[1] if first == cur[0] else 0))
                 rng = "." if last == first else f".,.+{last - first}"
                 return self.enter_cmdline(buf, rng + "!")
+            if cmd.op == "ys":
+                at = surround.wrap(
+                    buf, span[0], span[1], cmd.surround or "", lines=span[2],
+                    whole_lines=cmd.doubled,
+                )  # fmt: skip
+                self.goto(buf, self.pos(buf, at))
+                eff = Effects()
+                self._record(cmd, keys, eff)
+                return eff
             eff = self._apply_op(cmd.op, cmd.reg, span, buf, count=1)
             if cmd.op not in ("y",):
                 self._record(cmd, keys, eff)
@@ -1037,6 +1256,12 @@ class Engine:
         if op == "=":
             buf.set_selection(a, b)
             return Effects(commands=["lsp.format_selection"])
+        if op == "gc":  # commentary.vim
+            if self.comment is None:
+                return Effects(message="gc: no comment token for this syntax (vim.commentstring)")
+            surround.toggle_comments(buf, first, last_line, self.comment)
+            self.goto(buf, (first, first_nonblank(buf.line(first))))
+            return Effects()
         if op in ("gq", "gw"):
             cur = self.cursor(buf)
             width = int(self.options.get("textwidth", 79) or 79)
@@ -1518,7 +1743,7 @@ class Engine:
     def accepts_text(self) -> bool:
         """A typed character (Option / AltGr letters too) is input for the engine: the
         command line, a search pattern, the character of f / t / r."""
-        if self.mode == "cmdline":
+        if self.mode == "cmdline" or (self.mode == "insert" and self._insert_pending):
             return True
         if not self.keys:
             return False
@@ -1869,6 +2094,13 @@ class Engine:
             return self.enter_insert(buf)
         span = self.visual_span(buf)
         a_pos = self.pos(buf, span[0])
+        if act == "S" and cmd.surround:
+            self.last_visual = (self.mode, self.vanchor, self.vcursor)
+            lines = self.mode == "visual_line"
+            self.mode = "normal"
+            at = surround.wrap(buf, span[0], span[1], cmd.surround, lines=lines, whole_lines=False)
+            self.goto(buf, self.pos(buf, at))
+            return Effects(mode="normal")
         op_map = {
             "d": "d",
             "x": "d",
@@ -1894,6 +2126,7 @@ class Engine:
             "=": "=",
             "gq": "gq",
             "gw": "gw",
+            "gc": "gc",
         }
         if act in op_map:
             op = op_map[act]

@@ -2,7 +2,7 @@
 
 Every key Vim handles outside insert mode is bound to ``vim.feed`` with the raw editor key
 as its argument; ``when`` clauses use the context keys the plugin provides (``vim.on``,
-``vim.mode``, ``vim.mac``, ``vim.ctrl.<letter>``)::
+``vim.mode``, ``vim.mac``, ``vim.ctrl.<letter>``; in insert mode ``vim.ictrl.<letter>``)::
 
     uv run python tools/vim_keymap.py          # rewrite the manifest's key map
     uv run python tools/vim_keymap.py --check  # exit 1 if it is out of date (also a test)
@@ -29,7 +29,7 @@ SHIFTED = ["~", "!", "@", "#", "$", "%", "^", "&", "*", "(", ")", "_", "+",
            "{", "}", "|", ":", '"', "<", ">", "?"]  # fmt: skip
 NAMED = ["space", "enter", "backspace", "tab", "escape", "delete", "up", "down", "left",
          "right", "home", "end", "pageup", "pagedown"]  # fmt: skip
-# Ctrl keys used in insert mode (each still gated by vim.ctrl.<letter>)
+# Ctrl keys used in insert mode (each gated by vim.ictrl.<letter>: fewer are on by default)
 INSERT_CTRL = "cowuhtdnpeyrav"
 
 
@@ -37,9 +37,9 @@ def feed(keys: str, when: str) -> dict[str, Any]:
     return {"keys": [keys], "command": "vim.feed", "args": {"key": keys}, "when": when}
 
 
-def ctrl_pair(letter: str, base_when: str) -> list[dict[str, Any]]:
+def ctrl_pair(letter: str, base_when: str, gate_key: str = "vim.ctrl") -> list[dict[str, Any]]:
     """``ctrl+x`` (Windows / Linux) and ``super+x`` (macOS: the physical Control key)."""
-    gate = f"vim.ctrl.{letter}"
+    gate = f"{gate_key}.{letter}"
     return [
         feed(f"ctrl+{letter}", f"{base_when} && !vim.mac && {gate}"),
         feed(f"super+{letter}", f"{base_when} && vim.mac && {gate}"),
@@ -64,7 +64,7 @@ def keymap() -> list[dict[str, Any]]:
     # insert mode: Esc leaves (a completion list closes first), a few Ctrl keys
     out.append(feed("escape", f"{INSERT} && !completion_visible"))
     for letter in INSERT_CTRL:
-        out.extend(ctrl_pair(letter, INSERT))
+        out.extend(ctrl_pair(letter, INSERT, "vim.ictrl"))
     return out
 
 

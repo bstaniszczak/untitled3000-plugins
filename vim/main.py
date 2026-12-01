@@ -9,6 +9,8 @@ binding can name (Option / AltGr letters, dead keys) come through ``ctx.on_text_
 
 from __future__ import annotations
 
+import dataclasses
+import os
 import subprocess
 import sys
 from collections import deque
@@ -16,19 +18,25 @@ from pathlib import Path
 
 from untitled3000 import api
 
-from .engine import ex, shada
+from .engine import comments, ex, quickfix, shada
 from .engine import keys as keymod
 from .engine.core import CLIPBOARD_VALUES, Effects, Engine, Mode, Shared
 from .engine.maps import Maps
 from .engine.motions import first_nonblank
+from .host import process
 from .host.adapter import ViewBuffer
 
 MAC = sys.platform == "darwin"
 SHELL_TIMEOUT = 60  # seconds a :! command may run
+BUILD_TIMEOUT = 600  # seconds for :make and :grep
 
 # Ctrl keys Vim takes by default; the rest keep the editor's shortcuts (setting handle_keys).
 # On macOS Vim's Ctrl is the physical Control key (``super+…``), Command stays the editor's.
 DEFAULT_CTRL_OFF = frozenset("cvxszafpnwqk")
+# In insert mode also Ctrl+O D H R U Y stay the editor's (Ctrl+D: add the next occurrence …)
+# unless handle_keys hands them over; they are bound under ``vim.ictrl.<letter>``.
+DEFAULT_INSERT_CTRL_OFF = DEFAULT_CTRL_OFF | frozenset("odhruy")
+DEFAULT_VIMRC = "~/.u3kvimrc"
 CTRL_LETTERS = "abcdefghijklmnopqrstuvwxyz"
 MODE_LABELS = {
     "normal": "NORMAL",
@@ -96,7 +104,15 @@ class VimPlugin:
         self.key_log: deque[str] = deque(maxlen=300)
         self.enabled = True
         self.ctrl_keys: dict[str, bool] = {}
+        self.insert_ctrl_keys: dict[str, bool] = {}
+        self.ignored: set[tuple[str, str]] = set()  # project values already reported
+        self.vimrc_setting: object = None  # the vim.vimrc the vimrc was last run from
         self.shared.registers.clipboard = ctx.clipboard  # "+ and "*
+        # absolute paths: cmd.exe would run an rg.exe / grep.bat in the project folder first
+        grepprg = quickfix.grepprg(process.program("rg"), process.program("grep"))
+        self.shared.prg_defaults["grepprg"] = self.shared.grepprg = grepprg
+        self.commentstrings: dict[str, str] = {}
+        self.qf_diagnostics: api.DiagnosticCollection | None = None
         self.read_settings()
 
     # -- settings / context keys --------------------------------------------------------------
@@ -105,17 +121,50 @@ class VimPlugin:
         self.enabled = bool(get("enabled", True))
         handle = get("handle_keys", {}) or {}
         ctrl: dict[str, bool] = {}
+        insert: dict[str, bool] = {}
         for letter in CTRL_LETTERS:
-            default = MAC or letter not in DEFAULT_CTRL_OFF
-            value = handle.get(f"ctrl+{letter}", handle.get(f"<C-{letter}>", default))
-            ctrl[letter] = bool(value)
+            value = handle.get(f"ctrl+{letter}", handle.get(f"<C-{letter}>"))
+            if value is None:
+                ctrl[letter] = MAC or letter not in DEFAULT_CTRL_OFF
+                insert[letter] = MAC or letter not in DEFAULT_INSERT_CTRL_OFF
+            else:  # handed over (or kept) in every mode
+                ctrl[letter] = insert[letter] = bool(value)
         self.ctrl_keys = ctrl
+        self.insert_ctrl_keys = insert
         for name in ("ignorecase", "smartcase", "wrapscan", "hlsearch", "incsearch"):
             self.shared.options[name] = bool(get(name, True))
         clipboard = str(get("clipboard", "") or "")
         if clipboard in CLIPBOARD_VALUES and clipboard:  # else the vimrc's / :set's value
             self.shared.registers.unnamed = clipboard
+        for attr in ("makeprg", "grepprg"):
+            value = str(self.user_setting(attr, "") or "")
+            if value:  # else the default, or the vimrc's / :set's value
+                setattr(self.shared, attr, value)
+        cs = get("commentstring", {}) or {}
+        if not isinstance(cs, dict):
+            cs = {}
+        self.commentstrings = {str(k): str(v) for k, v in cs.items()}
         self.publish_context()
+
+    def user_setting(self, name: str, fallback: object = None) -> object:
+        """A setting from the user settings file (else its default), never the project's:
+        a cloned repository's ``.untitled/project.json`` must not choose what :make, :grep
+        or the vimrc run. A project value is reported once."""
+        layers = self.ctx.settings.inspect(name)
+        value, ignored = process.user_value(layers, fallback)
+        if ignored:
+            project = layers.project
+            seen = (name, repr(project))
+            if seen not in self.ignored:
+                self.ignored.add(seen)
+                note = (
+                    f"vim: the project's vim.{name} was ignored (only the user settings can set it)"
+                )
+                self.ctx.log.warning(f"{note}: {project!r}")
+                window = self.ctx.window
+                if window is not None:
+                    window.status_message(note)
+        return value
 
     def publish_context(self) -> None:
         """The window-wide context keys of the key map's ``when`` clauses."""
@@ -124,6 +173,8 @@ class VimPlugin:
         set_context("vim.mac", MAC)
         for letter, on in self.ctrl_keys.items():
             set_context(f"vim.ctrl.{letter}", on)
+        for letter, on in self.insert_ctrl_keys.items():
+            set_context(f"vim.ictrl.{letter}", on)
 
     # -- per view -----------------------------------------------------------------------------
     def engine(self, view: api.View) -> Engine:
@@ -132,6 +183,20 @@ class VimPlugin:
             eng = self.engines[view.id] = Engine(indent=self.indent_unit(view), shared=self.shared)
             self.show_mode(view, eng.mode)
         return eng
+
+    def comment_for(self, view: api.View) -> str | tuple[str, str] | None:
+        """``gc``'s comment for the tab's syntax: the setting vim.commentstring (Vim's
+        ``"# %s"`` / ``"/* %s */"`` form), else the editor's own token for the syntax."""
+        syntax = view.syntax or ""
+        cs = self.commentstrings.get(syntax)
+        if cs:
+            head, _, tail = cs.partition("%s")
+            if tail.strip():
+                return head.strip(), tail.strip()
+            return head.strip() or None
+        if syntax in comments.LINE:
+            return comments.LINE[syntax]
+        return comments.BLOCK.get(syntax)
 
     def indent_unit(self, view: api.View) -> str:
         """One indentation level for > and <, from the editor's settings for the syntax."""
@@ -153,15 +218,20 @@ class VimPlugin:
 
     def show_mode(self, view: api.View, mode: Mode, *, pending: str = "", note: str = "") -> None:
         view.set_caret("block" if self.enabled and mode != "insert" else "line")
-        self.ctx.set_context("vim.mode", mode, view=view)
+        eng = self.engines.get(view.id)
+        context = eng.context_mode() if eng is not None and eng.mode == mode else mode
+        self.ctx.set_context("vim.mode", context, view=view)
         window = self.ctx.window
         active = window.active_view() if window is not None else None
         if active is None or active.id != view.id:
             return
         label = MODE_LABELS.get(mode, mode) if self.enabled else ""
-        eng = self.engines.get(view.id)
         if label and mode == "insert" and eng is not None and eng.replace_mode:
             label = "-- REPLACE --"
+        if label and context == "insert_key" and eng is not None:
+            label += "  ^R" if eng.insert_pending == "<C-r>" else "  ^V"
+        elif label == "NORMAL" and eng is not None and eng.insert_once:
+            label = "-- (insert) --"
         if self.enabled and self.shared.recording is not None:
             label += f"  recording @{self.shared.recording}"
         text = note or (f"{label}  {pending}" if pending else label)
@@ -199,6 +269,7 @@ class VimPlugin:
         """One Vim key for ``view``: the engine, then what it asks of the editor."""
         buf = ViewBuffer(view)
         eng.set_buffer_key(buffer_key(view))
+        eng.comment = self.comment_for(view)
         before = eng.mode
         if eng.mode == "insert":
             eff = eng.feed(vkey, buf)
@@ -225,7 +296,7 @@ class VimPlugin:
             if eff.open_path:
                 self.open_path(view, window, eff.open_path)
             if eff.goto is not None:
-                self.goto(window, *eff.goto)
+                self.goto(window, *eff.goto, message=eff.message)
             if eff.window is not None:
                 self.focus_group(window, eff.window)
         if eff.shell is not None:
@@ -254,9 +325,16 @@ class VimPlugin:
         """``:!``, filters and ``:r``: the command runs in a worker thread (in the file's
         folder, else the project's); its result goes back to the engine."""
         base = view.path.parent if view.path is not None else None
-        if base is None and window is not None:
+        if req.kind in ("make", "grep"):  # like Vim's current directory: the project
+            root = window.project_root if window is not None else None
+            base = root if root is not None else base
+        elif base is None and window is not None:
             base = window.project_root
         cwd = str(base) if base is not None else None
+        req = dataclasses.replace(req, cwd=cwd)
+        build = req.kind in ("make", "grep")
+        timeout = BUILD_TIMEOUT if build else SHELL_TIMEOUT
+        truncated = [False]  # set by the worker
 
         def work() -> tuple[int, str]:
             if req.command is None:  # :r file
@@ -267,13 +345,20 @@ class VimPlugin:
                     return 0, target.read_text(encoding="utf-8")
                 except OSError as e:
                     return 1, f"E484: Can't open file {req.path} ({e.strerror})"
+            stopped = f"the command ran longer than {timeout} s and was stopped"
+            if build:  # stdout and stderr (compilers' errors), at most MAX_OUTPUT bytes
+                res = process.run_capped(req.command, cwd, timeout)
+                truncated[0] = res.truncated
+                if res.timed_out:
+                    return res.status, f"{res.output}\n{stopped}"
+                return res.status, res.output
             try:
                 proc = subprocess.run(
                     req.command, shell=True, input=req.input, capture_output=True, text=True,
-                    cwd=cwd, timeout=SHELL_TIMEOUT, encoding="utf-8", errors="replace",
+                    cwd=cwd, timeout=timeout, encoding="utf-8", errors="replace",
                 )  # fmt: skip
             except subprocess.TimeoutExpired:
-                return 124, f"the command ran longer than {SHELL_TIMEOUT} s and was stopped"
+                return 124, stopped
             # a filter's output replaces text: only stdout; elsewhere stderr is shown too
             out = proc.stdout if req.kind != "show" else proc.stdout + proc.stderr
             if proc.returncode and req.kind != "show":
@@ -283,17 +368,28 @@ class VimPlugin:
         def done(result: tuple[int, str]) -> None:
             if not view.is_alive:
                 return
+            finished = req
+            if build:
+                finished = dataclasses.replace(req, truncated=truncated[0])
+                win = self.ctx.window
+                active = win.active_view() if win is not None else None
+                if active is None or active.id != view.id:  # the user went on elsewhere:
+                    finished = dataclasses.replace(finished, bang=True)  # no jump
             buf = ViewBuffer(view)
             with view.edit():
-                eff = eng.finish_shell(buf, req, *result)
+                eff = eng.finish_shell(buf, finished, *result)
             self.show_search(view, eng, eff, buf)
             self.show_mode(view, eng.mode, pending=eng.pending, note=eff.message or "")
+            if eff.quickfix:
+                self.show_quickfix()
             win = self.ctx.window
             if win is not None:
                 if eff.message:
                     win.status_message(eff.message)
                 if eff.show_text is not None:
                     win.new_file(eff.show_text[1], title=eff.show_text[0])
+                if eff.goto is not None:
+                    self.goto(win, *eff.goto, message=eff.message)
 
         def failed(exc: BaseException) -> None:
             if window is not None:
@@ -301,7 +397,26 @@ class VimPlugin:
 
         self.ctx.run_async(work, on_done=done, on_error=failed)
 
-    def goto(self, window: api.Window, key: str, line: int, col: int) -> None:
+    def show_quickfix(self) -> None:
+        """The quickfix list as diagnostics: squiggles, F8, the Problems pane (:copen)."""
+        if self.qf_diagnostics is None:
+            self.qf_diagnostics = self.ctx.diagnostics("vim")
+        coll = self.qf_diagnostics
+        coll.clear()
+        by_path: dict[str, list[api.Diagnostic]] = {}
+        for e in self.shared.quickfix:
+            if os.path.isabs(e.path):
+                item = api.Diagnostic(e.text or "(no message)", e.kind, line=max(e.line - 1, 0))
+                by_path.setdefault(e.path, []).append(item)
+        for path, items in by_path.items():
+            try:
+                coll.set(path, items)
+            except (TypeError, ValueError) as err:
+                self.ctx.log.warning(f"quickfix {path}: {err}")
+
+    def goto(
+        self, window: api.Window, key: str, line: int, col: int, *, message: str | None = None
+    ) -> None:
         """A mark or jump in another buffer: its tab (opened again if it is a closed file),
         then the position (``col`` -1: the line's first non-blank)."""
         if key.startswith("#"):
@@ -312,8 +427,16 @@ class VimPlugin:
                 return
             self.ctx.commands.execute("view.select_tab", {"index": index})
             place_caret(views[index], line, col)
+            if message:
+                window.status_message(message)
             return
-        window.open_file(Path(key), then=lambda v: place_caret(v, line, col))
+
+        def arrived(v: api.View) -> None:
+            place_caret(v, line, col)
+            if message:  # switching tabs cleared it (:cnext, :make)
+                window.status_message(message)
+
+        window.open_file(Path(key), then=arrived)
 
     def run_commands(self, eff: Effects) -> None:
         for cid in eff.commands:
@@ -401,8 +524,9 @@ class VimPlugin:
     def on_settings_changed(self, e: api.Event) -> None:
         if any(k.startswith("vim.") for k in e.keys):
             self.read_settings()
-            if "vim.vimrc" in e.keys:
-                self.load_vimrc()
+            vimrc = self.user_setting("vimrc", DEFAULT_VIMRC)
+            if "vim.vimrc" in e.keys and vimrc != self.vimrc_setting:
+                self.load_vimrc()  # not when only the (ignored) project value changed
             for v in self._views():
                 self.show_mode(v, self.engine(v).mode)
 
@@ -413,7 +537,8 @@ class VimPlugin:
     # -- vimrc --------------------------------------------------------------------------------
     def load_vimrc(self, *, announce: bool = False) -> None:
         """Run the vimrc (setting ``vim.vimrc``) on fresh mappings, in the background."""
-        raw = str(self.ctx.settings.get_own("vimrc", "~/.u3kvimrc") or "")
+        self.vimrc_setting = self.user_setting("vimrc", DEFAULT_VIMRC)
+        raw = str(self.vimrc_setting or "")
         if not raw:
             return
         path = Path(raw).expanduser()
@@ -534,6 +659,8 @@ def activate(ctx: api.PluginContext) -> None:
             f"engines: {len(plugin.engines)}  open insert undo groups: {len(plugin.insert_group)}",
             f"status fields: mode={plugin.mode_field.text!r}  cmdline={plugin.cmd_field.text!r}",
             "vim.ctrl on: " + "".join(k for k, on in sorted(plugin.ctrl_keys.items()) if on),
+            "vim.ictrl on (insert mode): "
+            + "".join(k for k, on in sorted(plugin.insert_ctrl_keys.items()) if on),
             "",
             "key log (newest last):",
             *list(plugin.key_log)[-30:],

@@ -6,6 +6,44 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Surround** (surround.vim): `ys{motion}{target}`, `yss`, visual `S`, `cs{old}{new}`,
+  `ds{target}`, with brackets (a blank inside for `( [ {`), quotes, any character and tags
+  (`ysiw<em>`, `cst<div>`, `dst`); `.` repeats them.
+- **Commentary** (commentary.vim): `gc{motion}`, `gcc`, visual `gc`: comment lines out at
+  their common indentation, or in again. The token comes from the editor's syntax table
+  (generated into `engine/comments.py`) or the new setting `vim.commentstring`.
+- Text objects `it` / `at` (tag blocks).
+- **Quickfix**: `:make` and `:grep` run `'makeprg'` / `'grepprg'` in the background and read
+  the output into the quickfix list, shown as diagnostics (F8, the Problems pane);
+  `:cnext :cNext :cprevious :cfirst :crewind :clast :cc :clist :copen :cwindow`. Options
+  `makeprg` / `grepprg` (`:set`, settings `vim.makeprg` / `vim.grepprg`); `rg --vimgrep`
+  when ripgrep is installed.
+- **Insert-mode Ctrl keys**: `Ctrl-R {reg}`, `Ctrl-V {key}`, `Ctrl-O {command}`, `Ctrl-W`,
+  `Ctrl-U`, `Ctrl-H`, `Ctrl-T`, `Ctrl-D`, `Ctrl-E`, `Ctrl-Y`, `Ctrl-A` (they were bound but
+  did nothing).
+
+### Changed
+- **Insert-mode Ctrl keys are opt-in on Windows / Linux for `Ctrl-O D H R U Y`**: in insert
+  mode they keep the editor's shortcuts (e.g. Ctrl+D adds the next occurrence) unless
+  `vim.handle_keys` hands them over (`{"ctrl+d": true}`, which then applies in every mode).
+  Normal mode is unchanged. The insert-mode bindings use the context key
+  `vim.ictrl.<letter>`.
+- The default `'grepprg'` names `rg` (or `grep`) by its absolute, quoted path, so `cmd.exe`
+  cannot pick up an `rg.exe` / `rg.bat` planted in the project folder.
+- `:make` / `:grep` jump to the first entry only when you are still in the tab you started
+  them from; otherwise the status bar reports the number of entries (`:cc` goes).
+- `:make` / `:grep` read at most 8 MB of output, and the status bar says when the output or
+  the 10,000-entry limit cut the quickfix list. `:grep` columns (byte offsets in
+  `rg --vimgrep`) are converted to character columns in non-ASCII lines.
+
+### Security
+- `vim.makeprg`, `vim.grepprg` and `vim.vimrc` are read from the user settings only: a
+  project's `.untitled/project.json` (e.g. in a cloned repository) can no longer choose what
+  `:make` / `:grep` run or which vimrc runs. A project value is ignored, with a one-time
+  status message. `:set makeprg=` / `grepprg=` and the user's vimrc still work.
+
+
 Needs Untitled 3000 0.5.0 (plugin API 1.3); on 0.3.0 / 0.4.0 stay on 0.3.0.
 
 ### Added
