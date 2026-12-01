@@ -17,8 +17,25 @@ Install an assembler and VICE:
   Java);
 - [VICE](https://vice-emu.sourceforge.io/) (`x64sc`).
 
+- macOS (Homebrew): `brew install acme tass64 vice`; Linux: the distribution's `acme`,
+  `64tass` and `vice` packages; Windows: the projects' downloads (VICE's GTK3 build), then
+  add their folders to PATH or name the programs in the settings.
+
 Put them on PATH or name them in the settings below. Files ending in `.asm`, `.a`, `.a65`,
-`.s65`, `.tas`, `.inc`, `.6502` or `.65s` get the features.
+`.s65`, `.tas`, `.inc`, `.6502` or `.65s` get the features. Windows, macOS and Linux;
+debugging needs ACME or 64tass (KickAssembler programs build and run, but do not debug).
+
+**First steps**: open a folder with a `.asm` file (the example below), press **Ctrl+F5** to
+build it and run it in VICE, then **F9** on a line and **F5** to stop there in the debugger.
+
+| Key (in an assembly file / while debugging) | Command |
+|---|---|
+| Ctrl+Shift+B | C64: Build PRG |
+| Ctrl+F5 | C64: Build and Run in VICE |
+| F5 | C64: Debug in VICE (Continue when stopped) |
+| F9 | C64: Toggle Breakpoint |
+| F6 / F10 / F11 / Shift+F11 | Pause / Step Over / Step Into / Step Out |
+| Shift+F5 | C64: Stop Debugging |
 
 ## What it does
 
