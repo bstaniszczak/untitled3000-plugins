@@ -20,6 +20,13 @@ The first version. Needs Untitled 3000 0.4.0 (plugin API 1.2).
   no project Python, a settings import error, a hang: URL confs (`path()` / `re_path()` /
   `include()`, `app_name`, `i18n_patterns`), templates of `DIRS` and the project's apps,
   models and migrations from their source; the panes and hovers say "static mode" and why.
+- Static mode knows the **admin's URL names**: for every mounted site (`admin.site`, a
+  custom `AdminSite` with its `name`, an `AdminConfig.default_site`) its own pages and
+  `<app_label>_<model_name>_changelist` / `_add` / `_change` / `_delete` / `_history` of
+  every model registered on it (`@admin.register`, `site.register(…)`). F12 on
+  `reverse("admin:shop_order_changelist")` opens the `ModelAdmin` class, the hover says
+  "admin changelist of `shop.Order` → `OrderAdmin`", and the URLs pane lists them with an
+  `admin` tag. A package in `INSTALLED_APPS` takes the label of its `apps.py` `AppConfig`.
 - **Go to Definition** (F12) and **hover** on URL names — `reverse()`, `reverse_lazy()`,
   `redirect()`, `resolve_url()`, `{% url %}`, Jinja's `url()` — to the view (decorators
   unwrapped, `as_view()` → the class), and on template names — `render()`,

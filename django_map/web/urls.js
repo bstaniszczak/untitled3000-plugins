@@ -66,12 +66,14 @@ function render() {
       if (r.name) head.append(element("span", "name", r.name));
       if (r.kind === "class") head.append(element("span", "tag", "class"));
       if (r.kind === "include") head.append(element("span", "tag", "include"));
+      if (r.admin) head.append(element("span", "tag", "admin"));
       if (r.i18n) head.append(element("span", "tag", "i18n"));
       div.append(head);
       const deco = r.decorators.length ? `  @${r.decorators.join(" @")}` : "";
       const where = r.where ? `  ·  ${r.where}` : "";
       div.append(element("div", "view", `${r.view}${deco}${where}`));
       div.title = r.can_open ? "Open the view" : "The view's source is not available";
+      if (r.admin) div.title += " (a URL the Django admin generates)";
       list.append(div);
     }
   }

@@ -63,12 +63,24 @@ the project runs:
 * templates in the `DIRS` of `TEMPLATES` and the `templates/` folders of the project's own
   apps (not of installed packages);
 * models (fields, relations, abstract bases, proxies) and migrations of the project's own
-  apps.
+  apps;
+* the URL names the **admin** generates for every mounted site — `path("admin/",
+  admin.site.urls)`, a custom `AdminSite` (`ops_site = OpsSite(name="ops")`, its namespace
+  from `name=` or the class's `__init__`; an `AdminConfig.default_site`): the site's own
+  pages (`admin:index`, `admin:login` …) and, for every model the project's code registers
+  on it (`@admin.register(Model, …, site=…)`, `site.register(Model, ModelAdmin)`,
+  `site.register([M1, M2])`), `admin:<app_label>_<model_name>_changelist` / `_add` /
+  `_change` / `_delete` / `_history`. F12 goes to the `ModelAdmin` class (or the
+  `register` call when there is none); the app label comes from the model's
+  `Meta.app_label`, else the installed app (its `AppConfig.label`), else — a guess — the
+  package of the model's module, and a name whose label differs from the guess still finds
+  the model when only one model has that name. Registrations of third-party apps (e.g.
+  `auth`'s `User`) and URLs a site or `ModelAdmin` adds in its own `get_urls()` are not read.
 
 The URLs pane and the diagrams say **"static mode"** and the reason (the status bar says
 it once too); hovers end with *static mode*. Things only Django knows are missing there:
-views of third-party apps, the admin's URLs, the default template names of class-based
-views, the applied migrations.
+views of third-party apps, the default template names of class-based views, the applied
+migrations.
 
 ## Go to Definition and hover
 
@@ -90,7 +102,7 @@ is; for a template, the file it resolves to — or that it was not found.
 ## The panes
 
 * **Django URLs** — every URL pattern: route, name (`namespace:name`), view, decorators,
-  `i18n` / `class` / `include` tags. Filter by any word, group by namespace or app, click a
+  `i18n` / `class` / `include` / `admin` tags (`admin`: a URL the admin generates). Filter by any word, group by namespace or app, click a
   row (or Enter) to open the view. ⟳ reads the project again. **Django: Toggle URLs Pane**
   (`django.toggle_urls_pane`) shows / hides it (also in the *View* menu).
 * **Django Diagram** — the last model diagram or migration graph, drawn with

@@ -110,20 +110,27 @@ def test_reverse_target(backend: Runner) -> None:
 
 
 def test_the_static_reading_agrees_with_django(backend: Runner, project: Path) -> None:
+    every = backend.request("urls")["urls"]
     live_urls = {
         u["full_name"]: (u["route"], u["view"], u["kind"], u["line"])
-        for u in backend.request("urls")["urls"]
+        for u in every
         if u["full_name"] and "admin" not in u["namespaces"] and u["full_name"] != "go"
     }
     manage = common.find_manage_dir(str(project))
     assert manage is not None
     sp = StaticProject(str(project), manage, "mysite.settings", "manage.py")
+    static = sp.urls()
     static_urls = {
         u["full_name"]: (u["route"], u["view"], u["kind"], u["line"])
-        for u in sp.urls()
-        if u["full_name"] and u["full_name"] != "go"
+        for u in static
+        if u["full_name"] and u["kind"] != "admin" and u["full_name"] != "go"
     }
     assert static_urls == live_urls
+    # the admin site's own URLs: the names and routes Django generates (its registrations
+    # of third-party models, e.g. auth's, are not read statically)
+    live_admin = {u["full_name"]: u["route"] for u in every if "admin" in u["namespaces"]}
+    static_admin = {u["full_name"]: u["route"] for u in static if u["kind"] == "admin"}
+    assert static_admin and static_admin.items() <= live_admin.items()
 
 
 def test_templates(backend: Runner, project: Path) -> None:

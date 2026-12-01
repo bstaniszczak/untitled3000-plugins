@@ -27,7 +27,25 @@ def view_text(entry: Mapping[str, Any]) -> str:
         return f"`{view}` (class-based)"
     if kind == "include":
         return f"`{view}` (included URLs)"
+    if kind == "admin":
+        return f"`{view}` (admin)"
     return f"`{view}`"
+
+
+def admin_text(info: Mapping[str, Any]) -> str:
+    """What an URL the admin generates is: ``admin changelist of `shop.Order` →
+    `OrderAdmin```, ``admin site `admin`: index``."""
+    action = str(info.get("action") or "")
+    model = info.get("model")
+    if model:
+        admin = info.get("model_admin")
+        text = f"admin {action} of `{model}` → " + (
+            f"`{str(admin).rpartition('.')[2]}`" if admin else "`ModelAdmin` (no own class)"
+        )
+        return text + ("" if info.get("exact", True) else " — app label guessed")
+    site_class = info.get("site_class")
+    text = f"admin site `{info.get('site', 'admin')}`: {action}"
+    return text + (f" (`{str(site_class).rpartition('.')[2]}`)" if site_class else "")
 
 
 def url_hover(
@@ -40,7 +58,8 @@ def url_hover(
     parts: list[str] = []
     for m in matches:
         lines = [f"**URL `{m.get('full_name') or name}`** → `{m.get('route', '')}`"]
-        lines.append(f"view: {view_text(m)}")
+        info = m.get("admin")
+        lines.append(admin_text(info) if isinstance(info, Mapping) else f"view: {view_text(m)}")
         decorators = m.get("decorators") or []
         if decorators:
             lines.append("decorators: " + " ".join(f"`@{d}`" for d in decorators))
@@ -82,6 +101,7 @@ def url_rows(urls: Iterable[Mapping[str, Any]], shown: Shown) -> list[dict[str, 
                 "decorators": list(u.get("decorators") or []),
                 "where": place(u, shown),
                 "i18n": bool(u.get("i18n")),
+                "admin": bool(u.get("admin")),
                 "can_open": bool(u.get("file")),
             }
         )

@@ -9,7 +9,12 @@ Python, an import error in the settings, a ``django.setup()`` that hangs). Best 
   views found through the URL module's imports;
 * templates: the ``DIRS`` of ``TEMPLATES`` and the ``templates/`` folders of the project's
   own apps (third-party apps are not looked at);
-* models and migrations of the project's own apps, from their source.
+* models and migrations of the project's own apps, from their source;
+* the URL names the **admin** generates for a mounted site (``path("admin/",
+  admin.site.urls)``, a custom ``AdminSite``): the site's own pages and, for every model
+  registered on it (``@admin.register``, ``site.register(…)``),
+  ``<app_label>_<model_name>_changelist`` / ``_add`` / ``_change`` / ``_delete`` /
+  ``_history`` — the view is the ``ModelAdmin`` class.
 
 The JSON shapes are those of the live backend (``live.py``); everything is marked
 ``"static": true`` by the editor side. Standard library only, Python 3.10+.
@@ -19,7 +24,7 @@ from __future__ import annotations
 
 import ast
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Container
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -35,6 +40,30 @@ PATH_CALLS = frozenset({"path", "re_path", "url"})
 REGEX_CALLS = frozenset({"re_path", "url"})
 RELATIONS = {"ForeignKey": "fk", "OneToOneField": "o2o", "ManyToManyField": "m2m"}
 DEFAULT_LANGUAGE = "en-us"
+
+# the admin: Django's default site, its ``register`` decorator, the URLs a site generates
+DEFAULT_SITE = "django.contrib.admin.site"
+DEFAULT_SITES = frozenset({DEFAULT_SITE, "django.contrib.admin.sites.site", "admin.site"})
+ADMIN_REGISTER = frozenset(
+    {"django.contrib.admin.register", "django.contrib.admin.decorators.register", "admin.register"}
+)
+SITE_VIEWS = (  # AdminSite.get_urls(): (name, route)
+    ("index", ""),
+    ("login", "login/"),
+    ("logout", "logout/"),
+    ("password_change", "password_change/"),
+    ("password_change_done", "password_change/done/"),
+    ("autocomplete", "autocomplete/"),
+    ("jsi18n", "jsi18n/"),
+    ("view_on_site", "r/<path:content_type_id>/<path:object_id>/"),
+)
+MODEL_VIEWS = (  # ModelAdmin.get_urls(): (action, route below <app_label>/<model_name>/)
+    ("changelist", ""),
+    ("add", "add/"),
+    ("history", "<path:object_id>/history/"),
+    ("delete", "<path:object_id>/delete/"),
+    ("change", "<path:object_id>/change/"),
+)
 
 
 class Unknown(Exception):
@@ -241,6 +270,111 @@ def read_imports(tree: ast.Module, package: str) -> Imports:
     return imp
 
 
+def resolve_name(dotted: str, imports: Imports, module: str, local: Container[str]) -> str:
+    """The full dotted path of a name as written in ``module``: through its imports, or
+    ``module.name`` for a name of the module itself (``local``); else as written."""
+    head, _, rest = dotted.partition(".")
+    tail = f".{rest}" if rest else ""
+    if head in imports.attrs:
+        mod, attr = imports.attrs[head]
+        return f"{mod}.{attr}{tail}"
+    if head in imports.modules:
+        target = imports.modules[head]
+        return dotted if dotted.startswith(target + ".") else target + tail
+    if head in local:
+        return f"{module}.{dotted}"
+    return dotted
+
+
+def assigned_names(tree: ast.Module) -> set[str]:
+    """The names a module assigns at the top level."""
+    out: set[str] = set()
+    for node in tree.body:
+        targets = (
+            node.targets
+            if isinstance(node, ast.Assign)
+            else [node.target]
+            if isinstance(node, ast.AnnAssign)
+            else []
+        )
+        out.update(t.id for t in targets if isinstance(t, ast.Name))
+    return out
+
+
+def _class_at(tree: ast.Module | None, line: int | None) -> ast.ClassDef | None:
+    if tree is None or line is None:
+        return None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef) and node.lineno == line:
+            return node
+    return None
+
+
+def _class_attrs(node: ast.ClassDef) -> dict[str, Any]:
+    """The constant class attributes (``name = "x"``) of a class body."""
+    return {
+        t.id: common.const(n.value)
+        for n in node.body
+        if isinstance(n, ast.Assign)
+        for t in n.targets
+        if isinstance(t, ast.Name)
+    }
+
+
+def _skipped_for_admin(path: str) -> bool:
+    """Tests and migrations register nothing on the project's admin."""
+    parts = path.replace("\\", "/").split("/")
+    name = parts[-1]
+    return (
+        "migrations" in parts[:-1]
+        or "tests" in parts[:-1]
+        or name.startswith("test_")
+        or name in ("tests.py", "conftest.py")
+    )
+
+
+@dataclass
+class Scope:
+    """The names of one module: its imports, what it defines or assigns at the top level,
+    the modules it star-imports."""
+
+    module: str
+    imports: Imports
+    local: set[str]
+    stars: list[str]
+
+    def resolve(self, dotted: str) -> str:
+        return resolve_name(dotted, self.imports, self.module, self.local)
+
+
+@dataclass(frozen=True)
+class AdminSite:
+    """A mounted admin site: ``key`` = the dotted path of the site object, ``namespace`` =
+    its ``name`` (the URL instance namespace), ``cls`` = its class (None: Django's own)."""
+
+    key: str
+    namespace: str
+    cls: str | None = None
+    file: str | None = None
+    line: int | None = None
+
+
+@dataclass(frozen=True)
+class Registration:
+    """A model registered on an admin site (``site`` = the dotted path of the site
+    expression). ``exact``: the app label is known (``Meta.app_label``, ``INSTALLED_APPS``),
+    not guessed from the module. ``file`` / ``line``: the ``ModelAdmin`` class, else the
+    ``register`` call."""
+
+    site: str
+    model: str
+    app_label: str
+    exact: bool
+    model_admin: str | None
+    file: str
+    line: int
+
+
 class StaticProject:
     def __init__(self, root: str, manage_dir: str, settings_module: str, source: str) -> None:
         self.root = os.path.abspath(root)
@@ -248,6 +382,10 @@ class StaticProject:
         self.settings_module = settings_module
         self.settings_source = source
         self._trees: dict[str, tuple[float, ast.Module | None, str]] = {}
+        self._no_admin: dict[str, float] = {}  # files without "register" (their mtime)
+        self._registrations_cache: list[Registration] | None = None  # during urls()
+        self._apps: list[dict[str, Any]] | None = None
+        self.default_site_class: str | None = None  # an AdminConfig's default_site
         self.settings = SettingsReader(self.module_file).read(settings_module)
         self.language = str(self.settings.get("LANGUAGE_CODE") or DEFAULT_LANGUAGE)
 
@@ -319,6 +457,8 @@ class StaticProject:
 
     # -- apps -----------------------------------------------------------------------------------
     def apps(self) -> list[dict[str, Any]]:
+        if self._apps is not None:
+            return self._apps
         out: list[dict[str, Any]] = []
         for entry in self.settings.get("INSTALLED_APPS") or []:
             if not isinstance(entry, str):
@@ -332,6 +472,7 @@ class StaticProject:
                     "path": os.path.dirname(path) if path else None,
                 }
             )
+        self._apps = out
         return out
 
     def _app_name(self, entry: str) -> tuple[str, str]:
@@ -343,19 +484,31 @@ class StaticProject:
                 tree, _ = self.tree(path)
                 for node in tree.body if tree else []:
                     if isinstance(node, ast.ClassDef) and node.name == cls:
-                        attrs = {
-                            t.id: common.const(n.value)
-                            for n in node.body
-                            if isinstance(n, ast.Assign)
-                            for t in n.targets
-                            if isinstance(t, ast.Name)
-                        }
+                        attrs = _class_attrs(node)
+                        if isinstance(attrs.get("default_site"), str):
+                            self.default_site_class = str(attrs["default_site"])
+                        bases = {_dotted(b).rpartition(".")[2] for b in node.bases}
+                        if not attrs.get("name") and bases & {"AdminConfig", "SimpleAdminConfig"}:
+                            attrs["name"] = "django.contrib.admin"  # inherited from Django's
                         name = attrs.get("name") or module.rpartition(".")[0]
                         label = attrs.get("label") or str(name).rpartition(".")[2]
                         return str(name), str(label)
             pkg = module.rpartition(".")[0] if module.endswith(".apps") else module
             return pkg, pkg.rpartition(".")[2]
-        return entry, entry.rpartition(".")[2]
+        # a package: Django uses the AppConfig of its apps.py (the only one, or default = True)
+        label = entry.rpartition(".")[2]
+        path = self.module_file(f"{entry}.apps")
+        tree = self.tree(path)[0] if path is not None else None
+        configs = [
+            _class_attrs(node)
+            for node in (tree.body if tree is not None else [])
+            if isinstance(node, ast.ClassDef)
+            and any(_dotted(b).rpartition(".")[2] == "AppConfig" for b in node.bases)
+        ]
+        chosen = [c for c in configs if c.get("default") is True] or configs
+        if len(chosen) == 1 and isinstance(chosen[0].get("label"), str):
+            label = str(chosen[0]["label"])
+        return entry, label
 
     def local_apps(self) -> list[dict[str, Any]]:
         return [a for a in self.apps() if a["path"]]
@@ -402,7 +555,11 @@ class StaticProject:
         if not isinstance(conf, str):
             return []
         out: list[dict[str, Any]] = []
-        self._urlconf(conf, "/", [], [], False, out, set())
+        self._registrations_cache = None  # the admin registrations: read again, once
+        try:
+            self._urlconf(conf, "/", [], [], False, out, set())
+        finally:
+            self._registrations_cache = None
         return out
 
     def _urlconf(
@@ -449,6 +606,315 @@ class StaticProject:
                     else:
                         ctx.lists[t.id] = value
         return ctx.app_name
+
+    # -- the admin ------------------------------------------------------------------------------
+    def scope(self, path: str) -> Scope | None:
+        tree, _ = self.tree(path)
+        if tree is None:
+            return None
+        module = self.module_of(path)
+        package = module if path.endswith("__init__.py") else module.rpartition(".")[0]
+        local = assigned_names(tree)
+        stars: list[str] = []
+        for node in tree.body:
+            if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                local.add(node.name)
+            elif isinstance(node, ast.ImportFrom) and any(a.name == "*" for a in node.names):
+                stars.append(resolve_relative(package, node.module, node.level))
+        return Scope(module, read_imports(tree, package), local, stars)
+
+    def admin_site(self, key: str, depth: int = 0) -> AdminSite:
+        """The site object at ``key`` (``ops_site = OpsSite(name="ops")``): its namespace —
+        ``name=``, else the default of its class's ``__init__`` / a ``name`` class
+        attribute, else ``"admin"`` like Django."""
+        if key == DEFAULT_SITE:
+            self.apps()  # reads the default_site of an AdminConfig in INSTALLED_APPS
+            cls = self.default_site_class
+            file, line = self.locate(cls) if cls else (None, None)
+            if file is None or line is None:
+                return AdminSite(key, "admin", cls)
+            return AdminSite(key, self._site_class_name(file, line) or "admin", cls, file, line)
+        module, _, var = key.rpartition(".")
+        path = self.module_file(module) if module else None
+        scope = self.scope(path) if path is not None else None
+        tree = self.tree(path)[0] if path is not None else None
+        if scope is None or tree is None:
+            return AdminSite(key, "admin")
+        for node in tree.body:
+            if not (
+                isinstance(node, ast.Assign)
+                and isinstance(node.value, ast.Call)
+                and any(isinstance(t, ast.Name) and t.id == var for t in node.targets)
+            ):
+                continue
+            call = node.value
+            kw = {k.arg: k.value for k in call.keywords if k.arg}
+            name = common.const(kw.get("name")) or (
+                common.const(call.args[0]) if call.args else None
+            )
+            cls = scope.resolve(_dotted(call.func)) or None
+            file, line = self.locate(cls) if cls and "." in cls else (None, None)
+            if line is None:
+                file = None
+            if not isinstance(name, str) or not name:
+                name = self._site_class_name(file, line) or "admin"
+            return AdminSite(key, name, cls, file, line)
+        if depth < 5 and var in scope.imports.attrs:  # re-exported: follow the import
+            mod, attr = scope.imports.attrs[var]
+            return self.admin_site(f"{mod}.{attr}", depth + 1)
+        return AdminSite(key, "admin")
+
+    def _site_class_name(self, file: str | None, line: int | None) -> str | None:
+        node = _class_at(self.tree(file)[0], line) if file else None
+        if node is None:
+            return None
+        for stmt in node.body:
+            if isinstance(stmt, ast.FunctionDef) and stmt.name == "__init__":
+                a = stmt.args
+                pairs = list(zip(a.args[len(a.args) - len(a.defaults) :], a.defaults, strict=True))
+                pairs += [(k, d) for k, d in zip(a.kwonlyargs, a.kw_defaults, strict=True) if d]
+                for arg, default in pairs:
+                    if arg.arg == "name" and isinstance(common.const(default), str):
+                        return str(common.const(default))
+        name = _class_attrs(node).get("name")
+        return name if isinstance(name, str) and name else None
+
+    def admin_registrations(self) -> list[Registration]:
+        """Every model the project's own code registers on an admin site."""
+        out: list[Registration] = []
+        for path in common.python_files(self.root):
+            if _skipped_for_admin(os.path.relpath(path, self.root)):
+                continue
+            try:
+                mtime = os.path.getmtime(path)
+            except OSError:
+                continue
+            if self._no_admin.get(path) == mtime:
+                continue
+            cached = self._trees.get(path)
+            if cached is not None and cached[0] == mtime:
+                text = cached[2]
+            else:
+                try:
+                    with open(path, encoding="utf-8") as f:
+                        text = f.read()
+                except (OSError, UnicodeDecodeError):
+                    continue
+            if "register" not in text:
+                self._no_admin[path] = mtime
+                continue
+            out += self._registrations(path)
+        return out
+
+    def _registrations(self, path: str) -> list[Registration]:
+        tree, _ = self.tree(path)
+        scope = self.scope(path)
+        if tree is None or scope is None:
+            return []
+        out: list[Registration] = []
+        decorators: set[int] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef):
+                for d in node.decorator_list:
+                    if not isinstance(d, ast.Call):
+                        continue
+                    decorators.add(id(d))
+                    if scope.resolve(_dotted(d.func)) not in ADMIN_REGISTER:
+                        continue
+                    kw = {k.arg: k.value for k in d.keywords if k.arg}
+                    site = self._site_key(kw.get("site"), scope)
+                    if site is None:
+                        continue
+                    admin = f"{scope.module}.{node.name}"
+                    for m in d.args:
+                        out += self._registered(m, scope, site, admin, path, node.lineno)
+        for node in ast.walk(tree):
+            if (
+                not isinstance(node, ast.Call)
+                or id(node) in decorators
+                or not isinstance(node.func, ast.Attribute)
+                or node.func.attr != "register"
+            ):
+                continue
+            site = self._site_key(node.func.value, scope)
+            if site is None:
+                continue
+            kw = {k.arg: k.value for k in node.keywords if k.arg}
+            models = node.args[0] if node.args else kw.get("model_or_iterable")
+            admin_node = node.args[1] if len(node.args) > 1 else kw.get("admin_class")
+            admin: str | None = None
+            file, line = path, node.lineno
+            if admin_node is not None and _dotted(admin_node):
+                admin = scope.resolve(_dotted(admin_node))
+                where = self.locate(admin) if "." in admin else (None, None)
+                if where[0] is not None and where[1] is not None:
+                    file, line = where[0], where[1]
+            items = models.elts if isinstance(models, (ast.List, ast.Tuple)) else [models]
+            for m in items:
+                if m is not None:
+                    out += self._registered(m, scope, site, admin, file, line)
+        return out
+
+    @staticmethod
+    def _site_key(node: ast.AST | None, scope: Scope) -> str | None:
+        """The dotted path of a site expression (None = the default site)."""
+        if node is None:
+            return DEFAULT_SITE
+        dotted = _dotted(node)
+        if not dotted:
+            return None
+        key = scope.resolve(dotted)
+        return DEFAULT_SITE if key in DEFAULT_SITES or dotted == "admin.site" else key
+
+    def _registered(
+        self,
+        node: ast.AST,
+        scope: Scope,
+        site: str,
+        admin: str | None,
+        file: str,
+        line: int,
+    ) -> list[Registration]:
+        dotted = _dotted(node)
+        if not dotted:
+            return []
+        name = dotted.rpartition(".")[2]
+        full = scope.resolve(dotted)
+        where: tuple[str | None, int | None] = (None, None)
+        if "." in full:
+            where = self.locate(full)
+        if where[1] is None:
+            for star in scope.stars:  # from .models import *
+                found = self.locate(f"{star}.{name}")
+                if found[1] is not None:
+                    where = found
+                    break
+        label, exact = self._model_label(where[0], where[1], full, scope)
+        return [Registration(site, name, label, exact, admin, file, line)]
+
+    def _model_label(
+        self, file: str | None, line: int | None, full: str, scope: Scope
+    ) -> tuple[str, bool]:
+        """``(app label, exact)`` of a model: its ``Meta.app_label``, else the installed app
+        its module belongs to, else (a guess) the package that holds the module."""
+        node = _class_at(self.tree(file)[0], line) if file else None
+        for stmt in node.body if node is not None else []:
+            if isinstance(stmt, ast.ClassDef) and stmt.name == "Meta":
+                label = _class_attrs(stmt).get("app_label")
+                if isinstance(label, str) and label:
+                    return label, True
+        module = self.module_of(file) if file else full.rpartition(".")[0]
+        label = self.app_of(module) if module else ""
+        if label:
+            return label, True
+        for candidate in (module, scope.module):
+            parts = candidate.split(".")[:-1]
+            while parts and parts[-1] == "models":
+                parts.pop()
+            if parts:
+                return parts[-1], False
+        return self.app_of(scope.module) or scope.module.rpartition(".")[2], False
+
+    def admin_urls(
+        self,
+        site: AdminSite,
+        prefix: str,
+        namespaces: list[str],
+        app_names: list[str],
+        i18n: bool,
+        urlconf: str,
+        urlconf_file: str,
+        urlconf_line: int,
+    ) -> list[dict[str, Any]]:
+        """The URLs a mounted site generates (like ``AdminSite.get_urls()``): its own pages,
+        five per registered model, ``app_list``. Each is marked ``"kind": "admin"`` with an
+        ``"admin"`` dict (site, action, model …)."""
+        if self._registrations_cache is None:
+            self._registrations_cache = self.admin_registrations()
+        leaf = site.key.rpartition(".")[2]
+        regs = [
+            r
+            for r in self._registrations_cache
+            if r.site == site.key or r.site.rpartition(".")[2] == leaf
+        ]
+        ns = [*namespaces, site.namespace]
+        apps = [*app_names, "admin"]
+        out: list[dict[str, Any]] = []
+
+        def add(
+            route: str,
+            name: str,
+            view: str,
+            file: str | None,
+            line: int | None,
+            app: str,
+            info: dict[str, Any],
+            regex: bool = False,
+        ) -> None:
+            e: dict[str, Any] = {
+                "route": prefix + _route_text(route, regex),
+                "pattern": route,
+                "name": name,
+                "namespaces": list(ns),
+                "app_names": list(apps),
+                "view": view,
+                "kind": "admin",
+                "decorators": [],
+                "file": file,
+                "line": line,
+                "app": app,
+                "i18n": i18n,
+                "regex": regex,
+                "urlconf": urlconf,
+                "urlconf_file": urlconf_file,
+                "urlconf_line": urlconf_line,
+                "admin": {"site": site.namespace, "site_class": site.cls, **info},
+            }
+            _finish(e)
+            out.append(e)
+
+        site_view = site.cls or "django.contrib.admin.AdminSite"
+        site_file, site_line = (site.file, site.line) if site.file else (urlconf_file, urlconf_line)
+        for name, route in SITE_VIEWS:
+            add(route, name, site_view, site_file, site_line, "admin", {"action": name})
+        seen: set[tuple[str, str]] = set()
+        labels: list[str] = []
+        for r in regs:
+            model_name = r.model.lower()
+            if (r.app_label, model_name) in seen:
+                continue  # registered twice: Django refuses the second
+            seen.add((r.app_label, model_name))
+            if r.app_label not in labels:
+                labels.append(r.app_label)
+            info = {
+                "model": f"{r.app_label}.{r.model}",
+                "model_name": model_name,
+                "app_label": r.app_label,
+                "model_admin": r.model_admin,
+                "exact": r.exact,
+            }
+            for action, sub in MODEL_VIEWS:
+                add(
+                    f"{r.app_label}/{model_name}/{sub}",
+                    f"{r.app_label}_{model_name}_{action}",
+                    r.model_admin or "django.contrib.admin.ModelAdmin",
+                    r.file,
+                    r.line,
+                    r.app_label,
+                    {**info, "action": action},
+                )
+        if labels:
+            add(
+                "^(?P<app_label>" + "|".join(labels) + ")/$",
+                "app_list",
+                site_view,
+                site_file,
+                site_line,
+                "admin",
+                {"action": "app_list"},
+                regex=True,
+            )
+        return out
 
     # -- models ---------------------------------------------------------------------------------
     def model_files(self, app: dict[str, Any]) -> list[str]:
@@ -716,6 +1182,7 @@ class _UrlModule:
         self.app_name: str | None = None
         self.lists: dict[str, ast.expr] = {}
         self.local = common.definitions(project.tree(path)[1])
+        self.assigned = assigned_names(tree)
 
     def patterns(
         self,
@@ -781,22 +1248,10 @@ class _UrlModule:
         if isinstance(view, ast.Call) and common.call_name(view.func) == "include":
             self.include(view, prefix + shown, namespaces, app_names, i18n, out, seen, e.lineno)
             return
-        if isinstance(view, ast.Attribute) and _dotted(view).endswith("site.urls"):
-            out.append(
-                self.entry(
-                    prefix + shown,
-                    route,
-                    None,
-                    namespaces,
-                    app_names,
-                    i18n,
-                    regex,
-                    e.lineno,
-                    "django.contrib.admin.site.urls",
-                    "include",
-                    None,
-                    None,
-                )
+        site = self.site_of(view, mounted=True)
+        if site is not None:
+            self.admin(
+                site, prefix + shown, route, namespaces, app_names, i18n, regex, e.lineno, out
             )
             return
         dotted, kind = self.view_path(view)
@@ -839,23 +1294,9 @@ class _UrlModule:
         if isinstance(arg, ast.Tuple) and len(arg.elts) == 2:
             app_name = common.const(arg.elts[1])
             arg = arg.elts[0]
-        if isinstance(arg, ast.Attribute) and _dotted(arg).endswith("site.urls"):
-            out.append(
-                self.entry(
-                    prefix,
-                    "",
-                    None,
-                    namespaces,
-                    app_names,
-                    i18n,
-                    False,
-                    lineno,
-                    "django.contrib.admin.site.urls",
-                    "include",
-                    None,
-                    None,
-                )
-            )
+        site = self.site_of(arg, mounted=False)
+        if site is not None:
+            self.admin(site, prefix, "", namespaces, app_names, i18n, False, lineno, out)
             return
         module: str | None = None
         local: ast.expr | None = None
@@ -896,6 +1337,59 @@ class _UrlModule:
             app_list = [*app_names, str(app_name or ns)] if ns else app_names
             self.patterns(local, prefix, ns_list, app_list, i18n, out, seen)
 
+    def site_of(self, node: ast.AST | None, *, mounted: bool) -> AdminSite | None:
+        """The admin site of ``<site>.urls``. ``mounted``: the view of a ``path()`` (only a
+        site's ``urls`` fits there); in ``include()`` only what looks like a site counts (not
+        a REST framework router's ``urls``)."""
+        if not (isinstance(node, ast.Attribute) and node.attr == "urls"):
+            return None
+        dotted = _dotted(node.value)
+        if not dotted:
+            return None
+        key = resolve_name(dotted, self.imports, self.module, {*self.local, *self.assigned})
+        if key in DEFAULT_SITES or dotted == "admin.site":
+            key = DEFAULT_SITE
+        site = self.project.admin_site(key)
+        if mounted or key == DEFAULT_SITE or dotted.endswith("site"):
+            return site
+        return site if site.cls is not None and site.cls.endswith("Site") else None
+
+    def admin(
+        self,
+        site: AdminSite,
+        route: str,
+        pattern: str,
+        namespaces: list[str],
+        app_names: list[str],
+        i18n: bool,
+        regex: bool,
+        lineno: int,
+        out: list[dict[str, Any]],
+    ) -> None:
+        """A mounted admin site: its include entry, then the URLs it generates."""
+        view = "django.contrib.admin.site.urls" if site.key == DEFAULT_SITE else f"{site.key}.urls"
+        out.append(
+            self.entry(
+                route,
+                pattern,
+                None,
+                namespaces,
+                app_names,
+                i18n,
+                regex,
+                lineno,
+                view,
+                "include",
+                None,
+                None,
+            )
+        )
+        out.extend(
+            self.project.admin_urls(
+                site, route, namespaces, app_names, i18n, self.module, self.path, lineno
+            )
+        )
+
     def view_path(self, view: ast.AST | None) -> tuple[str, str]:
         """The dotted path of a view expression and its kind (function / class)."""
         if view is None:
@@ -910,19 +1404,7 @@ class _UrlModule:
         dotted = _dotted(view)
         if not dotted:
             return "", "unknown"
-        head, _, rest = dotted.partition(".")
-        if head in self.imports.attrs:
-            mod, attr = self.imports.attrs[head]
-            full = f"{mod}.{attr}" + (f".{rest}" if rest else "")
-        elif head in self.imports.modules:
-            full = self.imports.modules[head] + (f".{rest}" if rest else "")
-            if dotted.startswith(self.imports.modules[head] + "."):
-                full = dotted
-        elif head in self.local:
-            full = f"{self.module}.{dotted}"
-        else:
-            full = dotted
-        return full, kind
+        return resolve_name(dotted, self.imports, self.module, self.local), kind
 
     def entry(
         self,
@@ -1017,7 +1499,7 @@ class StaticHandlers:
 
     def reverse_target(self, params: dict[str, Any]) -> dict[str, Any]:
         name = str(params.get("name") or "")
-        return {"name": name, "matches": common.match_url_name(self._ready().urls(), name)}
+        return {"name": name, "matches": common.find_url_name(self._ready().urls(), name)}
 
     def template(self, params: dict[str, Any]) -> dict[str, Any]:
         return self._ready().template(str(params.get("name") or ""))

@@ -290,6 +290,31 @@ def match_url_name(urls: Iterable[Mapping[str, Any]], name: str) -> list[Mapping
     return candidates
 
 
+def match_admin_name(urls: Iterable[Mapping[str, Any]], name: str) -> list[Mapping[str, Any]]:
+    """When ``match_url_name`` finds nothing: an admin URL whose app label static mode
+    could not read exactly (``<app_label>_<model>_<action>``) — the same model name, action
+    and namespaces, whatever the label. Only an unambiguous answer (one model) counts."""
+    parts = name.strip().split(":")
+    leaf = parts[-1]
+    candidates: list[dict[str, Any]] = []
+    for u in urls:
+        info = u.get("admin")
+        if not isinstance(info, Mapping) or not info.get("model_name"):
+            continue
+        if leaf.endswith(f"_{info['model_name']}_{info.get('action')}"):
+            candidates.append({**u, "name": leaf})  # the leaf as written: namespaces decide
+    found = match_url_name(candidates, name)
+    if len({str((m.get("admin") or {}).get("model")) for m in found}) != 1:
+        return []
+    return [{**m, "name": m["full_name"].rpartition(":")[2]} for m in found]
+
+
+def find_url_name(urls: Iterable[Mapping[str, Any]], name: str) -> list[Mapping[str, Any]]:
+    """``match_url_name``, else ``match_admin_name``."""
+    urls = list(urls)
+    return match_url_name(urls, name) or match_admin_name(urls, name)
+
+
 def template_name_for(path: str, template_dirs: Iterable[str]) -> str | None:
     """The template name of the file ``path``: its path relative to the first template
     folder that holds it, with ``/`` separators."""

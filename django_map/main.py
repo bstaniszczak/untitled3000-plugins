@@ -33,7 +33,7 @@ from untitled3000 import api
 from untitled3000.api.backend import BACKEND_CRASHED, BACKEND_STOPPED, START_FAILED
 
 from . import diagrams, present
-from .django_map_backend.common import find_manage_dir, match_url_name, template_name_for
+from .django_map_backend.common import find_manage_dir, find_url_name, template_name_for
 from .paths import PathMap
 from .refs import Ref, enclosing_view, ref_at
 
@@ -466,7 +466,7 @@ class DjangoMap:
             return []
         if ref.kind == "url":
             out: list[api.Location] = []
-            for m in match_url_name(await self.get_urls(p, cfg), ref.name):
+            for m in find_url_name(await self.get_urls(p, cfg), ref.name):
                 path = p.local(m.get("file"))
                 if path is not None:
                     line = int(m.get("line") or 1) - 1
@@ -493,7 +493,7 @@ class DjangoMap:
             return None
         region = api.Region(ref.begin, ref.end)
         if ref.kind == "url":
-            matches = match_url_name(await self.get_urls(p, cfg), ref.name)
+            matches = find_url_name(await self.get_urls(p, cfg), ref.name)
             text = present.url_hover(ref.name, matches, static=p.is_static, shown=p.shown)
         else:
             result = await self.get_template(p, cfg, ref.name)
