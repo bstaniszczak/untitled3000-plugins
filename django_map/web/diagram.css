@@ -1,0 +1,49 @@
+#title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#viewport {
+  flex: 1;
+  overflow: hidden;
+  position: relative;
+  cursor: grab;
+}
+
+#viewport.dragging {
+  cursor: grabbing;
+}
+
+#canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+}
+
+#canvas svg {
+  display: block;
+  max-width: none !important;
+}
+
+#canvas .u3k-open {
+  cursor: pointer;
+}
+
+#canvas .u3k-open:hover {
+  filter: brightness(1.15);
+}
+
+#empty {
+  padding: 16px;
+  max-width: 560px;
+}
+
+#error {
+  padding: 12px;
+  white-space: pre-wrap;
+  color: var(--u3k-error, #f14c4c);
+  font-family: var(--u3k-mono, ui-monospace, monospace);
+}
