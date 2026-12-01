@@ -131,6 +131,8 @@ _ACME = re.compile(
     r"^(?P<sev>Error|Warning|Serious error) - File (?P<file>.+?), line (?P<line>\d+)"
     r"(?: \([^)]*\))?: (?P<text>.*)$"
 )
+# the plugin's own --outfile next to a !to in the source
+ACME_NOISE = {"Output file already chosen."}
 _TASS = re.compile(
     r"^(?P<file>.+?):(?P<line>\d+):(?P<col>\d+): (?P<sev>error|warning|fatal): (?P<text>.*)$"
 )
@@ -144,6 +146,8 @@ def parse_messages(kind: Kind, output: str) -> list[Message]:
     for i, raw in enumerate(lines):
         if kind == "acme":
             m = _ACME.match(raw)
+            if m and m.group("text") in ACME_NOISE:
+                continue
             if m:
                 sev = "warning" if m.group("sev") == "Warning" else "error"
                 out.append(Message(m.group("file"), int(m.group("line")), 0, sev, m.group("text")))

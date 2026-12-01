@@ -218,3 +218,23 @@ def test_other_files_are_left_alone(tmp_path: Path) -> None:
     assert other.lit == {} and other.markers == {}
     ctx._commands.registered["c64_asm.build"].fn(api.CommandContext(window, other, "palette"))
     assert window.statuses[-1] == "C64: open a 6502 assembly file"
+
+
+def test_a_changed_file_is_saved_before_the_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, window, view = start(tmp_path)
+    executed: list[str] = []
+    ctx._commands.execute = lambda cid, args=None: executed.append(cid) or True  # type: ignore[method-assign]
+    monkeypatch.setattr(View, "is_dirty", property(lambda self: True))
+    monkeypatch.setattr(plugin, "wait_for_save", lambda path, text: None)
+    monkeypatch.setattr(plugin.shutil, "which", lambda n: None)
+    ctx._commands.registered["c64_asm.build"].fn(api.CommandContext(window, view, "palette"))
+    assert executed == ["file.save"]
+
+
+def test_wait_for_save(tmp_path: Path) -> None:
+    path = tmp_path / "a.asm"
+    path.write_text("lda #1\r\n")
+    plugin.wait_for_save(path, "lda #1\n", timeout=1.0)  # returns at once: same text
+    plugin.wait_for_save(tmp_path / "missing.asm", "x", timeout=0.1)

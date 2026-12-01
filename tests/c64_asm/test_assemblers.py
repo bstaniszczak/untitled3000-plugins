@@ -65,6 +65,7 @@ def test_messages() -> None:
         "Error - File game.asm, line 12 (Zone <untitled>): Value not defined (foo).\n"
         "Warning - File lib/x.asm, line 3: Label name starts with a shift-space character.\n"
         "Serious error - File game.asm, line 1 (Zone <untitled>): Cannot open input file.\n"
+        "Warning - File game.asm, line 1 (Zone <untitled>): Output file already chosen.\n"
     )
     assert asm.parse_messages("acme", acme) == [
         asm.Message("game.asm", 12, 0, "error", "Value not defined (foo)."),

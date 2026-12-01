@@ -38,8 +38,8 @@ Put them on PATH or name them in the settings below. Files ending in `.asm`, `.a
   - on a label: its line.
 - **Completion**: instructions, the assembler's directives (also right after `!` or `.`),
   the file's labels and constants.
-- **C64: Build PRG** (Ctrl+Shift+B in an assembly file): `build/<name>.prg` and VICE labels
-  next to the file; errors and warnings become diagnostics (squiggles, F8, Problems pane).
+- **C64: Build PRG** (Ctrl+Shift+B in an assembly file): saves the file if it changed, then
+  `build/<name>.prg` and VICE labels next to the file; errors and warnings become diagnostics (squiggles, F8, Problems pane).
   The assembler is `c64_asm.assembler`, or picked from the file: `!to` / `!byte` → ACME,
   `BasicUpstart2` / `.pc =` / `//` comments → KickAssembler, `.cpu` / `.enc` → 64tass, else
   the first one installed.

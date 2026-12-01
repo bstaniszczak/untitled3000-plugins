@@ -23,8 +23,8 @@ The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
   colour RAM) and the colour name for 0–15; a label's line.
 - **Completion**: instructions, the assembler's directives (after `!` or `.` too), the
   file's labels and constants.
-- **C64: Build PRG** (Ctrl+Shift+B in an assembly file) with ACME, 64tass or
-  KickAssembler — chosen by `c64_asm.assembler` or the file's syntax — into
+- **C64: Build PRG** (Ctrl+Shift+B in an assembly file; a changed file is saved first) with
+  ACME, 64tass or KickAssembler — chosen by `c64_asm.assembler` or the file's syntax — into
   `build/<name>.prg` with VICE labels; errors and warnings as diagnostics.
 - **C64: Build and Run in VICE** (Ctrl+F5 in an assembly file): `x64sc` autostarts the
   `.prg` with the labels in its monitor; the VICE started before is closed first.

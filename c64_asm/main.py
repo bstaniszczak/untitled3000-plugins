@@ -19,6 +19,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +43,20 @@ COLORS = {
 TOKEN_AT = re.compile(r"[$%]?[\w.@!]+")
 BUILD_TIMEOUT = 120.0
 MAX_COLOR_CHARS = 400_000
+
+
+def wait_for_save(path: Path, text: str, timeout: float = 3.0) -> None:
+    """Wait (in a worker thread) until the saved file has the buffer's text: a save can run
+    the editor's save participants first."""
+    deadline = time.monotonic() + timeout
+    want = text.replace("\r\n", "\n")
+    while time.monotonic() < deadline:
+        try:
+            if path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n") == want:
+                return
+        except OSError:
+            pass
+        time.sleep(0.05)
 
 
 def is_asm(view: api.View | None) -> bool:
@@ -253,8 +268,13 @@ class C64:
         source = view.path
         text = view.text()
         settings = self.settings()
+        saving = view.is_dirty
+        if saving:  # the assembler reads the file: save it first, like any IDE
+            self.ctx.commands.execute("file.save")
 
         def work() -> tuple[asm.Build | str, int, str]:
+            if saving:
+                wait_for_save(source, text)
             names = {settings.acme, settings.tass, settings.java}
             which = {n: shutil.which(n) for n in names if n}
             kind = asm.detect(text, settings, which)

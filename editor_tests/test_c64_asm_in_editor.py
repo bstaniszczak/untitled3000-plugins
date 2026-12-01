@@ -67,3 +67,32 @@ def test_cycles_of_the_selection(frame: Any, tmp_path: Path) -> None:
         return frame.ext.status.text("plugin:c64_asm.cycles")
 
     assert pump(lambda: field() == "Σ 13-16 cycles · 9 bytes", timeout=TIMEOUT), field()
+    # the plugin's Ctrl+F5 / Ctrl+Shift+B win over the editor's defaults in an assembly file
+    from untitled3000.core.keymap import KeyResolver
+
+    keys = KeyResolver(frame.app.keymap)
+    run = keys.feed("ctrl+f5", frame.context_keys())
+    assert run.binding is not None and run.binding.command == "c64_asm.run"
+    build = keys.feed("ctrl+shift+b", frame.context_keys())
+    assert build.binding is not None and build.binding.command == "c64_asm.build"
+
+
+@pytest.mark.skipif(shutil.which("acme") is None, reason="ACME is not installed")
+def test_build_with_acme(frame: Any, tmp_path: Path) -> None:
+    path = tmp_path / "border.asm"
+    path.write_text('!to "border.prg", cbm\n*= $0801\nstart   inc $d020\n        jmp start\n')
+    frame.open_file(path)
+    assert pump(lambda: frame.find_view(path.resolve()) is not None, timeout=TIMEOUT)
+    view = frame.find_view(path.resolve())
+    frame.focus_view(view)
+    assert frame.run_command("c64_asm.build")
+    prg = tmp_path / "build" / "border.prg"
+    assert pump(prg.exists, timeout=TIMEOUT)
+    assert prg.read_bytes()[:2] == b"\x01\x08"
+    pane = frame.problems
+    pane.ensure_built()
+    view.SetText("*= $0801\nstart   sta BORDR\n")
+    assert frame.run_command("c64_asm.build")
+    assert pump(
+        lambda: [r.message for r in pane.rows] == ["Value not defined (BORDR)."], timeout=TIMEOUT
+    )
