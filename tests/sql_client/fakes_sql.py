@@ -14,7 +14,7 @@ from untitled3000 import api
 from untitled3000.api.backend import BACKEND_STOPPED
 
 from sql_client.backend.server import Handlers, setup
-from tests.fakes import FakeContext, FakeView, FakeWindow
+from tests.fakes import FakeContext, FakePreviewProvider, FakeView, FakeWindow
 
 from .conftest import FakeServer, RpcError
 
@@ -115,6 +115,13 @@ class FakeSurface(api.WebSurface):
     @property
     def visible(self) -> bool:
         return self.shown
+
+    # API 1.3 (editor 0.5.0)
+    def on_visible(self, handler: Callable[[bool], None]) -> api.Disposable:
+        return api.Disposable()
+
+    def on_blob(self, handler: Callable[[str, bytes], None]) -> api.Disposable:
+        return api.Disposable()
 
     def kinds(self) -> list[str]:
         return [str(m.get("kind")) for m in self.posted if isinstance(m, dict)]
@@ -236,6 +243,13 @@ class FakeBackend(api.Backend):
 
     def cancel_all(self) -> None: ...
 
+    # API 1.3 (editor 0.5.0): the backend runs on this machine, paths are the same
+    def local_path(self, remote: str) -> Path | None:
+        return Path(remote)
+
+    def remote_path(self, local: str | Path) -> str | None:
+        return str(local)
+
     async def stop(self) -> None:
         self.stopped += 1
         self.handlers.sessions.close_all()
@@ -327,9 +341,9 @@ class SqlContext(FakeContext):
     def secrets(self) -> FakeSecrets:
         return self._secrets
 
-    def preview_provider(self, provider_id: str, **kwargs: Any) -> api.Disposable:
+    def preview_provider(self, provider_id: str, **kwargs: Any) -> api.PreviewProvider:
         self.providers[provider_id] = kwargs
-        return api.Disposable()
+        return FakePreviewProvider(provider_id, **kwargs)
 
     def tab_toolbar(self, toolbar_id: str, **kwargs: Any) -> api.TabToolbar:
         self.toolbar = FakeToolbar(kwargs["items"])

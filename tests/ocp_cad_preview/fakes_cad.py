@@ -14,7 +14,7 @@ from typing import Any
 
 from untitled3000 import api
 
-from tests.fakes import FakeContext, FakeView, FakeWindow
+from tests.fakes import FakeContext, FakePreviewProvider, FakeView, FakeWindow
 
 from .cad_data import log, obj, sample_model
 
@@ -67,6 +67,8 @@ class FakeSurface(api.WebSurface):
         self._state: Any = None
         self.shown = visible
         self.fail_post: BaseException | None = None
+        self.visibility_handlers: list[Callable[[bool], None]] = []
+        self.blob_handlers: list[Callable[[str, bytes], None]] = []
 
     @property
     def id(self) -> str:
@@ -101,6 +103,26 @@ class FakeSurface(api.WebSurface):
     @property
     def visible(self) -> bool:
         return self.shown
+
+    def on_visible(self, handler: Callable[[bool], None]) -> api.Disposable:
+        self.visibility_handlers.append(handler)
+        return api.Disposable()
+
+    def set_visible(self, visible: bool) -> None:
+        """The page is shown / hidden (``on_visible``)."""
+        if visible != self.shown:
+            self.shown = visible
+            for h in list(self.visibility_handlers):
+                h(visible)
+
+    def on_blob(self, handler: Callable[[str, bytes], None]) -> api.Disposable:
+        self.blob_handlers.append(handler)
+        return api.Disposable()
+
+    def send_blob(self, name: str, data: bytes) -> None:
+        """The page sends a blob (``u3k.postBlob``)."""
+        for h in list(self.blob_handlers):
+            h(name, data)
 
     def of(self, kind: str) -> list[dict[str, Any]]:
         return [m for m in self.posted if isinstance(m, dict) and m.get("kind") == kind]
@@ -163,6 +185,8 @@ class ScriptedBackend(api.Backend):
         self.runs = 0
         self._state: api.BackendState = "stopped"
         self.state_handlers: list[Callable[[api.BackendState], None]] = []
+        # local_path: the same machine by default (a test maps WSL / Docker paths)
+        self.path_map: Callable[[str], Path | None] = Path
 
     def answer(self, method: str, *results: Any) -> None:
         self.answers.setdefault(method, []).extend(results)
@@ -233,6 +257,12 @@ class ScriptedBackend(api.Backend):
 
     def cancel_all(self) -> None:
         self.cancelled += 1
+
+    def local_path(self, remote: str) -> Path | None:
+        return self.path_map(remote)
+
+    def remote_path(self, local: str | Path) -> str | None:
+        return str(local)
 
     async def stop(self) -> None:
         self.stopped += 1
@@ -335,9 +365,9 @@ class CadContext(FakeContext):
         self.backend_args.append((name, kwargs))
         return self.fake_backend
 
-    def preview_provider(self, provider_id: str, **kwargs: Any) -> api.Disposable:
+    def preview_provider(self, provider_id: str, **kwargs: Any) -> api.PreviewProvider:
         self.providers[provider_id] = kwargs
-        return api.Disposable()
+        return FakePreviewProvider(provider_id, **kwargs)
 
     def web_pane(self, pane_id: str, **kwargs: Any) -> api.WebSurface:
         self.pane_args[pane_id] = kwargs

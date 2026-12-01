@@ -1,5 +1,5 @@
 """Test doubles of the editor side of ``untitled3000.api`` 1.1 (the real ABCs, implemented
-in memory; the members API 1.2 added are stubs, or per-tab state), of an editor before
+in memory; the members API 1.2 and 1.3 added are stubs, or per-tab state), of an editor before
 API 1.1 (no ``on_will_save`` / ``View.set_text``) and of the editor's save-participant run
 (``ctx.on_will_save``)."""
 
@@ -186,6 +186,23 @@ class FakeView(api.View):
     def set_state(self, state: dict[str, Any]) -> None:
         self.state = dict(state)
 
+    # -- API 1.3 (not used by these plugins' tests unless a subclass says otherwise)
+    @property
+    def window(self) -> api.Window | None:
+        return None
+
+    @property
+    def project_root(self) -> Path | None:
+        return None
+
+    def set_margin_markers(self, key: str, markers: Any) -> None: ...
+
+    def clear_margin_markers(self, key: str | None = None) -> None: ...
+
+    def set_region_markers(self, key: str, regions: Any) -> None: ...
+
+    def clear_region_markers(self, key: str | None = None) -> None: ...
+
 
 class LegacyView(FakeView):
     """A view of an editor before API 1.1: no ``set_text``."""
@@ -268,6 +285,13 @@ class FakeWindow(api.Window):
 
     def focus_group(self, target: int | api.GroupDirection) -> bool:
         return False
+
+    # -- API 1.3
+    def save_file_dialog(self, **kwargs: Any) -> api.Pending[Path | None]:
+        raise NotImplementedError
+
+    def open_file_dialog(self, **kwargs: Any) -> api.Pending[Any]:
+        raise NotImplementedError
 
 
 class FakeLogger(api.Logger):
@@ -357,6 +381,13 @@ class FakeSettings(api.Settings):
 
     def get_own(self, key: str, default: Any = None) -> Any:
         return self.own.get(key, default)
+
+    # -- API 1.3
+    def set(self, key: str, value: Any, *, scope: api.SettingScope = "user") -> Any:
+        raise NotImplementedError
+
+    def unset(self, key: str, *, scope: api.SettingScope = "user") -> Any:
+        raise NotImplementedError
 
 
 class FakeTask(api.Task):
@@ -531,11 +562,65 @@ class FakeContext(api.PluginContext):
     def secrets(self) -> api.Secrets:
         raise NotImplementedError
 
-    def preview_provider(self, provider_id: str, **kwargs: Any) -> api.Disposable:
+    def preview_provider(self, provider_id: str, **kwargs: Any) -> api.PreviewProvider:
         raise NotImplementedError
 
     def tab_toolbar(self, toolbar_id: str, **kwargs: Any) -> api.TabToolbar:
         raise NotImplementedError
+
+    # -- API 1.3 (stubs; the CAD preview's fakes implement the parts it uses)
+    def completion_provider(self, fn: Any, **kwargs: Any) -> api.Disposable:
+        raise NotImplementedError
+
+    @property
+    def storage(self) -> api.Storage:
+        raise NotImplementedError
+
+    @property
+    def project_storage(self) -> api.Storage | None:
+        return None
+
+    def project_storage_for(self, project_root: Path) -> api.Storage:
+        raise NotImplementedError
+
+    def diagnostics(self, name: str) -> api.DiagnosticCollection:
+        raise NotImplementedError
+
+    @property
+    def debug(self) -> api.Debug:
+        raise NotImplementedError
+
+    def watch(self, paths_or_globs: Any, fn: Any, **kwargs: Any) -> api.Disposable:
+        raise NotImplementedError
+
+    def tree_view(self, view_id: str, **kwargs: Any) -> Any:
+        raise NotImplementedError
+
+
+class FakePreviewProvider(api.PreviewProvider):
+    """What ``ctx.preview_provider`` returns since API 1.3: records ``show`` / ``hide``."""
+
+    def __init__(self, provider_id: str, **kwargs: Any) -> None:
+        super().__init__()
+        self._id = provider_id
+        self.kwargs = kwargs
+        self.shown: list[int] = []  # view ids, per show()
+        self.hidden: list[int] = []
+
+    @property
+    def id(self) -> str:
+        return self._id
+
+    def state(self, view: api.View) -> api.PreviewLayoutState | None:
+        return None
+
+    def show(self, view: api.View, *, layout: Any = None) -> bool:
+        self.shown.append(view.id)
+        return True
+
+    def hide(self, view: api.View) -> bool:
+        self.hidden.append(view.id)
+        return True
 
 
 class LegacyContext(FakeContext):

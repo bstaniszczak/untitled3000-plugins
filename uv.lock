@@ -378,8 +378,8 @@ wheels = [
 
 [[package]]
 name = "untitled3000"
-version = "0.4.0"
-source = { git = "https://github.com/mstaniszczak/untitled3000?tag=v0.4.0#7b3f1ee4a77274eefcf2c59437c085ae02433d65" }
+version = "0.5.0.dev0"
+source = { git = "https://github.com/mstaniszczak/untitled3000?branch=api13#082822e27a5020c7fae7f02f851ed3b327fd4a0b" }
 dependencies = [
     { name = "debugpy", marker = "sys_platform == 'never'" },
     { name = "linkify-it-py", marker = "sys_platform == 'never'" },
@@ -427,7 +427,7 @@ dev = [
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "ruff", specifier = ">=0.17.6" },
     { name = "sqlparse", specifier = ">=0.6.1" },
-    { name = "untitled3000", git = "https://github.com/mstaniszczak/untitled3000?tag=v0.4.0" },
+    { name = "untitled3000", git = "https://github.com/mstaniszczak/untitled3000?branch=api13" },
 ]
 
 [[package]]
