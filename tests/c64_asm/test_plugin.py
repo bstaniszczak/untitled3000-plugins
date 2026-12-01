@@ -1,0 +1,220 @@
+"""The glue on a fake editor: colours, cycles in the gutter, the selection's sum, hover,
+completion, build (with a stand-in assembler) and run (with a stand-in VICE)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from untitled3000 import api
+
+from c64_asm import main as plugin
+from tests.fakes import FakeContext, FakeView, FakeWindow
+
+SRC = (
+    "BORDER = $d020\nstart:  lda #$00\n        sta BORDER\nloop    lda ($fb),y\n        bne loop\n"
+)
+
+
+class Status:
+    def __init__(self) -> None:
+        self.text = ""
+
+    def set(self, text: str) -> None:
+        self.text = text
+
+
+class Diagnostics(api.DiagnosticCollection):
+    def __init__(self) -> None:
+        self.items: dict[str, list[api.Diagnostic]] = {}
+
+    @property
+    def name(self) -> str:
+        return "c64_asm"
+
+    def set(self, target: Any, items: Any) -> None:
+        self.items[str(target)] = list(items)
+
+    def clear(self, target: Any = None) -> None:
+        self.items.clear()
+
+    def dispose(self) -> None: ...
+
+
+class View(FakeView):
+    def __init__(self, text: str, path: Path) -> None:
+        super().__init__(text, path=path, syntax="plain")
+        self.lit: dict[str, tuple[list[api.Region], str | None]] = {}
+        self.markers: dict[str, dict[int, api.MarginMarker]] = {}
+
+    def highlight(self, key: str, regions: Any, *, style: Any = "box", color: Any = None) -> None:
+        self.lit[key] = (list(regions), color)
+
+    def set_margin_markers(self, key: str, markers: Any) -> None:
+        self.markers[key] = dict(markers)
+
+    def clear_margin_markers(self, key: str | None = None) -> None:
+        self.markers.pop(key or "", None)
+
+
+class Ctx(FakeContext):
+    def __init__(self, window: FakeWindow, settings: dict | None = None) -> None:
+        super().__init__("c64_asm", window, settings)
+        self.diag = Diagnostics()
+        self.field = Status()
+        self.hovers: list[Any] = []
+        self.completions: list[tuple[Any, dict]] = []
+        self.contexts: list[tuple[str, Any]] = []
+
+    def diagnostics(self, name: str) -> api.DiagnosticCollection:
+        return self.diag
+
+    def status_field(self, name: str, **kwargs: Any) -> Any:
+        return self.field
+
+    def hover_provider(self, fn: Any, **kwargs: Any) -> api.Disposable:
+        self.hovers.append(fn)
+        return api.Disposable()
+
+    def completion_provider(self, fn: Any, **kwargs: Any) -> api.Disposable:
+        self.completions.append((fn, kwargs))
+        return api.Disposable()
+
+    def set_context(self, key: str, value: Any, *, view: Any = None) -> None:
+        self.contexts.append((key, value))
+
+
+def start(tmp_path: Path, text: str = SRC, **settings: Any) -> tuple[Ctx, FakeWindow, View]:
+    window = FakeWindow(tmp_path)
+    path = tmp_path / "game.asm"
+    path.write_text(text)
+    view = View(text, path)
+    window._views.append(view)
+    ctx = Ctx(window, settings)
+    plugin.activate(ctx)
+    return ctx, window, view
+
+
+def test_colours_cycles_and_context(tmp_path: Path) -> None:
+    ctx, _, view = start(tmp_path)
+    assert ("c64_asm.file", True) in ctx.contexts
+    regions, color = view.lit["c64_asm.mnemonic"]
+    assert [view.substr(r) for r in regions] == ["lda", "sta", "lda", "bne"]
+    assert color == plugin.COLORS["mnemonic"]
+    assert [view.substr(r) for r in view.lit["c64_asm.label"][0]] == ["BORDER", "start", "loop"]
+    marks = view.markers["c64_asm.cycles"]
+    assert {n: m.text for n, m in marks.items()} == {1: "2", 2: "4", 3: "5+", 4: "2+"}
+    assert marks[3].tooltip is not None and "5-6 cycles, 2 bytes" in marks[3].tooltip
+
+
+def test_selection_sum(tmp_path: Path) -> None:
+    ctx, _, view = start(tmp_path)
+    view.set_selections([api.Region(view.line_region(1).a, view.line_region(4).b)])
+    ctx.events.emit(api.Event("caret_moved", view=view, pos=0))  # type: ignore[attr-defined]
+    assert ctx.field.text == "Σ 13-16 cycles · 9 bytes"
+    view.set_selections([api.Region(view.line_region(2).a, view.line_region(2).a)])
+    ctx.events.emit(api.Event("caret_moved", view=view, pos=0))  # type: ignore[attr-defined]
+    assert ctx.field.text == "4 cycles · 3 bytes"
+
+
+def test_settings_off(tmp_path: Path) -> None:
+    _, _, view = start(tmp_path, colors=False, show_cycles=False)
+    assert view.lit == {} and "c64_asm.cycles" not in view.markers
+
+
+def test_hover(tmp_path: Path) -> None:
+    ctx, _, view = start(tmp_path)
+    text = view.text()
+    h = ctx.hovers[0](view, text.index("lda"))
+    assert h.markdown.startswith("**LDA** — Load accumulator") and "| **imm** |" in h.markdown
+    h = ctx.hovers[0](view, text.index("$d020") + 2)
+    assert "$D020 · 53280" in h.markdown and "border color" in h.markdown
+    h = ctx.hovers[0](view, text.index("BORDER\n") + 1)
+    assert "**BORDER** = $D020" in h.markdown and "Defined on line 1" in h.markdown
+    h = ctx.hovers[0](view, text.index("loop\n") + 1)
+    assert h.markdown.startswith("**loop** · label, line 4")
+
+
+def test_completion(tmp_path: Path) -> None:
+    ctx, _, view = start(tmp_path, text='!to "x"\nBORDER = 1\nloop\n    !b\n')
+    fn, kwargs = ctx.completions[0]
+    assert kwargs["trigger_characters"] == ["!", "."]
+    pos = view.text().index("!b") + 2
+    items = fn(view, pos)
+    labels = {i.label for i in items}
+    assert {"lda", "!byte", "BORDER", "loop"} <= labels
+    byte = next(i for i in items if i.label == "!byte")
+    assert byte.replace == api.Region(pos - 2, pos)
+
+
+class Done:
+    def __init__(self, code: int, out: str = "") -> None:
+        self.returncode = code
+        self.stdout = out
+        self.stderr = ""
+
+
+def test_build_and_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx, window, view = start(tmp_path, acme="acme", vice="x64sc")
+    monkeypatch.setattr(plugin.shutil, "which", lambda n: f"/bin/{n}" if n else None)
+    ran: list[list[str]] = []
+
+    def run(argv: list[str], **kw: Any) -> Done:
+        ran.append(argv)
+        out = Path(argv[argv.index("--outfile") + 1])
+        out.write_bytes(b"\x01\x08rest")
+        return Done(0)
+
+    started: list[list[str]] = []
+
+    class Popen:
+        def __init__(self, argv: list[str], **kw: Any) -> None:
+            started.append(argv)
+
+        def poll(self) -> None:
+            return None
+
+        def terminate(self) -> None:
+            started.append(["terminated"])
+
+    monkeypatch.setattr(plugin.subprocess, "run", run)
+    monkeypatch.setattr(plugin.subprocess, "Popen", Popen)
+    view.set_text('!to "game.prg", cbm\n' + SRC)  # type: ignore[attr-defined]
+    ctx._commands.registered["c64_asm.run"].fn(api.CommandContext(window, view, "palette"))
+    ctx.drain()
+    assert ran[0][0] == "/bin/acme" and window.statuses[-1] == "C64: game.prg running in x64sc"
+    assert started[0][:3] == ["/bin/x64sc", "-autostartprgmode", "1"]
+    ctx._commands.registered["c64_asm.run"].fn(api.CommandContext(window, view, "palette"))
+    ctx.drain()
+    assert ["terminated"] in started  # the earlier VICE closes
+
+
+def test_build_errors_become_diagnostics(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx, window, view = start(tmp_path)
+    monkeypatch.setattr(plugin.shutil, "which", lambda n: f"/bin/{n}" if n else None)
+    out = "Error - File game.asm, line 3 (Zone <untitled>): Value not defined (BORDR).\n"
+    monkeypatch.setattr(plugin.subprocess, "run", lambda argv, **kw: Done(1, out))
+    view.set_text('!to "game.prg", cbm\n' + SRC)  # type: ignore[attr-defined]
+    ctx._commands.registered["c64_asm.build"].fn(api.CommandContext(window, view, "palette"))
+    ctx.drain()
+    (items,) = ctx.diag.items.values()
+    assert items[0].message == "Value not defined (BORDR)." and items[0].line == 2
+    assert window.statuses[-1].startswith("C64: build failed — Value not defined")
+
+
+def test_no_assembler(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx, window, view = start(tmp_path)
+    monkeypatch.setattr(plugin.shutil, "which", lambda n: None)
+    ctx._commands.registered["c64_asm.build"].fn(api.CommandContext(window, view, "palette"))
+    ctx.drain()
+    assert window.errors[-1].startswith("C64: no assembler found")
+
+
+def test_other_files_are_left_alone(tmp_path: Path) -> None:
+    ctx, window, _ = start(tmp_path)
+    other = View("lda #1\n", tmp_path / "notes.txt")
+    ctx.events.emit(api.Event("file_opened", view=other))  # type: ignore[attr-defined]
+    assert other.lit == {} and other.markers == {}
+    ctx._commands.registered["c64_asm.build"].fn(api.CommandContext(window, other, "palette"))
+    assert window.statuses[-1] == "C64: open a 6502 assembly file"

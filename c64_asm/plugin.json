@@ -1,0 +1,97 @@
+{
+  "name": "c64_asm",
+  "display_name": "C64 Studio",
+  "version": "0.1.0",
+  "description": "6502 assembly for the Commodore 64: colours, the cycles of every instruction in the gutter and the sum for the selection, hovers with opcodes, cycles and flags and with what lives at C64 addresses ($D020: the border colour), completion of instructions, directives and labels; build with ACME, 64tass or KickAssembler (errors as diagnostics) and run in VICE with the labels in its monitor.",
+  "author": "Piotr Stankiewicz",
+  "entry": "main:activate",
+  "min_editor_version": "0.5.0",
+  "activation": [
+    "on_startup"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "c64_asm.build",
+        "title": "C64: Build PRG",
+        "description": "Assemble the current file into build/<name>.prg with ACME, 64tass or KickAssembler (setting c64_asm.assembler); errors and warnings become diagnostics."
+      },
+      {
+        "id": "c64_asm.run",
+        "title": "C64: Build and Run in VICE",
+        "description": "Assemble the current file and start the .prg in VICE (x64sc), with the labels loaded into its monitor; a VICE started before is closed first (c64_asm.restart_vice)."
+      },
+      {
+        "id": "c64_asm.toggle_cycles",
+        "title": "C64: Toggle Cycle Counts",
+        "description": "Show or hide the cycles of each instruction in the gutter (setting c64_asm.show_cycles)."
+      }
+    ],
+    "keymap": [
+      {
+        "keys": [
+          "ctrl+shift+b"
+        ],
+        "command": "c64_asm.build",
+        "when": "editor_focus && c64_asm.file"
+      },
+      {
+        "keys": [
+          "ctrl+f5"
+        ],
+        "command": "c64_asm.run",
+        "when": "editor_focus && c64_asm.file"
+      }
+    ],
+    "settings": {
+      "assembler": {
+        "default": "auto",
+        "description": "auto, acme, 64tass or kickass; auto: from the file's syntax (!to / !byte: ACME; BasicUpstart2 / .pc / //: KickAssembler; .cpu / .enc: 64tass), else the first one installed"
+      },
+      "acme": {
+        "default": "acme",
+        "description": "The ACME program (a name on PATH or a full path)"
+      },
+      "tass": {
+        "default": "64tass",
+        "description": "The 64tass program (a name on PATH or a full path)"
+      },
+      "kickass_jar": {
+        "default": "",
+        "description": "KickAss.jar of KickAssembler (it runs with c64_asm.java)"
+      },
+      "java": {
+        "default": "java",
+        "description": "The Java runtime for KickAssembler"
+      },
+      "output_dir": {
+        "default": "build",
+        "description": "Where the .prg and the VICE labels go, relative to the source file's folder"
+      },
+      "extra_args": {
+        "default": [],
+        "description": "More arguments for the assembler, e.g. [\"-DDEBUG=1\"]"
+      },
+      "vice": {
+        "default": "x64sc",
+        "description": "The VICE emulator to run the .prg in (x64sc, x64, or a full path)"
+      },
+      "vice_args": {
+        "default": [],
+        "description": "More arguments for VICE, e.g. [\"-warp\"] or [\"-remotemonitor\"]"
+      },
+      "restart_vice": {
+        "default": true,
+        "description": "Close the VICE started before when running again"
+      },
+      "colors": {
+        "default": true,
+        "description": "Colour instructions, labels, numbers, directives, strings and comments"
+      },
+      "show_cycles": {
+        "default": true,
+        "description": "Show the cycles of each instruction in the gutter (4, 4+ when a page crossing adds one, 2+ for branches)"
+      }
+    }
+  }
+}

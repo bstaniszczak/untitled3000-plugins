@@ -1,0 +1,188 @@
+"""Building a ``.prg`` with ACME, 64tass or KickAssembler, reading their messages, and the
+VICE command line that runs it (with the labels loaded into VICE's monitor)."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal
+
+type Kind = Literal["acme", "64tass", "kickass"]
+KINDS: tuple[Kind, ...] = ("acme", "64tass", "kickass")
+
+
+@dataclass(frozen=True)
+class Build:
+    kind: Kind
+    argv: list[str]
+    prg: Path
+    labels: Path  # VICE monitor labels (al C:0810 .start)
+
+
+@dataclass(frozen=True)
+class Message:
+    path: str
+    line: int  # 1-based
+    col: int  # 1-based, 0: unknown
+    severity: Literal["error", "warning"]
+    text: str
+
+
+@dataclass
+class Settings:
+    assembler: str = "auto"  # auto, acme, 64tass, kickass
+    acme: str = "acme"
+    tass: str = "64tass"
+    kickass_jar: str = ""  # KickAss.jar
+    java: str = "java"
+    output_dir: str = "build"
+    extra: list[str] = field(default_factory=list)
+
+
+def detect(text: str, settings: Settings, which: Mapping[str, str | None]) -> Kind | None:
+    """The assembler for a source: the setting, else the syntax (``!to`` / ``!byte`` → ACME,
+    ``.cpu`` / ``.text`` with ``*=`` → 64tass, ``BasicUpstart2`` / ``.pc`` / ``//`` comments →
+    KickAssembler), else the first one installed."""
+    if settings.assembler in KINDS:
+        return settings.assembler  # type: ignore[return-value]
+    head = text[:20000]
+    if re.search(
+        r"^\s*!(to|source|src|byte|by|word|wo|zone|zn|pseudopc|binary)\b", head, re.M | re.I
+    ):
+        return "acme"
+    if re.search(r"BasicUpstart2?\s*\(|^\s*\.pc\s*=|^\s*\.(const|var|import)\b|^\s*//", head, re.M):
+        return "kickass"
+    if re.search(r"^\s*\.(cpu|enc|cdef|binclude|proc|block|logical)\b", head, re.M | re.I):
+        return "64tass"
+    if which.get(settings.acme):
+        return "acme"
+    if which.get(settings.tass):
+        return "64tass"
+    if settings.kickass_jar and which.get(settings.java):
+        return "kickass"
+    return None
+
+
+def plan(
+    kind: Kind, source: Path, settings: Settings, which: Mapping[str, str | None]
+) -> Build | str:
+    """The command line, or why it cannot run."""
+    out_dir = Path(settings.output_dir)
+    if not out_dir.is_absolute():
+        out_dir = source.parent / out_dir
+    prg = out_dir / (source.stem + ".prg")
+    labels = out_dir / (source.stem + ".vs")
+    if kind == "acme":
+        exe = which.get(settings.acme)
+        if not exe:
+            return f"ACME not found (setting c64_asm.acme): {settings.acme}"
+        argv = [
+            exe,
+            "--format",
+            "cbm",
+            "--outfile",
+            str(prg),
+            "--vicelabels",
+            str(labels),
+            *settings.extra,
+            str(source),
+        ]
+    elif kind == "64tass":
+        exe = which.get(settings.tass)
+        if not exe:
+            return f"64tass not found (setting c64_asm.tass): {settings.tass}"
+        argv = [
+            exe,
+            "--cbm-prg",
+            "-a",
+            "-o",
+            str(prg),
+            "--vice-labels",
+            "-l",
+            str(labels),
+            *settings.extra,
+            str(source),
+        ]
+    else:
+        java = which.get(settings.java)
+        if not settings.kickass_jar:
+            return "KickAssembler needs its jar (setting c64_asm.kickass_jar)"
+        if not java:
+            return f"java not found (setting c64_asm.java): {settings.java}"
+        # -o is taken relative to -odir; the .vs symbols go to -odir too
+        argv = [
+            java,
+            "-jar",
+            settings.kickass_jar,
+            str(source),
+            "-odir",
+            str(out_dir),
+            "-o",
+            prg.name,
+            "-vicesymbols",
+            *settings.extra,
+        ]
+    return Build(kind, argv, prg, labels)
+
+
+_ACME = re.compile(
+    r"^(?P<sev>Error|Warning|Serious error) - File (?P<file>.+?), line (?P<line>\d+)"
+    r"(?: \([^)]*\))?: (?P<text>.*)$"
+)
+_TASS = re.compile(
+    r"^(?P<file>.+?):(?P<line>\d+):(?P<col>\d+): (?P<sev>error|warning|fatal): (?P<text>.*)$"
+)
+_KICK_HEAD = re.compile(r"^\s*(?P<sev>Error|Warning): (?P<text>.*)$")
+_KICK_AT = re.compile(r"^\s*at line (?P<line>\d+), column (?P<col>\d+) in (?P<file>.+?)\s*$")
+
+
+def parse_messages(kind: Kind, output: str) -> list[Message]:
+    out: list[Message] = []
+    lines = output.splitlines()
+    for i, raw in enumerate(lines):
+        if kind == "acme":
+            m = _ACME.match(raw)
+            if m:
+                sev = "warning" if m.group("sev") == "Warning" else "error"
+                out.append(Message(m.group("file"), int(m.group("line")), 0, sev, m.group("text")))
+        elif kind == "64tass":
+            m = _TASS.match(raw)
+            if m:
+                sev = "warning" if m.group("sev") == "warning" else "error"
+                out.append(
+                    Message(
+                        m.group("file"),
+                        int(m.group("line")),
+                        int(m.group("col")),
+                        sev,
+                        m.group("text"),
+                    )
+                )
+        else:
+            m = _KICK_HEAD.match(raw)
+            if m:
+                for nxt in lines[i + 1 : i + 4]:
+                    at = _KICK_AT.match(nxt)
+                    if at:
+                        sev = "warning" if m.group("sev") == "Warning" else "error"
+                        out.append(
+                            Message(
+                                at.group("file"),
+                                int(at.group("line")),
+                                int(at.group("col")),
+                                sev,
+                                m.group("text"),
+                            )
+                        )
+                        break
+    return out[:200]
+
+
+def vice_argv(vice: str, prg: Path, labels: Path | None, extra: list[str]) -> list[str]:
+    """``x64sc`` autostarting ``prg`` (injected into RAM), the labels in its monitor."""
+    argv = [vice, "-autostartprgmode", "1", *extra]
+    if labels is not None and labels.exists():
+        argv += ["-moncommands", str(labels)]
+    return [*argv, str(prg)]

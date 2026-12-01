@@ -1,0 +1,502 @@
+"""C64 Studio — 6502 assembly for the Commodore 64 in Untitled 3000.
+
+* Colours for instructions, labels, numbers, directives, strings and comments (the editor
+  has no 6502 syntax, so they are highlights).
+* The cycles of every instruction in the gutter (``4``, ``4+`` with a page crossing,
+  ``2+`` for branches) and the sum for the selection in the status bar.
+* Hover: an instruction's modes, opcodes, sizes, cycles and flags; a number's value in
+  hex / decimal / binary and what lives there on a C64 (``$D020``: the border colour); a
+  label or constant's definition.
+* Completion: instructions, the assembler's directives, the file's labels and constants.
+* Build (ACME, 64tass or KickAssembler) with the errors as diagnostics, and run in VICE
+  with the labels in its monitor.
+
+Only ``untitled3000.api`` and the standard library are imported here.
+"""
+
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+from untitled3000 import api
+
+from . import assemblers as asm
+from . import c64map, parse
+from . import opcodes as op
+
+NAME = "c64_asm"
+GLOBS = ["*.asm", "*.a", "*.a65", "*.s65", "*.tas", "*.inc", "*.6502", "*.65s"]
+SUFFIXES = {g[1:] for g in GLOBS}
+COLORS = {
+    "mnemonic": "#3b82f6",
+    "label": "#c026d3",
+    "number": "#d97706",
+    "directive": "#0d9488",
+    "string": "#dc2626",
+    "comment": "#6b8e23",
+}
+TOKEN_AT = re.compile(r"[$%]?[\w.@!]+")
+BUILD_TIMEOUT = 120.0
+MAX_COLOR_CHARS = 400_000
+
+
+def is_asm(view: api.View | None) -> bool:
+    return view is not None and view.path is not None and view.path.suffix.lower() in SUFFIXES
+
+
+class C64:
+    def __init__(self, ctx: api.PluginContext) -> None:
+        self.ctx = ctx
+        self.diagnostics = ctx.diagnostics("c64_asm")
+        self.status = ctx.status_field("cycles", width=170, order=40, collapse_when_empty=True)
+        self.parsed: dict[int, tuple[int, list[parse.Line], dict[str, int], dict[str, int]]] = {}
+        self.vice: subprocess.Popen[bytes] | None = None
+
+    def get(self, key: str, default: Any) -> Any:
+        value = self.ctx.settings.get_own(key, default)
+        return default if value is None else value
+
+    def settings(self) -> asm.Settings:
+        extra = self.get("extra_args", [])
+        return asm.Settings(
+            assembler=str(self.get("assembler", "auto")),
+            acme=str(self.get("acme", "acme")),
+            tass=str(self.get("tass", "64tass")),
+            kickass_jar=str(self.get("kickass_jar", "")),
+            java=str(self.get("java", "java")),
+            output_dir=str(self.get("output_dir", "build")),
+            extra=[str(x) for x in extra] if isinstance(extra, list) else [],
+        )
+
+    # -- reading a tab -------------------------------------------------------------------------
+    def lines_of(self, view: api.View) -> tuple[list[parse.Line], dict[str, int], dict[str, int]]:
+        text = view.text()
+        key = hash(text)
+        cached = self.parsed.get(view.id)
+        if cached is None or cached[0] != key:
+            cached = (key, *parse.parse(text))
+            self.parsed[view.id] = cached
+        return cached[1], cached[2], cached[3]
+
+    def decorate(self, view: api.View) -> None:
+        if not is_asm(view) or not view.is_alive:
+            return
+        self.ctx.set_context(f"{NAME}.file", True, view=view)
+        lines, symbols, _ = self.lines_of(view)
+        if self.get("colors", True) and view.length() <= MAX_COLOR_CHARS:
+            by_class: dict[str, list[api.Region]] = {c: [] for c in COLORS}
+            for ln in lines:
+                start = view.line_region(ln.number).a
+                for a, b, cls in ln.tokens:
+                    by_class[cls].append(api.Region(start + a, start + b))
+            for cls, regions in by_class.items():
+                view.highlight(f"{NAME}.{cls}", regions, style="text", color=COLORS[cls])
+        if self.get("show_cycles", True):
+            markers: dict[int, api.MarginMarker] = {}
+            for ln in lines:
+                c = parse.cycles(ln, symbols)
+                if c is None:
+                    continue
+                text = str(c.low) + ("+" if c.high > c.low else "")
+                name = ln.mnemonic[2] if ln.mnemonic else ""
+                syntax = op.MODE_SYNTAX.get(ln.mode or "", "")
+                span = f"{c.low}-{c.high}" if c.high > c.low else f"{c.low}"
+                tip = f"{name} {syntax}: {span} cycles, {c.size} bytes"
+                if c.note:
+                    tip += f" ({c.note})"
+                markers[ln.number] = api.MarginMarker(
+                    text=text, tooltip=tip.strip(), color="#d97706" if c.high > c.low else None
+                )
+            view.set_margin_markers(f"{NAME}.cycles", markers)
+        else:
+            view.clear_margin_markers(f"{NAME}.cycles")
+
+    def selection_cycles(self, view: api.View) -> str:
+        sel = view.selections()
+        if not sel:
+            return ""
+        a, b = sorted((sel[0].a, sel[0].b))
+        first, last = view.line_of(a), view.line_of(max(a, b - 1) if b > a else b)
+        lines, symbols, _ = self.lines_of(view)
+        low = high = size = 0
+        count = 0
+        for ln in lines[first : last + 1]:
+            c = parse.cycles(ln, symbols)
+            if c is not None:
+                low, high, size, count = low + c.low, high + c.high, size + c.size, count + 1
+        if count == 0:
+            return ""
+        cyc = f"{low}" if low == high else f"{low}-{high}"
+        return f"Σ {cyc} cycles · {size} bytes" if count > 1 else f"{cyc} cycles · {size} bytes"
+
+    # -- events -------------------------------------------------------------------------------
+    def on_text(self, e: api.Event) -> None:
+        if is_asm(e.view):
+            self.decorate(e.view)  # type: ignore[arg-type]
+
+    def on_activated(self, e: api.Event) -> None:
+        if is_asm(e.view):
+            self.decorate(e.view)  # type: ignore[arg-type]
+            self.status.set(self.selection_cycles(e.view))  # type: ignore[arg-type]
+        else:
+            self.status.set("")
+
+    def on_caret(self, e: api.Event) -> None:
+        if is_asm(e.view):
+            self.status.set(self.selection_cycles(e.view))  # type: ignore[arg-type]
+
+    def on_closed(self, e: api.Event) -> None:
+        window = self.ctx.window
+        alive = {v.id for v in window.views()} if window is not None else set()
+        for vid in [v for v in self.parsed if v not in alive]:
+            del self.parsed[vid]
+
+    def on_settings(self, e: api.Event) -> None:
+        if any(k.startswith(f"{NAME}.") for k in e.keys):
+            window = self.ctx.window
+            for v in window.views() if window is not None else []:
+                if is_asm(v):
+                    if not self.get("colors", True):
+                        for cls in COLORS:
+                            v.clear_decorations(f"{NAME}.{cls}")
+                    self.decorate(v)
+
+    # -- hover ----------------------------------------------------------------------------------
+    def hover(self, view: api.View, pos: int) -> api.Hover | None:
+        line_no = view.line_of(pos)
+        region = view.line_region(line_no)
+        text = view.substr(region)
+        col = pos - region.a
+        word = None
+        for m in TOKEN_AT.finditer(text):
+            if m.start() <= col <= m.end():
+                word = m
+                break
+        if word is None:
+            return None
+        lines, symbols, defined = self.lines_of(view)
+        ln = lines[line_no] if line_no < len(lines) else None
+        token = word.group(0)
+        if ln is not None and ln.comment is not None and word.start() >= ln.comment:
+            return None
+        reg = api.Region(region.a + word.start(), region.a + word.end())
+        if (
+            token.upper() in op.INSTRUCTIONS
+            and ln is not None
+            and ln.mnemonic is not None
+            and ln.mnemonic[0] == word.start()
+        ):
+            return api.Hover(instruction_markdown(op.INSTRUCTIONS[token.upper()], ln.mode), reg)
+        v = parse.value(token, symbols)
+        if v is not None:
+            md = number_markdown(token, v)
+            if token in defined:
+                md += f"\n\nDefined on line {defined[token] + 1}."
+            return api.Hover(md, reg)
+        if token in defined or token.rstrip(":") in defined:
+            n = defined.get(token, defined.get(token.rstrip(":"), 0))
+            return api.Hover(
+                f"**{token}** · label, line {n + 1}\n\n`{view.substr(view.line_region(n)).strip()}`",  # noqa: E501
+                reg,
+            )
+        return None
+
+    # -- completion ------------------------------------------------------------------------------
+    def complete(self, view: api.View, pos: int) -> list[api.CompletionItem]:
+        _, symbols, defined = self.lines_of(view)
+        kind = asm.detect(view.text(), self.settings(), {})
+        region = view.line_region(view.line_of(pos))
+        before = view.substr(api.Region(region.a, pos))
+        m = re.search(r"[\w.!@]*$", before)
+        replace = api.Region(pos - len(m.group(0)) if m else pos, pos)
+        items = [
+            api.CompletionItem(
+                name.lower(),
+                "keyword",
+                ins.title,
+                _modes_table(ins),
+                replace=replace,
+                sort_text=f"1{name}",
+            )
+            for name, ins in op.INSTRUCTIONS.items()
+        ]
+        for d in DIRECTIVES.get(kind or "acme", []):
+            items.append(
+                api.CompletionItem(
+                    d, "keyword", f"{kind or 'acme'} directive", replace=replace, sort_text=f"2{d}"
+                )
+            )
+        for name, line in defined.items():
+            detail = f"= ${symbols[name]:X}" if name in symbols else f"line {line + 1}"
+            items.append(
+                api.CompletionItem(
+                    name,
+                    "constant" if name in symbols else "reference",
+                    detail,
+                    replace=replace,
+                    sort_text=f"0{name}",
+                )
+            )
+        return items
+
+    # -- build / run ------------------------------------------------------------------------------
+    def build(self, view: api.View, then: Any = None) -> None:
+        window = self.ctx.window
+        if view.path is None:
+            if window is not None:
+                window.status_message("C64: save the file first")
+            return
+        source = view.path
+        text = view.text()
+        settings = self.settings()
+
+        def work() -> tuple[asm.Build | str, int, str]:
+            names = {settings.acme, settings.tass, settings.java}
+            which = {n: shutil.which(n) for n in names if n}
+            kind = asm.detect(text, settings, which)
+            if kind is None:
+                return (
+                    "no assembler found: install ACME or 64tass, or set c64_asm.kickass_jar",
+                    0,
+                    "",
+                )
+            build = asm.plan(kind, source, settings, which)
+            if isinstance(build, str):
+                return build, 0, ""
+            build.prg.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                proc = subprocess.run(
+                    build.argv,
+                    capture_output=True,
+                    text=True,
+                    cwd=str(source.parent),
+                    timeout=BUILD_TIMEOUT,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+            except subprocess.TimeoutExpired:
+                return f"the assembler ran longer than {BUILD_TIMEOUT:.0f} s", 1, ""
+            except OSError as e:
+                return f"{build.argv[0]}: {e}", 1, ""
+            return build, proc.returncode, proc.stdout + proc.stderr
+
+        def done(result: tuple[asm.Build | str, int, str]) -> None:
+            build, code, output = result
+            if isinstance(build, str):
+                if window is not None:
+                    window.show_error(f"C64: {build}")
+                return
+            messages = asm.parse_messages(build.kind, output)
+            self.show_messages(source, messages)
+            if code != 0 or not build.prg.exists():
+                if window is not None:
+                    first = (
+                        messages[0].text
+                        if messages
+                        else (output.strip().splitlines() or ["failed"])[-1]
+                    )
+                    window.status_message(f"C64: build failed — {first}", 8.0)
+                return
+            size = build.prg.stat().st_size
+            if window is not None:
+                window.status_message(
+                    f"C64: {build.prg.name} built ({size} bytes, {build.kind})", 6.0
+                )
+            if then is not None:
+                then(build)
+
+        def failed(exc: BaseException) -> None:
+            if window is not None:
+                window.show_error(f"C64: build failed: {exc}")
+
+        self.ctx.run_async(work, on_done=done, on_error=failed)
+
+    def show_messages(self, source: Path, messages: list[asm.Message]) -> None:
+        by_file: dict[str, list[api.Diagnostic]] = {}
+        for m in messages:
+            path = Path(m.path)
+            if not path.is_absolute():
+                path = source.parent / path
+            by_file.setdefault(str(path.resolve()), []).append(
+                api.Diagnostic(m.text, m.severity, line=max(m.line - 1, 0), source="c64_asm")
+            )
+        self.diagnostics.clear()
+        for path, items in by_file.items():
+            self.diagnostics.set(path, items)
+
+    def run(self, build: asm.Build) -> None:
+        window = self.ctx.window
+        vice = str(self.get("vice", "x64sc"))
+        exe = shutil.which(vice)
+        if exe is None:
+            if window is not None:
+                window.show_error(f"C64: VICE not found (setting c64_asm.vice): {vice}")
+            return
+        if self.vice is not None and self.vice.poll() is None and self.get("restart_vice", True):
+            self.vice.terminate()
+        extra = self.get("vice_args", [])
+        argv = asm.vice_argv(
+            exe, build.prg, build.labels, [str(x) for x in extra] if isinstance(extra, list) else []
+        )
+        try:
+            self.vice = subprocess.Popen(
+                argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            )
+        except OSError as e:
+            if window is not None:
+                window.show_error(f"C64: VICE did not start: {e}")
+            return
+        if window is not None:
+            window.status_message(f"C64: {build.prg.name} running in {Path(exe).name}", 6.0)
+
+    def stop(self) -> None:
+        if self.vice is not None and self.vice.poll() is None:
+            self.vice.terminate()
+
+    # -- commands -----------------------------------------------------------------------------
+    def cmd_build(self, c: api.CommandContext) -> None:
+        """Assemble the current file into a .prg."""
+        if is_asm(c.view):
+            self.build(c.view)  # type: ignore[arg-type]
+        elif c.window is not None:
+            c.window.status_message("C64: open a 6502 assembly file")
+
+    def cmd_run(self, c: api.CommandContext) -> None:
+        """Assemble the current file and run the .prg in VICE."""
+        if is_asm(c.view):
+            self.build(c.view, then=self.run)  # type: ignore[arg-type]
+        elif c.window is not None:
+            c.window.status_message("C64: open a 6502 assembly file")
+
+    def cmd_toggle_cycles(self, c: api.CommandContext) -> None:
+        """Show or hide the cycle counts in the gutter."""
+        on = not bool(self.get("show_cycles", True))
+        self.ctx.settings.set(f"{NAME}.show_cycles", on)
+
+
+DIRECTIVES: dict[str, list[str]] = {
+    "acme": [
+        "!to",
+        "!source",
+        "!binary",
+        "!byte",
+        "!word",
+        "!fill",
+        "!align",
+        "!text",
+        "!pet",
+        "!scr",
+        "!macro",
+        "!if",
+        "!ifdef",
+        "!for",
+        "!zone",
+        "!cpu",
+        "!pseudopc",
+        "!set",
+        "!warn",
+        "!error",
+    ],
+    "64tass": [
+        ".byte",
+        ".word",
+        ".text",
+        ".null",
+        ".fill",
+        ".align",
+        ".include",
+        ".binary",
+        ".cpu",
+        ".enc",
+        ".logical",
+        ".here",
+        ".proc",
+        ".pend",
+        ".block",
+        ".bend",
+        ".if",
+        ".else",
+        ".endif",
+        ".macro",
+        ".endm",
+        ".rept",
+        ".next",
+        ".var",
+    ],
+    "kickass": [
+        ".byte",
+        ".word",
+        ".text",
+        ".fill",
+        ".align",
+        ".import",
+        ".pc",
+        ".const",
+        ".var",
+        ".label",
+        ".macro",
+        ".function",
+        ".for",
+        ".if",
+        ".print",
+        ".encoding",
+        ".namespace",
+        "BasicUpstart2",
+    ],
+}
+
+
+def _modes_table(ins: op.Instruction, current: str | None = None) -> str:
+    rows = ["| Mode | Syntax | Opcode | Bytes | Cycles |", "|---|---|---|---|---|"]
+    for mode, o in ins.modes.items():
+        cyc = f"{o.cycles}" + ("+1 page" if o.page else "")
+        if ins.branch:
+            cyc = "2 (+1 taken, +1 page)"
+        mark = "**" if mode == current else ""
+        rows.append(
+            f"| {mark}{mode}{mark} | `{ins.name} {op.MODE_SYNTAX[mode]}`".rstrip()
+            + f" | ${o.opcode:02X} | {op.SIZE[mode]} | {cyc} |"
+        )
+    return "\n".join(rows)
+
+
+def instruction_markdown(ins: op.Instruction, mode: str | None) -> str:
+    flags = " ".join(ins.flags) if ins.flags else "none"
+    return f"**{ins.name}** — {ins.title}\n\nFlags changed: {flags}\n\n{_modes_table(ins, mode)}"
+
+
+def number_markdown(token: str, v: int) -> str:
+    parts = [f"**{token}** = ${v:X} · {v}"]
+    if 0 <= v <= 0xFFFF:
+        parts[0] += f" · %{v:08b}" if v <= 0xFF else f" · %{v:016b}"
+    if 0 <= v <= 0xFFFF:
+        what = c64map.describe(v)
+        if what:
+            parts.append(f"C64: {what}")
+    if 0 <= v <= 15:
+        parts.append(f"As a colour: {c64map.COLORS[v]}")
+    return "\n\n".join(parts)
+
+
+def activate(ctx: api.PluginContext) -> None:
+    c64 = C64(ctx)
+    ctx.commands.register(f"{NAME}.build", c64.cmd_build)
+    ctx.commands.register(f"{NAME}.run", c64.cmd_run)
+    ctx.commands.register(f"{NAME}.toggle_cycles", c64.cmd_toggle_cycles)
+    ctx.hover_provider(c64.hover, globs=GLOBS)
+    ctx.completion_provider(c64.complete, globs=GLOBS, trigger_characters=["!", "."])
+    for name in ("file_opened", "text_changed"):
+        ctx.events.on(name, c64.on_text)
+    ctx.events.on("view_activated", c64.on_activated)
+    ctx.events.on("caret_moved", c64.on_caret)
+    ctx.events.on("file_closed", c64.on_closed)
+    ctx.events.on("settings_changed", c64.on_settings)
+    ctx.on_dispose(c64.stop)
+    window = ctx.window
+    for v in window.views() if window is not None else []:
+        if is_asm(v):
+            c64.decorate(v)
