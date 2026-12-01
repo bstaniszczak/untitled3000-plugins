@@ -216,16 +216,19 @@ def test_an_error_is_marked_in_the_editor(ctx: SqlContext) -> None:
     ctx.run_cmd("sql.run_statement", view)
     ctx.run_all()
     assert page.of("message")[-1]["level"] == "error"
-    regions, style = view.highlights[plugin.ERROR_KEY]
-    assert style == "squiggle"
-    assert text[regions[0].begin : regions[0].end] == "select id,"  # SQLite: the first line
+    (problem,) = ctx.problems["sql_client"].items[view.id]  # a diagnostic: Problems, F8
+    assert problem.severity == "error" and "nmae" in problem.message
+    region = problem.region
+    assert region is not None
+    assert text[region.begin : region.end] == "select id,"  # SQLite: the first line
     line, note = view.annotations[plugin.ERROR_KEY]
     assert line == 1 and note is not None and "nmae" in note
     # the next run clears it
     view.set_selections([(0, 0)])
     ctx.run_cmd("sql.run_statement", view)
     ctx.run_all()
-    assert plugin.ERROR_KEY not in view.highlights
+    assert plugin.ERROR_KEY not in view.annotations
+    assert view.id not in ctx.problems["sql_client"].items
 
 
 def test_no_error_marks_after_edits(ctx: SqlContext) -> None:
@@ -233,7 +236,8 @@ def test_no_error_marks_after_edits(ctx: SqlContext) -> None:
     ctx.run_cmd("sql.run_statement", view)
     view.type_text(0, "\n")  # the user types while it runs
     ctx.run_all()
-    assert view.highlights == {}
+    assert view.annotations == {}
+    assert view.id not in ctx.problems["sql_client"].items
 
 
 def test_cancel_stops_the_backend_when_the_database_does_not(

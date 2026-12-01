@@ -344,6 +344,29 @@ class SqlSettings(FakeSettings):
         return self._change(key, None, scope, remove=True)
 
 
+class FakeDiagnostics(api.DiagnosticCollection):
+    def __init__(self, name: str) -> None:
+        self._name = name
+        self.items: dict[int, list[api.Diagnostic]] = {}
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    def set(self, target: api.View | Path | str, items: Sequence[api.Diagnostic]) -> None:
+        assert isinstance(target, api.View)
+        self.items[target.id] = list(items)
+
+    def clear(self, target: api.View | Path | str | None = None) -> None:
+        if target is None:
+            self.items.clear()
+        elif isinstance(target, api.View):
+            self.items.pop(target.id, None)
+
+    def dispose(self) -> None:
+        self.items.clear()
+
+
 class FakeTreeView(api.TreeView):
     """A tree view: the provider, the refreshes asked for, a selection and the message."""
 
@@ -564,6 +587,7 @@ class SqlContext(FakeContext):
         self.hovers: list[Callable[..., Any]] = []
         self.completions: list[tuple[Callable[..., Any], dict[str, Any]]] = []
         self.trees: dict[str, FakeTreeView] = {}
+        self.problems: dict[str, FakeDiagnostics] = {}
         self.context: dict[tuple[str, int | None], Any] = {}
         self.executed: list[str] = []
 
@@ -599,6 +623,9 @@ class SqlContext(FakeContext):
     def hover_provider(self, fn: Any, **kwargs: Any) -> api.Disposable:
         self.hovers.append(fn)
         return api.Disposable()
+
+    def diagnostics(self, name: str) -> FakeDiagnostics:
+        return self.problems.setdefault(name, FakeDiagnostics(name))
 
     def tree_view(self, view_id: str, **kwargs: Any) -> api.TreeView:
         self.trees[view_id] = FakeTreeView(view_id, **kwargs)

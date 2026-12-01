@@ -33,6 +33,8 @@ Needs Untitled 3000 0.5.0 (plugin API 1.3).
 
 ### Changed
 
+- An SQL error is a diagnostic (plugin API 1.3): listed in the Problems pane, reached with
+  F8, its squiggle follows edits; the error text below the line stays.
 - CSV export: the results panel's **CSV ▾** offers *All rows…* / *This page…* and the file is
   picked in the system's **Save dialog** (`Window.save_file_dialog`, plugin API 1.3; it asks
   before replacing a file) instead of a path typed into the plugin's own export dialog,

@@ -197,8 +197,9 @@ stay visible after that (a CSV export of such a result runs the query again).
 
 ### Errors
 
-An error stops the run, appears in Messages and is marked in the editor: a squiggle and the
-error text below the line. PostgreSQL says where in the statement it went wrong (the word
+An error stops the run, appears in Messages and is marked in the editor: a squiggle (a
+diagnostic, like a language server's: in the **Problems** pane, F8 goes to it, it follows your
+edits) and the error text below the line. PostgreSQL says where in the statement it went wrong (the word
 there is marked); MySQL's `… at line N` marks that line; otherwise the statement's first
 line. (Edits made while the statement ran leave the marks out — the positions no longer
 fit.) The next run clears them.

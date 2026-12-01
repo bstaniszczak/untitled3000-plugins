@@ -141,6 +141,7 @@ class SqlClient:
         self.problems: list[str] = []
         self.toolbar: api.TabToolbar | None = None
         self.results: api.PreviewProvider | None = None
+        self.problems_of: api.DiagnosticCollection | None = None
         self._watched: set[int] = set()
         self.schema_tree = SchemaTree(self)
 
@@ -222,6 +223,7 @@ class SqlClient:
             self.complete, syntaxes=[SYNTAX], trigger_characters=["."], timeout=COMPLETE_TIMEOUT_S
         )
         self.schema_tree.create(ctx)
+        self.problems_of = ctx.diagnostics(NAME)
         ctx.events.on("settings_changed", self.on_settings_changed)
         ctx.events.on("view_activated", self.on_view_activated)
         ctx.events.on("file_opened", self.on_view_activated)
@@ -603,10 +605,26 @@ class SqlClient:
             position=out.get("position") if isinstance(out.get("position"), int) else None,
             line=out.get("line") if isinstance(out.get("line"), int) else None,
         )
-        view.highlight(
-            ERROR_KEY, [api.Region(spot.start, spot.end)], style="squiggle", color="#e05252"
-        )
-        view.annotate(ERROR_KEY, spot.line, f"SQL error: {out.get('message', '')}")
+        message = str(out.get("message", ""))
+        if self.problems_of is not None:  # squiggle, Problems pane, F8; follows edits
+            code = out.get("sqlstate")
+            self.problems_of.set(
+                view,
+                [
+                    api.Diagnostic(
+                        message or "SQL error",
+                        "error",
+                        region=api.Region(spot.start, spot.end),
+                        code=str(code) if code else None,
+                    )
+                ],
+            )
+        view.annotate(ERROR_KEY, spot.line, f"SQL error: {message}")
+
+    def clear_error(self, view: api.View) -> None:
+        view.clear_decorations(ERROR_KEY)
+        if self.problems_of is not None:
+            self.problems_of.clear(view)
 
     # == running =================================================================================
     def view_of(self, c: api.CommandContext) -> api.View | None:
@@ -648,7 +666,7 @@ class SqlClient:
         tab.running, tab.run_text, tab.run_started = True, text, time.monotonic()
         tab.phase = "plan"
         self.remember(tab)  # the tab keeps the connection it ran against
-        view.clear_decorations(ERROR_KEY)
+        self.clear_error(view)
         self.ctx.set_context(RUNNING_KEY, True, view=view)
         self.post(tab, tab.model.reset(conn.name))
         self.refresh(tab)
