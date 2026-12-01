@@ -25,7 +25,6 @@ Needs Untitled 3000 0.5.0 (plugin API 1.3).
 - A **schema cache** per connection in the backend (its own read-only connection) that feeds
   the completion and the hover; it is read again after a statement that creates, drops,
   alters or renames something.
-
 - A **Results** toggle in the SQL tab toolbar and **SQL: Toggle Results**
   (`sql.toggle_results`): shows / hides the results panel, pressed while it is open (kept in
   sync with the editor's own keys and bar). Setting `sql_client.results_panel` (`"shown"` /
