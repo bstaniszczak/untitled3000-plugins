@@ -383,6 +383,43 @@ def test_a_screenshot_comes_as_a_blob(frame: Any, tmp_path: Path) -> None:
     assert target.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
 
 
+def test_the_parameters_pane_runs_with_other_values(frame: Any, tmp_path: Path) -> None:
+    text = SCRIPT.replace("box(20, 10, 4)", "box(width, 10, 4)").replace(
+        "plate = ", "width = 20.0\nplate = ", 1
+    )
+    view, backend = open_script(frame, tmp_path / "params.py", text)
+    tab = show_preview(frame, view)
+    assert pump(lambda: backend.runs == 1 and not tab.running, timeout=TIMEOUT)
+    cad = plugin()
+    hello: list[Any] = []
+    real = cad.pane_message
+
+    def spy(pane: str, msg: Any) -> None:
+        if pane == "parameters" and isinstance(msg, dict) and msg.get("kind") == "hello":
+            hello.append(msg)
+        real(pane, msg)
+
+    cad.pane_message = spy
+    surface = cad.panes["parameters"]
+    if not surface.visible:
+        assert frame.run_command("cad.toggle_parameters")
+    # the page loaded and ran its script (it says hello last)
+    assert pump(lambda: surface.visible and bool(hello), timeout=TIMEOUT)
+    assert [p.name for p in tab.params] == ["width"]
+    cad.pane_message("parameters", {"kind": "set", "name": "width", "value": 33})
+    assert pump(lambda: backend.runs == 2, timeout=TIMEOUT)
+    assert "width = 33.0" in backend.requests[-1][1]["text"]
+
+    def code() -> str:  # the file was written with the platform's line ends
+        return view.GetText().replace("\r\n", "\n")
+
+    assert code() == text  # the file is not edited
+    cad.pane_message("parameters", {"kind": "write"})
+    assert "width = 33.0\n" in code()
+    view.Undo()
+    assert code() == text  # one undo step
+
+
 # -- the real backend (optional): U3K_TEST_CAD_PYTHON = a Python with CadQuery -------------------
 CAD_PYTHON = os.environ.get("U3K_TEST_CAD_PYTHON")
 
