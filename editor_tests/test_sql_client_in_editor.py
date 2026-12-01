@@ -253,3 +253,36 @@ def test_the_results_toggle_and_running_expands(frame: Any, tmp_path: Path) -> N
     run_and_wait(frame, tab)
     assert pump(lambda: sp.IsSplit() and toggle.GetValue(), timeout=TIMEOUT)
     assert tab.model.results[0]["rows"] == [["5"]]
+
+
+def test_tree_commands_copy_name_and_select_rows(frame: Any, tmp_path: Path) -> None:
+    file_view = focused(frame, open_sql(frame, tmp_path / "s.sql", "select 1"))
+    tab_of(file_view)
+    tree = client().schema_tree.view
+    assert frame.run_command("plugins.toggle_pane", {"pane": tree.id})
+    panel = tree.panel_in(frame)
+    assert pump(lambda: panel.shown_ids() == ["local"], timeout=TIMEOUT)
+    panel.tree.Expand(panel.item_of("local"))
+    assert pump(lambda: "local/main/:tables" in panel.shown_ids("local"), timeout=TIMEOUT)
+    panel.tree.Expand(panel.item_of("local/main/:tables"))
+    table = "local/main/:tables/items"
+    assert pump(lambda: panel.shown_ids("local/main/:tables") == [table], timeout=TIMEOUT)
+    panel.tree.SelectItem(panel.item_of(table))
+    assert pump(lambda: tree.selection is not None and tree.selection.id == table)
+    # Copy Name: the editor's clipboard
+    assert frame.run_command("sql.copy_name")
+    assert client().ctx.clipboard.get_text() == "items"
+    # Select First 100 Rows: a new console runs it; again from the file tab: the console
+    # comes back to the front (View.activate) and runs it once more
+    assert frame.run_command("sql.select_rows")
+    assert pump(lambda: frame.active_view() is not file_view, timeout=TIMEOUT)
+    console = frame.active_view()
+    assert console.buffer.path is None
+    ctab = tab_of(console)
+    assert pump(lambda: not ctab.running and ctab.model.results, timeout=TIMEOUT)
+    assert len(ctab.model.results[0]["rows"]) == 100
+    focused(frame, file_view)
+    assert frame.run_command("sql.select_rows")
+    assert pump(lambda: frame.active_view() is console, timeout=TIMEOUT)
+    assert console.GetText().count("SELECT * FROM items LIMIT 100;") == 2
+    assert pump(lambda: not ctab.running, timeout=TIMEOUT)
