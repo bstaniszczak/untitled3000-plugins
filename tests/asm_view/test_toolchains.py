@@ -126,7 +126,7 @@ def test_plan_c_and_cpp(tmp_path: Path) -> None:
     p = tc.plan("cpp", src, tc.Options(cxx="g++"), which={"g++": "/usr/bin/g++"})
     assert isinstance(p, tc.Plan) and p.argv[:3] == ["/usr/bin/g++", "-x", "c++"]
     assert tc.plan("c", src, tc.Options(), which={}) == "no C compiler found (setting asm_view.cc)"
-    gcc = "/opt/esp/bin/xtensa-esp32-elf-gcc"
+    gcc = str(tmp_path / "esp" / "bin" / "xtensa-esp32-elf-gcc")  # absolute on Windows too
     entry = tc.DbEntry(gcc, tmp_path, ["-DX=1", "-I", "/inc"])
     # the database's compiler runs only when PATH resolves its name to the same file
     which = {**WHICH, "xtensa-esp32-elf-gcc": gcc}
