@@ -180,3 +180,31 @@ def test_compile_commands(tmp_path: Path) -> None:
 )  # fmt: skip
 def test_errors(lang: tc.Lang, output: str, want: list[tc.Message]) -> None:
     assert tc.parse_errors(lang, output, {"<stdin>", "src.rs", "main.go"}) == want
+
+
+CLANG_MSVC = """\
+\t.text
+\t.def\tadd;
+\t.scl\t2;
+\t.endef
+\t.globl\tadd                             # -- Begin function add
+add:                                    # @add
+.Lfunc_begin0:
+\t.cv_func_id 0
+\t.cv_file\t1 "C:\\\\work\\\\<stdin>" "3262FFEE0DBAA3FFFB6F87A5809EA831" 1
+\t.cv_loc\t0 1 2 0                         # <stdin>:2:0
+\tlea\teax, [rcx + rdx]
+\tret
+.Ltmp0:
+\t.section\t.debug$S,"dr"
+\t.long\t4                               # Debug section magic
+"""
+
+
+def test_clang_codeview_on_windows() -> None:
+    """clang's default on Windows (the MSVC target): CodeView line info, not DWARF .loc."""
+    assert tc.parse_gas(CLANG_MSVC, {"<stdin>", "-"}) == [
+        tc.Row("add:", None, "label"),
+        tc.Row("lea eax, [rcx + rdx]", 2),
+        tc.Row("ret", 2),
+    ]

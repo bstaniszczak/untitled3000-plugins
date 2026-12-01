@@ -205,6 +205,10 @@ def _x86(compiler: str, flags: list[str]) -> bool:
 # -- GNU / LLVM assembly ----------------------------------------------------------------------
 _FILE = re.compile(r'^\s*\.file\s+(\d+)\s+"([^"]*)"(?:\s+"([^"]*)")?')
 _LOC = re.compile(r"^\s*\.loc\s+(\d+)\s+(\d+)")
+# CodeView (clang for the MSVC target, the default on Windows): .cv_file N "path" …,
+# .cv_loc FUNC FILE LINE COL
+_CV_FILE = re.compile(r'^\s*\.cv_file\s+(\d+)\s+"([^"]*)"')
+_CV_LOC = re.compile(r"^\s*\.cv_loc\s+\d+\s+(\d+)\s+(\d+)")
 _SECTION = re.compile(r"^\s*(?:\.section\s+(\S+)|\.(text|data|bss|rodata)\b)")
 _LABEL = re.compile(r"^(\S.*?):\s*(?:(?:#|;|//|@)\s.*)?$")  # demangled names have :: ( ) ,
 # the assembler's own labels: clang's Ltmp / Lfunc_* / Lloh …, gcc's .LFB / .LFE / .LVL /
@@ -222,6 +226,12 @@ def _text_section(name: str) -> bool:
     return parts[0].startswith(".text") or parts[0] == "text" or parts[1:2] == ["__text"]
 
 
+def _is_main(name: str, main: set[str]) -> bool:
+    """A file name of the shown file: ``<stdin>`` / ``-`` / the copy's name, also as the last
+    part of a path with ``/`` or ``\\`` (``C:\\work\\<stdin>``)."""
+    return name in main or re.split(r"[\\/]+", name)[-1] in main
+
+
 def parse_gas(asm: str, main: set[str]) -> list[Row]:
     """Rows of GNU / LLVM assembly: instructions and the labels of functions and blocks in
     text sections, each instruction with the source line of the last ``.loc`` of a file
@@ -234,7 +244,16 @@ def parse_gas(asm: str, main: set[str]) -> list[Row]:
         m = _FILE.match(raw)
         if m:
             name = m.group(3) if m.group(3) is not None else m.group(2)
-            files[m.group(1)] = os.path.basename(name) in main or name in main
+            files[m.group(1)] = _is_main(name, main)
+            continue
+        m = _CV_FILE.match(raw)
+        if m:
+            files["cv" + m.group(1)] = _is_main(m.group(2), main)
+            continue
+        m = _CV_LOC.match(raw)
+        if m:
+            n = int(m.group(2))
+            line = n if n > 0 and files.get("cv" + m.group(1), False) else None
             continue
         m = _LOC.match(raw)
         if m:
