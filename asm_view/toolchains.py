@@ -54,6 +54,7 @@ class Plan:
     asm_file: str | None = None  # the assembly is written here (relative to {tmp})
     cwd: str | None = None
     label: str = ""  # shown in the pane: "clang -O2", "rustc opt-level=2" …
+    intel: bool = False  # the Intel / AT&T choice applies (an x86 target)
     output_on_stderr: bool = False  # Go prints the listing on stderr
 
 
@@ -171,6 +172,7 @@ def plan(
             argv,
             cwd=folder,
             label=f"{name} {opt}" + (" · Intel" if opts.intel and x86 else ""),
+            intel=x86,
         )
     if lang == "rust":
         rustc = which.get(opts.rustc) or (opts.rustc if os.path.isabs(opts.rustc) else None)
@@ -179,10 +181,11 @@ def plan(
         level = {"-O0": "0", "-O1": "1", "-O2": "2", "-O3": "3", "-Os": "s"}[opt]
         argv = [rustc, "--crate-type", "lib", "--edition", opts.edition, "-C", f"opt-level={level}",
                 "-C", "debuginfo=1", "--emit", "asm={tmp}/out.s", "{tmp}/src.rs"]  # fmt: skip
-        if opts.intel:
+        x86 = _host_x86()
+        if opts.intel and x86:
             argv[1:1] = ["-C", "llvm-args=-x86-asm-syntax=intel"]
         return Plan(lang, argv, stdin=False, copy_as="src.rs", asm_file="out.s", cwd="{tmp}",
-                    label=f"rustc opt-level={level}")  # fmt: skip
+                    label=f"rustc opt-level={level}", intel=x86)  # fmt: skip
     go = which.get(opts.go) or (opts.go if os.path.isabs(opts.go) else None)
     if go is None:
         return "go not found (setting asm_view.go)"
@@ -197,6 +200,10 @@ def _x86(compiler: str, flags: list[str]) -> bool:
     target = " ".join(flags).lower()
     if any(t in name or t in target for t in ("xtensa", "riscv", "arm", "aarch64", "avr", "esp")):
         return False
+    return _host_x86()
+
+
+def _host_x86() -> bool:
     import platform
 
     return platform.machine().lower() in ("x86_64", "amd64", "i386", "i686")

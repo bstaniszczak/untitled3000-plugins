@@ -98,7 +98,7 @@ class AsmSession(api.PreviewSession):
         use_db = bool(self.ctx.settings.get_own("use_compile_commands", True))
         demangle_on = bool(self.ctx.settings.get_own("demangle", True))
 
-        def work() -> tuple[str, runner.Result]:
+        def work() -> tuple[str, bool, runner.Result]:
             which = {
                 n: shutil.which(n) for n in {*PROGRAMS, opts.cc, opts.cxx, opts.rustc, opts.go} if n
             }
@@ -108,15 +108,15 @@ class AsmSession(api.PreviewSession):
                 entry = tc.entry_for(db, path) if db is not None else None
             plan = tc.plan(lang, path, opts, which=which, db_entry=entry)
             if isinstance(plan, str):
-                return "", runner.Result(error=plan)
+                return "", False, runner.Result(error=plan)
             demangle = None
             if demangle_on:
                 demangle = which.get("rustfilt") if lang == "rust" else None
                 demangle = demangle or which.get("c++filt")
             label = plan.label + (" · compile_commands.json" if entry else "")
-            return label, runner.compile_text(plan, text, demangle=demangle)
+            return label, plan.intel, runner.compile_text(plan, text, demangle=demangle)
 
-        def done(answer: tuple[str, runner.Result]) -> None:
+        def done(answer: tuple[str, bool, runner.Result]) -> None:
             if seq == self.seq and view.is_alive:
                 self.show(lang, *answer)
 
@@ -127,7 +127,7 @@ class AsmSession(api.PreviewSession):
         self.surface.post({"kind": "busy"})
         self.ctx.run_async(work, on_done=done, on_error=failed)
 
-    def show(self, lang: tc.Lang, label: str, result: runner.Result) -> None:
+    def show(self, lang: tc.Lang, label: str, intel: bool, result: runner.Result) -> None:
         self.lines = {r.line for r in result.rows if r.line is not None}
         self.surface.post(
             {
@@ -139,6 +139,7 @@ class AsmSession(api.PreviewSession):
                 "rows": [[r.text, r.line, r.kind] for r in result.rows],
                 "opt": self.plugin.options(self.state).opt,
                 "intel": self.plugin.options(self.state).intel,
+                "intel_applies": intel,
                 "cursor": self.caret_line(),
             }
         )

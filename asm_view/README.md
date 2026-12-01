@@ -1,5 +1,7 @@
 # Assembly View (`asm_view`)
 
+![A C file next to its assembly (clang -O2 on arm64): the caret on line 6 lights up the instructions of the loop the compiler turned into a formula](docs/images/overview.png)
+
 The assembly a **C**, **C++**, **Rust** or **Go** file compiles to, next to the source and
 updated as you type, with every instruction tied to its source line: a local take on the
 compiler-explorer idea, with your compilers and your project's flags.
@@ -34,11 +36,13 @@ when several previews apply).
   line in the editor; a click puts the caret there. Instructions from other files (inlined
   from headers) are dimmed.
 - **Per tab**: the optimisation level (`-O0`, `-O1`, `-O2`, `-O3`, `-Os`) and Intel / AT&T
-  syntax (x86 only).
+  syntax (shown for x86 targets only).
 - Only code is shown: text sections, without directives and the assembler's own labels.
   Function and basic-block labels stay; C++ / Rust names are demangled.
 
 ## Languages
+
+![A C++ file with std::accumulate and its unrolled loop (clang++ -O2); instructions from the standard library headers are dimmed](docs/images/cpp.png)
 
 | | Compiler | Notes |
 |---|---|---|

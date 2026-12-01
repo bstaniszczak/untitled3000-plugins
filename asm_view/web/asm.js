@@ -26,7 +26,7 @@ function render(msg) {
   time.textContent = msg.seconds !== undefined && !msg.error ? `${msg.seconds} s` : "";
   if (msg.opt) opt.value = msg.opt;
   if (msg.intel !== undefined) intel.checked = msg.intel;
-  intelBox.hidden = msg.lang === "go";
+  intelBox.hidden = !msg.intel_applies; // Intel / AT&T: x86 targets only
   error.hidden = !msg.error;
   error.textContent = msg.error || "";
   byLine = new Map();
