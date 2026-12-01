@@ -63,11 +63,11 @@ build it and run it in VICE, then **F9** on a line and **F5** to stop there in t
   The assembler is `c64_asm.assembler`, or picked from the file: `!to` / `!byte` → ACME,
   `BasicUpstart2` / `.pc =` / `//` comments → KickAssembler, `.cpu` / `.enc` → 64tass, else
   the first one installed.
-  ![The example program running in VICE: the text printed by the KERNAL and raster bars in the border](docs/images/vice.png)
-
 - **C64: Build and Run in VICE** (Ctrl+F5 in an assembly file): builds, then starts `x64sc`
   with the `.prg` autostarted (injected into RAM) and the labels loaded into its monitor
   (`ALT+H` / `ALT+M` in VICE). Running again closes the VICE started before.
+
+  ![The example program running in VICE: the text printed by the KERNAL and raster bars in the border](docs/images/vice.png)
 
 - **Debugging** (**C64: Debug in VICE**, F5 in an assembly file):
   - F9 sets a breakpoint on the caret's line (a red mark); breakpoints set while the program
