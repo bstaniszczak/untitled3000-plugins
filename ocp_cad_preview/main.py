@@ -28,7 +28,8 @@ again when it or a project module it imported changes on disk (``ctx.watch``); *
 Script* runs it under the editor's debugger and shows, at every stop, what it showed so far
 plus the stopped frame's CAD locals (``debugging.py``, ``backend/debughost.py``); exports and
 screenshots use the system's save dialog, screenshots come as blobs; the panes get data only
-while they are visible.
+while they are visible, and they follow the active tab: hidden while a tab that is not a CAD
+script is the active one (``panes.py``).
 
 The message protocol between this module and the pages is described in
 ``ocp_cad_preview/README.md`` (section *Development*).
@@ -36,6 +37,7 @@ The message protocol between this module and the pages is described in
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import itertools
 import shutil
@@ -70,6 +72,7 @@ from .exports import (
     write_file,
 )
 from .model import RunState, log_line
+from .panes import HEAD_CHARS, PaneMemory, is_cad_head
 from .params import Param, apply_overrides, clean_overrides, coerce, find_parameters
 from .scripts import (
     CAD_CONTENT,
@@ -93,6 +96,7 @@ DIAGNOSTICS = "cad"
 AUTORELOAD_DEBOUNCE_MS = 300
 # ctx.storage / ctx.project_storage keys
 PANES_OPENED = "panes_opened"  # the panes of auto_open_panes were opened once (ever)
+HIDDEN_BY_TAB = "hidden_by_tab"  # the panes hidden while another tab is active (per project)
 EXPORT_FOLDER = "export_folder"
 EXPORT_FORMAT = "export_format"
 SCREENSHOT_FOLDER = "screenshot_folder"
@@ -106,6 +110,13 @@ PANE_TITLES = {
 }
 REQUEST_TIMEOUT_S = 60.0
 CONSOLE_TIMEOUT_S = 120.0
+NOT_CAD = "CAD: not a CadQuery / build123d script (no import of either)"
+# the panes follow the active tab (panes.py): activations in a burst (tabs closed one after
+# another, a restored session) are acted on once, this long after the last one
+FOLLOW_DELAY_S = 0.1
+# after hiding the panes, panes that come on screen this soon were stacked behind them in a
+# dock (WebSurface.visible means on screen): they are hidden too
+SWEEP_S = 0.5
 
 # the backend's own error codes (backend/server.py)
 NO_RUN = 2001
@@ -244,8 +255,15 @@ class CadPreview:
         self.provider: api.PreviewProvider | None = None
         self.problems: api.DiagnosticCollection | None = None
         self.inspected: tuple[Tab, dict[str, Any]] | None = None  # the Inspector's last frames
+        self.memory = PaneMemory()
+        self.memory_root: Path | None = None  # the project whose memory it is
+        self.following = True
         self._ids = itertools.count(1)
         self._watched: set[int] = set()
+        self._follow_token = 0
+        self._follow_task: api.Task | None = None
+        self._sweep_until = 0.0
+        self._memory_loaded = False
 
     # == setup ===================================================================================
     def activate(self) -> None:
@@ -290,6 +308,12 @@ class CadPreview:
             self.panes[pane] = surface
         ctx.events.on("view_activated", self.on_view_activated)
         ctx.events.on("settings_changed", self.on_settings_changed)
+        self.load_memory()
+        self.following = self.settings().panes_follow_tab
+        window = ctx.window
+        active = window.active_view() if window is not None else None
+        if active is not None:  # the tab that started the plugin: no activation may follow
+            self.follow_tab(active)
 
     # == settings ================================================================================
     def settings(self) -> Settings:
@@ -297,10 +321,14 @@ class CadPreview:
 
     def on_settings_changed(self, event: api.Event) -> None:
         if any(k == NAME or k.startswith(f"{NAME}.") for k in event.keys):
-            config = {"kind": "config", "config": self.settings().viewer_config()}
+            settings = self.settings()
+            config = {"kind": "config", "config": settings.viewer_config()}
             for tab in list(self.tabs.values()):
                 self.post_page(tab, config)
                 self.update_watch(tab)
+            if settings.panes_follow_tab != self.following:
+                self.following = settings.panes_follow_tab
+                self.follow_switched()
 
     # == tabs ====================================================================================
     def tab(self, view: api.View) -> Tab:
@@ -326,6 +354,7 @@ class CadPreview:
     def on_view_activated(self, event: api.Event) -> None:
         self.gc()
         view = event.view
+        self.follow_tab(view)  # None: no editor tab is the active one
         if view is None or not view.is_alive:
             return
         tab = self.tabs.get(view.id)
@@ -342,7 +371,9 @@ class CadPreview:
 
     def page_created(self, tab: Tab) -> None:
         self.current = tab
-        self.auto_open_panes()
+        if self.is_cad(tab.view):
+            self.follow_if_active(tab.view)
+            self.auto_open_panes()
         for pane in PANES:
             self.snapshot(pane)
         self.update_watch(tab)
@@ -355,6 +386,10 @@ class CadPreview:
         self.auto_opened = True
         storage = self.ctx.storage
         if storage.get(PANES_OPENED, False):
+            return
+        self.load_memory()
+        if self.following and self.memory.hidden:  # they come back as the user had them
+            storage.set(PANES_OPENED, True)
             return
         panes = self.settings().auto_open_panes
         for pane in panes:
@@ -383,6 +418,108 @@ class CadPreview:
         view = self.view_of(c)
         return self.tab(view) if view is not None else None
 
+    # == the panes follow the active tab =========================================================
+    def is_cad(self, view: api.View) -> bool:
+        """``view`` is a CadQuery / build123d script: Python whose start imports either (the
+        preview provider's content condition)."""
+        if view.syntax != SYNTAX:
+            return False
+        length = view.length()
+        head = view.text() if length <= HEAD_CHARS else view.substr(api.Region(0, HEAD_CHARS))
+        return is_cad_head(head)
+
+    def follow_tab(self, view: api.View | None) -> None:
+        """``view`` became the active tab (None: no editor tab): the panes follow it a moment
+        later — the last of a burst of activations counts."""
+        if not self.following:
+            return
+        self._follow_token += 1
+        token = self._follow_token
+        if self._follow_task is not None:
+            self._follow_task.cancel()
+        self._follow_task = self.ctx.run_async(
+            asyncio.sleep(FOLLOW_DELAY_S), on_done=lambda _r: self.follow_now(token, view)
+        )
+
+    def follow_now(self, token: int, view: api.View | None) -> None:
+        if token != self._follow_token or not self.following:
+            return
+        self._follow_task = None
+        if view is not None and not view.is_alive:
+            return  # closed meanwhile: the tab that took its place is activated too
+        self.load_memory()
+        hide, show = self.memory.switch(view is not None and self.is_cad(view), self.shown())
+        self.toggle_panes(hide + show)
+        if show:  # the panes as the user had them: no auto-open on top
+            self.auto_opened = True
+            self.ctx.storage.set(PANES_OPENED, True)
+        if hide:
+            self._sweep_until = time.monotonic() + SWEEP_S
+            self.sweep()
+        if hide or show:
+            self.save_memory()
+
+    def sweep(self) -> None:
+        """Panes that came on screen when the ones in front of them were hidden (stacked in
+        one dock): hidden too, while another tab is the active one."""
+        for _ in PANES:
+            more = self.memory.hide_too(self.shown())
+            if not more:
+                return
+            self.toggle_panes(more)
+            self.save_memory()
+
+    def follow_switched(self) -> None:
+        """``panes_follow_tab`` was switched on (the active tab counts from now on) or off
+        (the panes it hid come back)."""
+        if self.following:
+            self.memory.cad = None
+            window = self.ctx.window
+            self.follow_tab(window.active_view() if window is not None else None)
+            return
+        self._follow_token += 1  # a pending follow does nothing
+        self.toggle_panes(self.memory.forget(self.shown()))
+        self.save_memory()
+
+    def follow_if_active(self, view: api.View) -> None:
+        """``view`` may have become a CAD script (its first run, its preview): the panes
+        follow when it is the active tab."""
+        window = self.ctx.window
+        active = window.active_view() if window is not None else None
+        if active is not None and active.id == view.id and self.memory.cad is not True:
+            self.follow_tab(view)
+
+    def shown(self) -> list[str]:
+        return [p for p, s in self.panes.items() if s.visible]
+
+    def toggle_panes(self, panes: list[str]) -> None:
+        for pane in panes:
+            self.ctx.commands.execute("plugins.toggle_pane", {"pane": f"{NAME}.{pane}"})
+
+    def memory_storage(self) -> tuple[api.Storage, Path | None]:
+        """Where the memory is kept: with the active project (its layout is the project's),
+        else globally."""
+        window = self.ctx.window
+        root = window.project_root if window is not None else None
+        storage = self.ctx.project_storage if root is not None else None
+        return (storage, root) if storage is not None else (self.ctx.storage, None)
+
+    def load_memory(self) -> None:
+        """The memory of the active project (once per project: the window may switch)."""
+        storage, root = self.memory_storage()
+        if self._memory_loaded and root == self.memory_root:
+            return
+        self._memory_loaded = True
+        self.memory_root = root
+        self.memory = PaneMemory.load(storage.get(HIDDEN_BY_TAB))
+
+    def save_memory(self) -> None:
+        storage, _root = self.memory_storage()
+        try:
+            storage.set(HIDDEN_BY_TAB, list(self.memory.hidden))
+        except (TypeError, ValueError) as e:
+            self.ctx.log.warning(f"CAD panes: not remembered ({e})")
+
     # == messages to the pages ==================================================================
     def status(self, text: str, timeout: float = 6.0) -> None:
         window = self.ctx.window
@@ -404,6 +541,10 @@ class CadPreview:
             self.ctx.log.warning(f"CAD {pane}: message not sent ({e})")
 
     def pane_visible(self, pane: str, visible: bool) -> None:
+        if visible and self.following and time.monotonic() < self._sweep_until:
+            self.sweep()  # stacked behind a pane that was just hidden
+            if not self.panes[pane].visible:
+                return
         if visible:
             self.snapshot(pane)
 
@@ -551,6 +692,7 @@ class CadPreview:
         if tab.not_cad and tab.view.is_alive and detect_library(tab.view.text()) is not None:
             tab.not_cad = False
             self.post_page(tab, {"kind": "not_cad", "on": False})
+            self.follow_if_active(tab.view)
 
     def run(self, tab: Tab, *, force: bool = False, text: str | None = None) -> None:
         """Run the tab's script (``text``: instead of the tab's — the file as another program
@@ -572,9 +714,10 @@ class CadPreview:
                 },
             )
             if force:
-                self.status("CAD: not a CadQuery / build123d script (no import of either)")
+                self.status(NOT_CAD)
             return
         tab.not_cad = False
+        self.follow_if_active(view)
         if tab.running:
             tab.rerun = True
             return
@@ -879,7 +1022,7 @@ class CadPreview:
             self.status("CAD: save the script first (the debugger runs the file)")
             return
         if detect_library(view.text()) is None:
-            self.status("CAD: not a CadQuery / build123d script (no import of either)")
+            self.status(NOT_CAD)
             return
         script = view.path
         root = self.project_root(view)

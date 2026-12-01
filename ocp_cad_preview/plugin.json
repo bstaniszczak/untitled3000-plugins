@@ -247,6 +247,10 @@
         "default": ["objects", "log"],
         "description": "Panes that open by themselves the first time a CAD preview is ever shown (once: afterwards they stay as you leave them; any of \"objects\", \"inspector\", \"variables\", \"console\", \"log\", \"parameters\"; [] for none)"
       },
+      "panes_follow_tab": {
+        "default": true,
+        "description": "The CAD panes follow the active tab: a tab that is not a CadQuery / build123d script (another language, or Python that imports neither) hides the CAD panes that are shown, and the next CAD script shows exactly those again (also after a restart, per project); a pane you show or hide by hand stays so until the next switch between a CAD script and another tab. false: the panes stay as you leave them"
+      },
       "export_stl_binary": {
         "default": true,
         "description": "CAD: Export… writes STL files binary (false: text STL)"

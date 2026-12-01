@@ -26,6 +26,11 @@ All notable changes to this plugin are documented here. The format follows
   *CAD: Write Parameters to Code* (`cad.write_parameters`) puts the values into the script
   in one undo step, *CAD: Reset Parameters* (`cad.reset_parameters`) forgets them.
 - Settings `autoreload`, `watch_imports`, `export_stl_binary`.
+- The CAD panes follow the active tab (`ocp_cad_preview.panes_follow_tab`, on by default):
+  a tab that is not a CadQuery / build123d script hides the shown ones (also those stacked
+  behind another pane), the next CAD script shows exactly those again — remembered per
+  project, so also after a restart; a pane hidden or shown by hand stays so until the next
+  switch between a CAD script and another tab.
 
 - The backend (in the project's Python 3.11–3.14 with CadQuery or build123d): runs a script
   as `__main__` with CQ-editor's `show_object` (options `color`, `alpha`, `rgba`,

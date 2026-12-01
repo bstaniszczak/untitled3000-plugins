@@ -56,6 +56,7 @@ class Settings:
     edge_color: str = "#707070"
     default_color: str = "#e8b024"
     auto_open_panes: tuple[str, ...] = field(default=("objects", "log"))
+    panes_follow_tab: bool = True
     export_stl_binary: bool = True
 
     @classmethod
@@ -89,6 +90,7 @@ class Settings:
             edge_color=_color(get("edge_color", d.edge_color), d.edge_color),
             default_color=_color(get("default_color", d.default_color), d.default_color),
             auto_open_panes=tuple(p for p in PANES if p in panes),
+            panes_follow_tab=_bool(get("panes_follow_tab", d.panes_follow_tab), True),
             export_stl_binary=_bool(get("export_stl_binary", d.export_stl_binary), True),
         )
 

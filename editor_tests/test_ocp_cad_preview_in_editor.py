@@ -420,6 +420,28 @@ def test_the_parameters_pane_runs_with_other_values(frame: Any, tmp_path: Path) 
     assert code() == text  # one undo step
 
 
+def test_the_panes_follow_the_active_tab(frame: Any, tmp_path: Path) -> None:
+    """A tab that is not a CAD script hides the shown CAD panes; the CAD script shows them
+    again (ocp_cad_preview.panes_follow_tab)."""
+    view, _backend = open_script(frame, tmp_path / "follow.py", SCRIPT)
+    show_preview(frame, view)
+    cad = plugin()
+    objects = cad.panes["objects"]
+    if not pump(lambda: objects.visible, timeout=2.0):
+        assert frame.run_command("cad.toggle_objects")
+    assert pump(lambda: objects.visible, timeout=TIMEOUT)
+    notes = tmp_path / "notes.txt"
+    notes.write_text("notes\n", encoding="utf-8")
+    frame.open_file(notes)
+    assert pump(lambda: frame.find_view(notes.resolve()) is not None, timeout=TIMEOUT)
+    assert pump(lambda: not objects.visible, timeout=TIMEOUT)
+    assert "objects" in cad.memory.hidden
+    assert not any(s.visible for s in cad.panes.values())
+    frame.focus_view(view)
+    assert pump(lambda: objects.visible, timeout=TIMEOUT)
+    assert cad.memory.hidden == ()
+
+
 # -- the real backend (optional): U3K_TEST_CAD_PYTHON = a Python with CadQuery -------------------
 CAD_PYTHON = os.environ.get("U3K_TEST_CAD_PYTHON")
 

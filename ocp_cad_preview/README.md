@@ -81,6 +81,19 @@ open by themselves the first time a CAD preview is ever shown; afterwards they s
 leave them. They show the CAD tab you used last; a hidden pane gets no updates and catches
 up when it is shown.
 
+The panes **follow the active tab** (`ocp_cad_preview.panes_follow_tab`, on by default):
+when a tab that is not a CadQuery / build123d script becomes the active one — another
+language, or Python that imports neither — the CAD panes that are shown are hidden (also
+those stacked behind another pane in a dock), and when a CAD script is the active tab again
+exactly those come back. Only a switch between a CAD script and another tab does that (from
+one CAD script to another, or between two other tabs, nothing moves), so your own choices
+stay: a pane you hide on a CAD script stays hidden, a pane you show on another tab stays
+shown until the next such switch. What was hidden is remembered per project: closed on
+another tab, the editor shows those panes again with the first CAD script after a restart
+(panes you closed yourself stay closed). A Python file that gets its `import cadquery` /
+`build123d` is followed when it runs. Like the preview's bar (*Edit* | *3D*), the panes go
+by the imports in the first 64 KB of the file.
+
 - **CAD Objects** — the shown objects as a tree (assembly parts under their assembly). Per
   object: display mode (*default*, *shaded*, *wireframe*, *transparent*, *hidden*), colour,
   alpha, **only** (hide all others), **reset**; above them a global mode for every object
@@ -293,6 +306,7 @@ In `settings.jsonc` under `"ocp_cad_preview": {…}` (or a project's `.untitled/
 | `edge_color` | `"#707070"` | colour of the edges |
 | `default_color` | `"#e8b024"` | colour of objects shown without one |
 | `auto_open_panes` | `["objects", "log"]` | panes that open the first time a preview is ever shown (once) |
+| `panes_follow_tab` | `true` | the CAD panes hide while a tab that is not a CAD script is active and come back with the next CAD script; `false`: they stay as you leave them |
 | `export_stl_binary` | `true` | *CAD: Export…* writes binary STL (`false`: text STL) |
 
 ## Development
@@ -311,7 +325,7 @@ repository's `uv run pytest`; `tests/ocp_cad_preview/real/` needs a Python with 
 build123d (`<venv>/python -m pytest tests/ocp_cad_preview`; CI jobs "CAD backend").
 
 The plugin has three parts: the **shim** (`main.py` + the pure modules `model.py`,
-`scripts.py`, `settings.py`, `exports.py`, `debugging.py`; standard library and
+`scripts.py`, `settings.py`, `exports.py`, `debugging.py`, `panes.py`; standard library and
 `untitled3000.api` only),
 the **backend** (`backend/`, run in the project's environment; its protocol is the docstring
 of `backend/server.py`) and the **pages** (`web/`).
