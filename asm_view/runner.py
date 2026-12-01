@@ -61,6 +61,9 @@ def compile_text(plan: tc.Plan, text: str, *, demangle: str | None = None) -> Re
             )
         else:
             listing = proc.stdout
+        if plan.copy_as:  # the copy's temporary folder means nothing to the user
+            for folder in {tmp, os.path.realpath(tmp)}:
+                proc.stderr = proc.stderr.replace(folder + os.sep, "")
         if proc.returncode != 0:
             head = (
                 "\n".join(proc.stderr.strip().splitlines()[:30]) or f"exit code {proc.returncode}"

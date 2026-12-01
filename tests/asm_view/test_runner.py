@@ -64,3 +64,21 @@ def test_real_c_compiler(tmp_path: Path) -> None:
     assert any(r.line is not None for r in result.rows)  # which of 1-3: up to the compiler
     bad = runner.compile_text(plan, "int f( {\n")
     assert bad.error and bad.messages and bad.messages[0].line == 1
+
+
+@pytest.mark.skipif(shutil.which("go") is None, reason="no Go toolchain")
+def test_real_go(tmp_path: Path) -> None:
+    src = (
+        "package main\n\nfunc sum(n int) int {\n\ts := 0\n"
+        "\tfor i := 0; i < n; i++ {\n\t\ts += i\n\t}\n\treturn s\n}\n\n"
+        "func main() { println(sum(3)) }\n"
+    )
+    plan = tc.plan("go", tmp_path / "main.go", tc.Options(), which={"go": shutil.which("go")})
+    assert isinstance(plan, tc.Plan)
+    result = runner.compile_text(plan, src)
+    assert result.error is None, result.error
+    assert "main.sum:" in [r.text for r in result.rows if r.kind == "label"]
+    assert {r.line for r in result.rows if r.line} >= {3, 5}
+    bad = runner.compile_text(plan, "package main\nfunc main() { x }\n")
+    assert bad.error and "main.go:2:15: undefined: x" in bad.error and "asm_view_" not in bad.error
+    assert bad.messages[0].line == 2

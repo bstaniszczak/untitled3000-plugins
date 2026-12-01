@@ -53,6 +53,8 @@ when several previews apply).
 Errors: C and C++ files have clangd for them, so they only appear in the pane; for Rust and
 Go files they are also diagnostics (squiggles, Problems pane).
 
+![A Go file and its listing in Go's own syntax (go build -gcflags=-S on arm64): sumSquares is inlined into main, so line 7 lights up in both](docs/images/go.png)
+
 ## Commands
 
 | Command | What it does |
