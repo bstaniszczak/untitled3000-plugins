@@ -1,5 +1,7 @@
 # C64 Studio (`c64_asm`)
 
+![C64 Studio: 6502 source with colours and the cycles of each instruction in the gutter, the selected raster loop's cycle sum in the status bar, the build message on the left](docs/images/overview.png)
+
 6502 assembly for the **Commodore 64** in Untitled 3000: colours, cycle counts, hovers that
 know the C64's memory map, completion, build-and-run with **ACME**, **64tass** or
 **KickAssembler**, **debugging in the VICE emulator** (breakpoints, stepping, registers,
@@ -61,6 +63,8 @@ build it and run it in VICE, then **F9** on a line and **F5** to stop there in t
   The assembler is `c64_asm.assembler`, or picked from the file: `!to` / `!byte` → ACME,
   `BasicUpstart2` / `.pc =` / `//` comments → KickAssembler, `.cpu` / `.enc` → 64tass, else
   the first one installed.
+  ![The example program running in VICE: the text printed by the KERNAL and raster bars in the border](docs/images/vice.png)
+
 - **C64: Build and Run in VICE** (Ctrl+F5 in an assembly file): builds, then starts `x64sc`
   with the `.prg` autostarted (injected into RAM) and the labels loaded into its monitor
   (`ALT+H` / `ALT+M` in VICE). Running again closes the VICE started before.
@@ -75,6 +79,8 @@ build it and run it in VICE, then **F9** on a line and **F5** to stop there in t
     registers and the NV-BDIZC flags (changed ones highlighted), the disassembly from PC
     with source lines, and a memory window (an address, or zero page / stack / screen /
     VIC-II / SID / color RAM / CIA).
+  ![A debug session stopped on a breakpoint at line 28: the C64 Debug pane with the registers, flags, the disassembly from PC with source lines and the screen memory](docs/images/debug.png)
+
   - Keys while debugging: **F5** continue, **F6** pause, **F10** step over (a JSR runs to its
     return), **F11** step into, **Shift+F11** step out (to the RTS), **Shift+F5** stop (closes
     VICE). The pane has the same buttons. They only apply in assembly files / while a C64
@@ -84,8 +90,17 @@ build it and run it in VICE, then **F9** on a line and **F5** to stop there in t
   invert / flip / shift and a preview. Select the `!byte` / `.byte` lines of a sprite (63
   bytes) to edit it; **Into code** writes it back — one row per line, in binary, so the shape
   shows in the source (`!byte` for ACME, `.byte` for 64tass / KickAssembler).
+
+  ![The sprite editor with a ship: the 24 x 21 grid, the colours, the tools and the preview](docs/images/sprite.png)
 - **Disk images** (**C64: Build Disk Image (.d64)**): builds the `.prg` and writes
-  `build/<name>.d64` with the program on it (VICE's `c1541`); `LOAD"<name>",8,1`.
+  `build/<name>.d64` with the program on it (VICE's `c1541`); `LOAD"<name>",8,1`. The
+  example's disk, as `c1541 -attach build/main.d64 -list` shows it:
+
+  ```
+  0 "main            " 01 2a
+  1    "main"             prg
+  663 blocks free.
+  ```
 
 A small ACME example:
 
