@@ -83,7 +83,10 @@ def index_columns(indexdef: str) -> list[str]:
 def _rows(conn: Any, sql: str, params: Sequence[Any] = ()) -> list[Any]:
     cur = conn.cursor()
     try:
-        cur.execute(sql, tuple(params))
+        if params:
+            cur.execute(sql, tuple(params))
+        else:  # no parameters: a "%" in the text is a "%" (psycopg / PyMySQL format them)
+            cur.execute(sql)
         return list(cur.fetchall())
     finally:
         cur.close()
