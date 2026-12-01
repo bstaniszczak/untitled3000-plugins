@@ -6,6 +6,24 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Surround** (surround.vim): `ys{motion}{target}`, `yss`, visual `S`, `cs{old}{new}`,
+  `ds{target}`, with brackets (a blank inside for `( [ {`), quotes, any character and tags
+  (`ysiw<em>`, `cst<div>`, `dst`); `.` repeats them.
+- **Commentary** (commentary.vim): `gc{motion}`, `gcc`, visual `gc`: comment lines out at
+  their common indentation, or in again. The token comes from the editor's syntax table
+  (generated into `engine/comments.py`) or the new setting `vim.commentstring`.
+- Text objects `it` / `at` (tag blocks).
+- **Quickfix**: `:make` and `:grep` run `'makeprg'` / `'grepprg'` in the background and read
+  the output into the quickfix list, shown as diagnostics (F8, the Problems pane);
+  `:cnext :cNext :cprevious :cfirst :crewind :clast :cc :clist :copen :cwindow`. Options
+  `makeprg` / `grepprg` (`:set`, settings `vim.makeprg` / `vim.grepprg`); `rg --vimgrep`
+  when ripgrep is installed.
+- **Insert-mode Ctrl keys**: `Ctrl-R {reg}`, `Ctrl-V {key}`, `Ctrl-O {command}`, `Ctrl-W`,
+  `Ctrl-U`, `Ctrl-H`, `Ctrl-T`, `Ctrl-D`, `Ctrl-E`, `Ctrl-Y`, `Ctrl-A` (they were bound but
+  did nothing).
+
+
 Needs Untitled 3000 0.5.0 (plugin API 1.3); on 0.3.0 / 0.4.0 stay on 0.3.0.
 
 ### Added

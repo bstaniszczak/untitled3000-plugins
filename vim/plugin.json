@@ -2,7 +2,7 @@
   "name": "vim",
   "display_name": "Vim",
   "version": "0.3.0",
-  "description": "Vim emulation: modes, motions, operators, text objects, registers (also the system clipboard), visual (also block) mode, search, the : command line, marks, jumps, macros, key mappings and a vimrc, shell filters, split commands and moving between tab groups; remembers registers, histories and file marks between sessions.",
+  "description": "Vim emulation: modes, motions, operators, text objects (also tags), registers (also the system clipboard), visual (also block) mode, search, the : command line, marks, jumps, macros, key mappings and a vimrc, surround (ys / cs / ds) and commentary (gc), :make / :grep with the quickfix list, insert-mode Ctrl keys, shell filters, split commands and moving between tab groups; remembers registers, histories and file marks between sessions.",
   "author": "Piotr Stankiewicz",
   "entry": "main:activate",
   "min_editor_version": "0.5.0",
@@ -76,6 +76,18 @@
       "remember": {
         "default": true,
         "description": "Remember the registers (not \"+ / \"*), the : and search histories, the last search and substitute and the file marks A-Z between sessions, like Vim's viminfo / shada. false forgets them."
+      },
+      "commentstring": {
+        "default": {},
+        "description": "gc's comment per syntax id, in Vim's form, e.g. {\"lua\": \"-- %s\", \"c\": \"/* %s */\"}. Without one: the editor's comment token for the syntax."
+      },
+      "makeprg": {
+        "default": "",
+        "description": "The command :make runs (Vim's 'makeprg'; $* is where :make's arguments go, else they follow). Empty: \"make\", or the vimrc's set makeprg=…"
+      },
+      "grepprg": {
+        "default": "",
+        "description": "The command :grep runs (Vim's 'grepprg'). Empty: \"rg --vimgrep $*\" when ripgrep is installed, else \"grep -rn $* .\", or the vimrc's set grepprg=…"
       }
     },
     "keymap": [

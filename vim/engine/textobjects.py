@@ -1,4 +1,4 @@
-"""Vim text objects (``iw`` ``a(`` ``i"`` ``ip`` …). Pure, on a line-based buffer.
+"""Vim text objects (``iw`` ``a(`` ``i"`` ``ip`` ``it`` …). Pure, on a line-based buffer.
 
 A text object returns a :class:`Span` — start and end positions (end exclusive) and whether
 it is linewise — or None when there is no such object around the cursor.
@@ -6,6 +6,8 @@ it is linewise — or None when there is no such object around the cursor.
 
 from __future__ import annotations
 
+import re
+from bisect import bisect_right
 from dataclasses import dataclass
 
 from .motions import Lines, Pos, char_class, first_nonblank, scan_pair
@@ -25,7 +27,9 @@ BRACKETS = {
     "<": ("<", ">"), ">": ("<", ">"),
 }  # fmt: skip
 QUOTES = ('"', "'", "`")
-OBJECTS = frozenset([*BRACKETS, *QUOTES, "w", "W", "p", "s"])
+OBJECTS = frozenset([*BRACKETS, *QUOTES, "w", "W", "p", "s", "t"])
+TAG_LIMIT = 2_000_000  # characters: a bigger buffer has no tag objects (it would be slow)
+_TAG = re.compile(r"<(/?)([A-Za-z][\w:.-]*)(?:\s[^<>]*?)?(/?)>")
 
 
 def text_object(kind: str, obj: str, buf: Lines, pos: Pos, count: int = 1) -> Span | None:
@@ -42,7 +46,54 @@ def text_object(kind: str, obj: str, buf: Lines, pos: Pos, count: int = 1) -> Sp
         return _paragraph(buf, pos, inner, count)
     if obj == "s":
         return _sentence(buf, pos, inner)
+    if obj == "t":
+        return _tag(buf, pos, inner, count)
     return None
+
+
+def tag_pairs(text: str) -> list[tuple[int, int, int, int]]:
+    """Matching ``<name …>`` … ``</name>`` pairs in ``text`` as offsets (open start, open
+    end, close start, close end). Self-closing tags and stray closers are skipped; a closer
+    closes the nearest open tag of its name (unclosed ones inside it are dropped)."""
+    pairs: list[tuple[int, int, int, int]] = []
+    stack: list[tuple[str, int, int]] = []
+    for m in _TAG.finditer(text):
+        closing, name, selfclosing = m.group(1), m.group(2).lower(), m.group(3)
+        if selfclosing:
+            continue
+        if not closing:
+            stack.append((name, m.start(), m.end()))
+            continue
+        for i in range(len(stack) - 1, -1, -1):
+            if stack[i][0] == name:
+                _, a, b = stack[i]
+                pairs.append((a, b, m.start(), m.end()))
+                del stack[i:]
+                break
+    return pairs
+
+
+def _tag(buf: Lines, pos: Pos, inner: bool, count: int) -> Span | None:
+    """``it`` / ``at``: the ``count``-th tag block around the cursor (a cursor on a tag
+    counts as inside its block)."""
+    lines = [buf.line(i) for i in range(buf.line_count())]
+    starts = [0]
+    for text in lines:
+        starts.append(starts[-1] + len(text) + 1)
+    if starts[-1] > TAG_LIMIT:
+        return None
+    text = "\n".join(lines)
+    cur = starts[pos[0]] + pos[1]
+    around = sorted((p for p in tag_pairs(text) if p[0] <= cur < p[3]), key=lambda p: p[3] - p[0])
+    if len(around) < count:
+        return None
+    a, b, c, d = around[count - 1]
+
+    def at(off: int) -> Pos:
+        line = bisect_right(starts, off) - 1
+        return line, off - starts[line]
+
+    return Span(at(b), at(c)) if inner else Span(at(a), at(d))
 
 
 def _word(buf: Lines, pos: Pos, inner: bool, big: bool, count: int) -> Span | None:
