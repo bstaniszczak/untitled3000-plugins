@@ -14,7 +14,13 @@ from typing import Any
 import pytest
 import wx
 from conftest import press, pump, type_char, type_keys
+from untitled3000 import api
 from untitled3000.ui.plugins import wx_api
+
+pytestmark = pytest.mark.skipif(
+    not hasattr(api.PluginContext, "clipboard"),
+    reason="vim 0.4 needs plugin API 1.3 (editor 0.5.0)",
+)
 
 SAMPLE = """def foo(bar):
     foo_bar = bar + 1

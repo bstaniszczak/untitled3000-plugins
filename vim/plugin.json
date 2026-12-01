@@ -2,10 +2,10 @@
   "name": "vim",
   "display_name": "Vim",
   "version": "0.3.0",
-  "description": "Vim emulation: modes, motions, operators, text objects, registers, visual (also block) mode, search, the : command line, marks, jumps, macros, key mappings and a vimrc, shell filters and split commands.",
+  "description": "Vim emulation: modes, motions, operators, text objects, registers (also the system clipboard), visual (also block) mode, search, the : command line, marks, jumps, macros, key mappings and a vimrc, shell filters, split commands and moving between tab groups; remembers registers, histories and file marks between sessions.",
   "author": "Piotr Stankiewicz",
   "entry": "main:activate",
-  "min_editor_version": "0.3.0",
+  "min_editor_version": "0.5.0",
   "activation": [
     "on_startup"
   ],
@@ -68,6 +68,14 @@
       "vimrc": {
         "default": "~/.u3kvimrc",
         "description": "A vimrc of Ex commands run at startup (mappings, :set, let mapleader). Missing file: nothing happens. Point it to ~/.vimrc to share yours; unsupported lines go to the Plugins log."
+      },
+      "clipboard": {
+        "default": "",
+        "description": "Like Vim's 'clipboard': \"unnamedplus\" (or \"unnamed\") makes yanks, deletes and changes without a register go to the system clipboard too, and p / P without a register put the clipboard's text. Empty: only \"+ and \"* use the clipboard (a vimrc's set clipboard=… then applies)."
+      },
+      "remember": {
+        "default": true,
+        "description": "Remember the registers (not \"+ / \"*), the : and search histories, the last search and substitute and the file marks A-Z between sessions, like Vim's viminfo / shada. false forgets them."
       }
     },
     "keymap": [

@@ -109,14 +109,47 @@ class Register:
     block: bool = False  # blockwise (visual block): one line of text per line of the block
 
 
+class Clipboard(Protocol):
+    """The system clipboard as text (the plugin API's ``ctx.clipboard``)."""
+
+    def get_text(self) -> str | None: ...
+
+    def set_text(self, text: str) -> None: ...
+
+
+CLIPBOARD_REGISTERS = "+*"  # both are the system clipboard (one clipboard on macOS / Windows)
+CLIPBOARD_VALUES = ("", "unnamed", "unnamedplus", "unnamed,unnamedplus", "unnamedplus,unnamed")
+
+
 class Registers:
     """``"`` (the last used), ``0`` (last yank), ``1`` to ``9`` (big deletes, shifted), ``-``
-    (small delete), ``a`` to ``z`` (``A`` to ``Z`` append), ``_`` (black hole)."""
+    (small delete), ``a`` to ``z`` (``A`` to ``Z`` append), ``_`` (black hole), ``+`` and
+    ``*`` (the system clipboard, when the glue gives one).
+
+    ``unnamed`` is the ``'clipboard'`` option: with ``unnamed`` / ``unnamedplus`` a yank,
+    delete or change without a register also goes to the clipboard, and a put without a
+    register takes the clipboard's text."""
 
     def __init__(self) -> None:
         self.regs: dict[str, Register] = {}
+        self.clipboard: Clipboard | None = None
+        self.unnamed = ""
+        # the text last put on the clipboard and its register: reading it back keeps
+        # linewise / blockwise (other programs only see text)
+        self._sent: tuple[str, Register] | None = None
+
+    def uses_clipboard(self, name: str | None) -> bool:
+        if self.clipboard is None:
+            return False
+        return name in CLIPBOARD_REGISTERS if name else bool(self.unnamed)
 
     def get(self, name: str | None) -> Register:
+        if (name is not None and name in CLIPBOARD_REGISTERS) or self.uses_clipboard(name):
+            reg = self._from_clipboard()
+            if reg is not None:
+                return reg
+            if name is not None and name in CLIPBOARD_REGISTERS:
+                return self.regs.get("+", Register())
         name = (name or '"').lower()
         return self.regs.get(name, Register())
 
@@ -126,6 +159,11 @@ class Registers:
         if name == "_":
             return
         reg = Register(text, linewise, block)
+        if name and name in CLIPBOARD_REGISTERS:
+            self.regs["+"] = reg
+            self._to_clipboard(reg)
+            self.regs['"'] = reg
+            return
         if name and name.isalpha():
             if name.isupper() and name.lower() in self.regs:
                 old = self.regs[name.lower()]
@@ -142,6 +180,36 @@ class Registers:
         else:
             self.regs["-"] = reg
         self.regs['"'] = reg
+        if not name and self.uses_clipboard(None):
+            self.regs["+"] = reg
+            self._to_clipboard(reg)
+
+    def _to_clipboard(self, reg: Register) -> None:
+        if self.clipboard is None:
+            return
+        # a linewise register's text ends with its line break already
+        text = reg.text + "\n" if reg.linewise and not reg.text.endswith("\n") else reg.text
+        try:
+            self.clipboard.set_text(text)
+        except (OSError, ValueError, RuntimeError):
+            self._sent = None  # kept in the register only
+            return
+        self._sent = (text, reg)
+
+    def _from_clipboard(self) -> Register | None:
+        """The clipboard as a register (None: no clipboard, or it is busy). Text from another
+        program that ends with a line break is linewise, as in Vim."""
+        if self.clipboard is None:
+            return None
+        try:
+            text = self.clipboard.get_text()
+        except (OSError, RuntimeError):
+            return None
+        if text is None:
+            return Register()
+        if self._sent is not None and self._sent[0] == text:
+            return self._sent[1]
+        return Register(text, linewise=text.endswith("\n"))
 
 
 OPERATORS = ("d", "c", "y", ">", "<", "=", "g~", "gu", "gU", "g?", "gq", "gw", "!")
