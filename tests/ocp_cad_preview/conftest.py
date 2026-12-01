@@ -8,5 +8,5 @@ import importlib.util
 collect_ignore = (
     []
     if importlib.util.find_spec("untitled3000") is not None
-    else ["test_plugin.py", "test_manifest.py"]
+    else ["test_plugin.py", "test_plugin_13.py", "test_manifest.py"]
 )
