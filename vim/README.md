@@ -11,6 +11,12 @@ multi-caret keep working.
 
 Needs Untitled 3000 **0.5.0** or later (plugin API 1.3). On 0.3.0 / 0.4.0 use `vim/v0.3.0`.
 
+**First steps**: after installing (see [Install](#install)), every tab starts in normal
+mode — a block caret and `NORMAL` in the status bar. Try `ciw`, `dd`, `p`, `/word`, `:w`;
+`i` types, `Esc` goes back. **Vim: Toggle Emulation** switches it off and on. Windows, macOS
+and Linux; nothing else to install. On Windows and Linux some Ctrl keys stay the editor's
+until you hand them over (see *Ctrl keys* below).
+
 ## What works
 
 - **Modes**: normal, insert, replace (`R`), visual (`v`), visual line (`V`), visual block
