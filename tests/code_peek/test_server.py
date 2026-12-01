@@ -1,0 +1,120 @@
+"""The project index: definitions across files and languages, methods defined elsewhere,
+subtypes, unsaved text, the file limit and the cache."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from code_peek.peek_backend import server
+
+
+@pytest.fixture
+def project(tmp_path: Path) -> Path:
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "shapes.py").write_text(
+        "class Shape:\n    def area(self):\n        return 0\n"
+    )
+    (tmp_path / "pkg" / "square.py").write_text(
+        "from .shapes import Shape\n\nclass Square(Shape):\n    side = 1\n"
+    )
+    (tmp_path / "go").mkdir()
+    (tmp_path / "go" / "s.go").write_text("package g\ntype Shape struct { W int }\n")
+    (tmp_path / "go" / "m.go").write_text("package g\nfunc (s Shape) Area() int { return s.W }\n")
+    (tmp_path / "node_modules").mkdir()
+    (tmp_path / "node_modules" / "x.py").write_text("class Shape: pass\n")
+    return tmp_path
+
+
+def handlers() -> server.Handlers:
+    return server.Handlers()
+
+
+def test_peek_by_name_across_files(project: Path) -> None:
+    h = handlers()
+    sq = project / "pkg" / "square.py"
+    res = h.peek(
+        {"root": str(project), "path": str(sq), "text": sq.read_text(), "name": "Shape", "line": 2}
+    )
+    t = res["type"]
+    assert t["name"] == "Shape" and t["lang"] == "python"
+    assert os.path.basename(t["path"]) == "shapes.py"  # not node_modules, not the Go one
+    assert [s["name"] for s in t["subtypes"]] == ["Square"]
+    assert res["others"] == []
+
+
+def test_go_methods_from_another_file(project: Path) -> None:
+    h = handlers()
+    s = project / "go" / "s.go"
+    t = h.peek({"root": str(project), "path": str(s), "text": s.read_text(), "name": "Shape"})[
+        "type"
+    ]
+    assert t["lang"] == "go" and [m["name"] for m in t["extra"]] == ["Area"]
+    assert os.path.basename(t["extra"][0]["path"]) == "m.go"
+
+
+def test_peek_around_the_caret_and_unsaved_text(project: Path) -> None:
+    h = handlers()
+    sq = project / "pkg" / "square.py"
+    text = sq.read_text() + "\nclass Fresh:\n    pass\n"
+    res = h.peek({"root": str(project), "path": str(sq), "text": text, "name": "pass", "line": 6})
+    assert res["type"]["name"] == "Fresh"
+    found = h.find({"root": str(project), "path": str(sq), "text": text, "name": "Fresh"})
+    assert [f["name"] for f in found] == ["Fresh"]
+    assert h.peek({"root": str(project), "path": str(sq), "text": text, "line": 0})["type"] is None
+
+
+def test_find_prefers_the_current_file(project: Path) -> None:
+    h = handlers()
+    other = project / "pkg" / "other.py"
+    other.write_text("class Shape:\n    pass\n")
+    found = h.find(
+        {"root": str(project), "path": str(other), "text": other.read_text(), "name": "Shape"}
+    )
+    assert [os.path.basename(f["path"]) for f in found] == ["other.py", "shapes.py"]
+
+
+def test_limit_and_cache(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    idx = server.Index(str(project), max_files=1)
+    idx.refresh(force=True)
+    assert idx.truncated and len(idx.files) == 1
+    idx = server.Index(str(project))
+    calls: list[str] = []
+    real = server.extract
+
+    def counting(lang: str, src: bytes) -> Any:
+        calls.append(lang)
+        return real(lang, src)
+
+    monkeypatch.setattr(server, "extract", counting)
+    idx.refresh(force=True)
+    first = len(calls)
+    idx.refresh(force=True)
+    assert len(calls) == first  # unchanged files are not read again
+    (project / "pkg" / "shapes.py").write_text(
+        "class Shape:\n    pass\n\nclass Circle(Shape):\n    pass\n"
+    )
+    os.utime(project / "pkg" / "shapes.py", (1, 1))
+    idx.refresh(force=True)
+    assert len(calls) == first + 1
+
+
+def test_no_root_uses_the_file_alone(tmp_path: Path) -> None:
+    h = handlers()
+    res = h.find(
+        {"root": None, "path": str(tmp_path / "a.rs"), "text": "struct A { x: i32 }\n", "name": "A"}
+    )
+    assert [r["kind"] for r in res] == ["struct"]
+    assert h.find({"root": None, "path": None, "text": None, "name": "A"}) == []
+
+
+def test_last() -> None:
+    assert [server._last(b) for b in ("pkg.Base", "ns::C<int>", "*Other", "Base")] == [
+        "Base",
+        "C",
+        "Other",
+        "Base",
+    ]

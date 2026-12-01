@@ -1,0 +1,28 @@
+# Changelog — Code Peek (`code_peek`)
+
+All notable changes to this plugin are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the plugin uses
+[Semantic Versioning](https://semver.org/). Releases are tagged `code_peek/vX.Y.Z`.
+
+## [Unreleased]
+
+The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
+
+### Added
+
+- A **tree-sitter index** of the project's Python, Go, Rust, C and C++ files in a backend
+  in the plugin's own environment (`requires`: tree-sitter and the five grammars): classes,
+  structs, enums, unions, traits, interfaces and Go named types, with their bases, members
+  and a skeleton (the source with method bodies folded); methods defined elsewhere (Go
+  receivers, Rust `impl` blocks, C++ `A::f`) and the traits a Rust type implements. Files
+  are read again only when they change; the current file's unsaved text counts.
+- The **Peek pane** (right) follows the caret: the type named at the caret anywhere in the
+  project, else the type the caret is in — the skeleton highlighted, its members, methods
+  defined elsewhere, implemented traits, subtypes and other definitions of the name; a
+  click opens any of them; a pin keeps the current type.
+- A **hover** on a type name with its skeleton, and **Go to Definition** (F12) for type
+  names — merged with a language server's answers, and useful in Go and Rust files, which
+  have none in the editor.
+- **Code Peek: Toggle Peek Pane**, **Code Peek: Peek Type at Caret**; settings
+  `code_peek.follow_caret`, `code_peek.hover`, `code_peek.definitions`,
+  `code_peek.max_files`.

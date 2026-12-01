@@ -1,0 +1,70 @@
+# Code Peek (`code_peek`)
+
+A quick look at the definition of a **class, struct, enum, union, trait or interface** in
+**Python, Go, Rust, C and C++** — highlighted, with method bodies folded — without leaving
+the line you are on, and without a language server.
+
+Needs Untitled 3000 **0.5.0** or later (plugin API 1.3).
+
+## What it does
+
+- **Peek pane** (**Code Peek: Toggle Peek Pane**) follows the caret:
+  - with the caret on a type name (`Shape` in `class Square(Shape)`, `var s Shape`,
+    `impl Tr for P`), it shows that type from anywhere in the project; elsewhere it shows
+    the type the caret is in;
+  - the **skeleton**: the type's source with method bodies folded to `…` / `...`,
+    highlighted;
+  - its **members** (fields, methods, variants), the **methods defined elsewhere** (Go
+    receivers in other files, Rust `impl` blocks, C++ `void A::f() {}`), the **traits** a
+    Rust type implements, its **subtypes** (types whose bases name it) and **other
+    definitions** of the same name; a click opens any of them;
+  - 📌 keeps the current type while you move around.
+- **Hover** on a type name: the skeleton (first 30 lines), its bases and where it lives.
+- **Go to Definition** (F12) for type names. The editor merges these targets with a
+  language server's; Go and Rust files have no server in the editor, so there this is the
+  only F12 for types.
+
+| Language | Types | Bases / extras |
+|---|---|---|
+| Python | `class` (also nested and local ones) | base classes; methods, class attributes |
+| Go | `type X struct`, `interface`, named types | embedded types; methods from any file of the project |
+| Rust | `struct`, `enum`, `union`, `trait` | trait bounds; `impl` blocks and implemented traits |
+| C | `struct`, `union`, `enum`, `typedef struct {…} T` | fields, enumerators |
+| C++ | `class`, `struct`, `union`, `enum`, templates, nested types | base classes; out-of-class `A::f` |
+
+Names are matched by their plain name (`ns::Shape` and `pkg.Shape` are `Shape`), within the
+language (C and C++ together). Several definitions: the current file first, then its
+folder.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| **Code Peek: Toggle Peek Pane** (`code_peek.toggle_pane`) | Show or hide the Peek pane |
+| **Code Peek: Peek Type at Caret** (`code_peek.peek`) | Show the type at the caret in the pane (also with `follow_caret` off) |
+
+## Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `code_peek.follow_caret` | `true` | The pane follows the caret |
+| `code_peek.hover` | `true` | Hover on a type name shows its skeleton |
+| `code_peek.definitions` | `true` | F12 finds type names |
+| `code_peek.max_files` | `5000` | At most this many source files are indexed |
+
+## How it works
+
+The backend (`peek_backend/`, `env: "plugin"`, `requires`: `tree-sitter` and the Python,
+Go, Rust, C and C++ grammars) parses the project's source files with tree-sitter
+(`extract.py`): files up to 512 KB, without `.git`, `node_modules`, `target`, `build`,
+`vendor` and hidden folders. Each file is read again only when its size or modification
+time changes, at most every 5 seconds; the current file's unsaved text replaces its saved
+one. The editor side (`main.py`) asks it on `caret_moved` while the pane is visible, and
+from the hover and definition providers. Only `untitled3000.api` and the standard library
+are imported there.
+
+## Tests
+
+`tests/code_peek/`: the extractor per language, the index (across files, methods
+elsewhere, subtypes, unsaved text, the limit, the cache), the editor side on a fake editor
+with the real index, the install checks. `uv run pytest tests/code_peek`.
