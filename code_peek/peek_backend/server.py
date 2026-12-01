@@ -16,7 +16,10 @@ blocks, C++ ``A::f``) and the traits it implements; ``subtypes``: types whose ba
 The index scans the project's source files (up to ``max_files``, files up to 512 KB, no
 ``.git`` / ``node_modules`` / ``target`` / build folders), keeps each file's symbols until
 its size or modification time changes, and looks again at most every few seconds. The
-current file's unsaved text replaces its saved one.
+current file's unsaved text replaces its saved one (up to 512 KB too; a bigger ``text`` is
+ignored and the saved file stands in). Without a ``root`` (no project) only the current
+file's own folder is indexed, not its subfolders. A cancelled request (the editor's timeout)
+stops the scan between files; the next one carries on where it stopped.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from __future__ import annotations
 import os
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import asdict
 from typing import Any
 
@@ -55,6 +59,15 @@ SKIP_DIRS = {
 MAX_FILE = 512 * 1024
 RESCAN_S = 5.0
 BAD_PARAMS = 1001
+LOCK_POLL_S = 0.1
+
+
+class Cancelled(Exception):
+    """The request was cancelled while the index was being scanned."""
+
+
+def never() -> bool:
+    return False
 
 
 def lang_of(path: str) -> str | None:
@@ -62,30 +75,39 @@ def lang_of(path: str) -> str | None:
 
 
 class Index:
-    def __init__(self, root: str, max_files: int = 5000) -> None:
+    def __init__(self, root: str, max_files: int = 5000, *, recursive: bool = True) -> None:
         self.root = root
         self.max_files = max_files
+        self.recursive = recursive
         self.files: dict[str, tuple[float, int, str, FileSymbols]] = {}
         self.scanned = 0.0
         self.truncated = False
         self.lock = threading.Lock()
 
-    def refresh(self, force: bool = False) -> None:
+    def refresh(self, force: bool = False, cancelled: Callable[[], bool] = never) -> None:
+        """Rescan (at most every ``RESCAN_S``). ``cancelled()`` is checked between files:
+        when it turns true the scan stops with :class:`Cancelled`, keeping what it parsed
+        and leaving the index due for a rescan."""
         if not force and time.monotonic() - self.scanned < RESCAN_S:
             return
         seen: set[str] = set()
         count = 0
-        self.truncated = False
+        truncated = False
         for dirpath, dirnames, filenames in os.walk(self.root):
-            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
+            if self.recursive:
+                dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
+            else:
+                dirnames[:] = []
             for name in filenames:
+                if cancelled():
+                    raise Cancelled
                 path = os.path.realpath(os.path.join(dirpath, name))
                 lang = lang_of(path)
                 if lang is None:
                     continue
                 count += 1
                 if count > self.max_files:
-                    self.truncated = True
+                    truncated = True
                     break
                 try:
                     st = os.stat(path)
@@ -103,11 +125,22 @@ class Index:
                 except (OSError, ValueError):
                     continue
                 self.files[path] = (st.st_mtime, st.st_size, lang, symbols)
-            if self.truncated:
+            if truncated:
                 break
         for gone in set(self.files) - seen:
             del self.files[gone]
+        self.truncated = truncated
         self.scanned = time.monotonic()
+
+    def refresh_locked(self, cancelled: Callable[[], bool] = never) -> None:
+        """:meth:`refresh` under the lock; waiting for it gives up once cancelled."""
+        while not self.lock.acquire(timeout=LOCK_POLL_S):
+            if cancelled():
+                raise Cancelled
+        try:
+            self.refresh(cancelled=cancelled)
+        finally:
+            self.lock.release()
 
     def symbols(self, overlay: dict[str, tuple[str, FileSymbols]]):
         """Every file's (path, lang, symbols), the unsaved ``overlay`` winning."""
@@ -119,26 +152,42 @@ class Index:
 
 
 class Handlers:
-    def __init__(self) -> None:
-        self.indexes: dict[str, Index] = {}
+    def __init__(self, cancelled: Callable[[], bool] = never) -> None:
+        self.indexes: dict[tuple[str, bool], Index] = {}
+        self.cancelled = cancelled  # server.cancelled: the request being handled
 
-    def index(self, root: str | None, max_files: int) -> Index | None:
+    def index(self, root: str | None, max_files: int, path: str | None = None) -> Index | None:
+        """The project's index; without a project root, the file's own folder alone (not
+        recursive — a loose file in the home folder must not walk the whole disk)."""
+        recursive = True
+        if not root and path:
+            root, recursive = os.path.dirname(path), False
         if not root or not os.path.isdir(root):
             return None
-        root = os.path.realpath(root)
-        idx = self.indexes.get(root)
+        key = (os.path.realpath(root), recursive)
+        idx = self.indexes.get(key)
         if idx is None:
-            idx = self.indexes[root] = Index(root, max_files)
+            idx = self.indexes[key] = Index(key[0], max_files, recursive=recursive)
         idx.max_files = max_files
+        idx.refresh_locked(self.cancelled)
         return idx
 
-    def overlay(self, path: str | None, text: str | None) -> dict[str, tuple[str, FileSymbols]]:
-        if not path or text is None:
+    def overlay(
+        self, path: str | None, text: str | None, idx: Index | None = None
+    ) -> dict[str, tuple[str, FileSymbols]]:
+        """The current file's symbols: from its unsaved ``text`` (up to ``MAX_FILE``), else
+        its saved version when the index has it."""
+        if not path:
             return {}
         lang = lang_of(path)
         if lang is None:
             return {}
-        return {os.path.realpath(path): (lang, extract(lang, text.encode("utf-8")))}
+        real = os.path.realpath(path)
+        data = text.encode("utf-8") if isinstance(text, str) else None
+        if data is not None and len(data) <= MAX_FILE:
+            return {real: (lang, extract(lang, data))}
+        saved = idx.files.get(real) if idx is not None else None
+        return {real: (saved[2], saved[3])} if saved is not None else {}
 
     def definitions(
         self,
@@ -200,13 +249,10 @@ class Handlers:
 
     def peek(self, params: dict[str, Any]) -> dict[str, Any]:
         path = params.get("path")
-        overlay = self.overlay(path, params.get("text"))
         lang = lang_of(path) if path else None
         family = FAMILY[lang] if lang else None
-        idx = self.index(params.get("root"), int(params.get("max_files") or 5000))
-        if idx is not None:
-            with idx.lock:
-                idx.refresh()
+        idx = self.index(params.get("root"), int(params.get("max_files") or 5000), path)
+        overlay = self.overlay(path, params.get("text"), idx)
         name = params.get("name")
         if isinstance(name, str) and name:
             found = self.definitions(
@@ -239,12 +285,9 @@ class Handlers:
         if not isinstance(name, str) or not name:
             return []
         path = params.get("path")
-        overlay = self.overlay(path, params.get("text"))
         lang = lang_of(path) if path else None
-        idx = self.index(params.get("root"), int(params.get("max_files") or 5000))
-        if idx is not None:
-            with idx.lock:
-                idx.refresh()
+        idx = self.index(params.get("root"), int(params.get("max_files") or 5000), path)
+        overlay = self.overlay(path, params.get("text"), idx)
         near = os.path.realpath(path) if path else None
         return self.definitions(idx, overlay, name, FAMILY[lang] if lang else None, near)[:20]
 
@@ -259,18 +302,24 @@ def _last(base: str) -> str:
 
 
 def setup(server: Any) -> Handlers:
-    handlers = Handlers()
+    handlers = Handlers(cancelled=server.cancelled)
 
     @server.method("peek")
     def peek(params: Any) -> dict[str, Any]:
         if not isinstance(params, dict):
             raise server.Error(BAD_PARAMS, "params must be an object")
-        return handlers.peek(params)
+        try:
+            return handlers.peek(params)
+        except Cancelled:
+            return {"type": None, "others": []}  # the runtime answers "cancelled" anyway
 
     @server.method("find")
     def find(params: Any) -> list[dict[str, Any]]:
         if not isinstance(params, dict):
             raise server.Error(BAD_PARAMS, "params must be an object")
-        return handlers.find(params)
+        try:
+            return handlers.find(params)
+        except Cancelled:
+            return []
 
     return handlers

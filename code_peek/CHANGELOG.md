@@ -26,3 +26,11 @@ The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
 - **Code Peek: Toggle Peek Pane**, **Code Peek: Peek Type at Caret**; settings
   `code_peek.follow_caret`, `code_peek.hover`, `code_peek.definitions`,
   `code_peek.max_files`.
+- The hover and definition providers and the pane read the view and the settings on the GUI
+  thread and return a coroutine that only waits for the backend.
+- The pane waits for the caret to rest (150 ms) and no longer hashes the whole buffer on
+  every caret move; an edit (`text_changed`) asks again.
+- A buffer over 512 KB is not sent to the backend; the saved file stands in.
+- A cancelled request (the editor's timeout) stops the backend's scan between files.
+- Without a project only the file's own folder is indexed, not its subfolders.
+- The hover's code fence is longer than any run of backticks in the skeleton.

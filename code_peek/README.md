@@ -79,12 +79,25 @@ Go, Rust, C and C++ grammars) parses the project's source files with tree-sitter
 (`extract.py`): files up to 512 KB, without `.git`, `node_modules`, `target`, `build`,
 `vendor` and hidden folders. Each file is read again only when its size or modification
 time changes, at most every 5 seconds; the current file's unsaved text replaces its saved
-one. The editor side (`main.py`) asks it on `caret_moved` while the pane is visible, and
-from the hover and definition providers. Only `untitled3000.api` and the standard library
-are imported there.
+one — up to 512 KB too: a bigger buffer is not sent, and the saved file stands in (when it
+is under the limit). A request the editor gave up on (a timeout) stops the scan between
+files; the next one carries on from the files already read.
+
+**Without a project** (a loose file opened on its own) only the file's own folder is
+indexed, not its subfolders: such a file often sits in the home folder, the Downloads
+folder or a drive root, and walking everything below it would read the whole disk. Open
+the folder as a project to index all of it.
+
+The editor side (`main.py`) asks the backend when the caret rests for 150 ms
+(`caret_moved`, and `text_changed` after an edit) while the pane is visible, and from the
+hover and definition providers. Everything those requests need — the word at the caret,
+the text, the settings — is read on the GUI thread first; the coroutine that waits for the
+answer does not touch the editor API. Only `untitled3000.api` and the standard library are
+imported there.
 
 ## Tests
 
 `tests/code_peek/`: the extractor per language, the index (across files, methods
-elsewhere, subtypes, unsaved text, the limit, the cache), the editor side on a fake editor
-with the real index, the install checks. `uv run pytest tests/code_peek`.
+elsewhere, subtypes, unsaved text, the limit, the cache, cancellation, a file without a
+project), the editor side on a fake editor with the real index (the view is not read while
+a request runs, the debounce, the buffer limit), the install checks. `uv run pytest tests/code_peek`.

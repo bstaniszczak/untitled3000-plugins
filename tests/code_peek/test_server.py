@@ -111,6 +111,83 @@ def test_no_root_uses_the_file_alone(tmp_path: Path) -> None:
     assert h.find({"root": None, "path": None, "text": None, "name": "A"}) == []
 
 
+def test_no_root_is_the_folder_without_subfolders(tmp_path: Path) -> None:
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "b.rs").write_text("struct B { y: i32 }\n")
+    (tmp_path / "c.rs").write_text("struct C { z: i32 }\n")
+    h = handlers()
+    at = {"root": None, "path": str(tmp_path / "a.rs"), "text": "struct A;\n"}
+    assert [r["name"] for r in h.find({**at, "name": "C"})] == ["C"]
+    assert h.find({**at, "name": "B"}) == []
+    ((_, idx),) = h.indexes.items()
+    assert not idx.recursive
+
+
+def test_a_big_text_falls_back_to_the_saved_file(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(server, "MAX_FILE", 1000)
+    path = project / "pkg" / "square.py"
+    big = "class Unsaved:\n    pass\n" + "# padding\n" * 200
+    h = handlers()
+    params = {"root": str(project), "path": str(path), "text": big}
+    assert h.find({**params, "name": "Unsaved"}) == []  # the buffer was not parsed
+    res = h.peek({**params, "name": None, "line": 3})
+    assert res["type"]["name"] == "Square"  # the saved file
+
+
+def test_a_cancelled_scan_stops_and_resumes(project: Path) -> None:
+    calls = 0
+
+    def cancelled() -> bool:
+        nonlocal calls
+        calls += 1
+        return calls > 2
+
+    idx = server.Index(str(project))
+    with pytest.raises(server.Cancelled):
+        idx.refresh(cancelled=cancelled)
+    assert idx.scanned == 0.0 and len(idx.files) <= 2  # still due for a rescan
+    idx.refresh()
+    assert len(idx.files) == 4
+
+
+def test_a_cancelled_request_does_not_wait_for_the_lock(project: Path) -> None:
+    h = server.Handlers(cancelled=lambda: True)
+    idx = server.Index(os.path.realpath(project))
+    h.indexes[(idx.root, True)] = idx
+    idx.lock.acquire()  # another request is scanning
+    try:
+        with pytest.raises(server.Cancelled):
+            h.find({"root": str(project), "path": None, "text": None, "name": "Shape"})
+    finally:
+        idx.lock.release()
+
+
+def test_setup_answers_a_cancelled_request_quietly(project: Path) -> None:
+    class FakeServer:
+        Error = RuntimeError
+
+        def __init__(self) -> None:
+            self.methods: dict[str, Any] = {}
+
+        def method(self, name: str) -> Any:
+            def deco(fn: Any) -> Any:
+                self.methods[name] = fn
+                return fn
+
+            return deco
+
+        def cancelled(self) -> bool:
+            return True
+
+    srv = FakeServer()
+    server.setup(srv)
+    params = {"root": str(project), "path": None, "text": None, "name": "Shape", "line": 0}
+    assert srv.methods["find"](params) == []
+    assert srv.methods["peek"](params) == {"type": None, "others": []}
+
+
 def test_last() -> None:
     assert [server._last(b) for b in ("pkg.Base", "ns::C<int>", "*Other", "Base")] == [
         "Base",

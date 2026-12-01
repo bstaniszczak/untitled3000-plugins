@@ -15,8 +15,10 @@ grammars). Only ``untitled3000.api`` and the standard library are imported here.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import re
+from collections.abc import Coroutine
 from pathlib import Path
 from typing import Any
 
@@ -58,6 +60,9 @@ SUFFIXES = {
 FENCE = {"python": "python", "go": "go", "rust": "rust", "c": "c", "cpp": "cpp"}
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 HOVER_LINES = 30
+MAX_OVERLAY = 512 * 1024  # a bigger buffer is not sent: the backend uses the saved file
+CARET_DEBOUNCE_S = 0.15  # the pane waits for the caret to rest this long
+WORD_REACH = 200
 
 
 def word_at(text: str, pos: int) -> str | None:
@@ -67,6 +72,13 @@ def word_at(text: str, pos: int) -> str | None:
         if m.start() <= pos <= m.end():
             return m.group(0)
     return None
+
+
+def word_in(view: api.View, pos: int) -> str | None:
+    """The identifier at ``pos`` in ``view``, reading only the text around it."""
+    start = max(0, pos - WORD_REACH)
+    around = view.substr(api.Region(start, min(view.length(), pos + WORD_REACH)))
+    return word_at(around, pos - start)
 
 
 def handled(view: api.View) -> bool:
@@ -81,6 +93,8 @@ class CodePeek:
         self._backend: api.Backend | None = None
         self.seq = 0
         self.last_key: tuple[Any, ...] | None = None
+        self.edits = 0  # text_changed events seen (part of the pane's "nothing new" key)
+        self.waiting = 0  # the latest debounced refresh
 
     def backend(self) -> api.Backend:
         if self._backend is None:
@@ -88,11 +102,15 @@ class CodePeek:
         return self._backend
 
     def params(self, view: api.View, **more: Any) -> dict[str, Any]:
-        root = view.project_root or (view.path.parent if view.path is not None else None)
+        """What a request needs, read from ``view`` and the settings — on the GUI thread,
+        before any coroutine runs. Without a project only the file's own folder is indexed
+        (not its subfolders): a loose file in the home folder must not walk the disk. A
+        buffer over ``MAX_OVERLAY`` characters is not sent (the saved file stands in)."""
+        root = view.project_root
         return {
             "root": str(root) if root is not None else None,
             "path": str(view.path) if view.path is not None else None,
-            "text": view.text(),
+            "text": view.text() if view.length() <= MAX_OVERLAY else None,
             "max_files": int(self.ctx.settings.get_own("max_files", 5000) or 5000),
             **more,
         }
@@ -107,20 +125,19 @@ class CodePeek:
             return
         sel = view.selections()
         pos = sel[0].b if sel else 0
-        text = view.text()
-        name = word_at(text, pos)
+        name = word_in(view, pos)
         line = view.line_of(pos)
-        key = (view.id, name, line if name is None else None, len(text), hash(text))
+        key = (view.id, name, line if name is None else None, self.edits)
         if key == self.last_key and not force:
             return
         self.last_key = key
         self.seq += 1
         seq = self.seq
+        params = self.params(view, name=name, line=line)  # read here, on the GUI thread
+        backend = self.backend()
 
         async def ask() -> Any:
-            return await self.backend().request(
-                "peek", self.params(view, name=name, line=line), timeout=20.0
-            )
+            return await backend.request("peek", params, timeout=20.0)
 
         def done(result: Any) -> None:
             if seq == self.seq:
@@ -132,8 +149,34 @@ class CodePeek:
 
         self.ctx.run_async(ask(), on_done=done, on_error=failed)
 
+    def follows(self, view: api.View | None) -> bool:
+        return (
+            view is not None
+            and view.is_alive
+            and handled(view)
+            and self.pane.visible
+            and bool(self.ctx.settings.get_own("follow_caret", True))
+        )
+
+    def later(self, view: api.View | None) -> None:
+        """Refresh once the caret rested ``CARET_DEBOUNCE_S`` (a newer call replaces it)."""
+        if not self.follows(view):
+            return
+        self.waiting += 1
+        token = self.waiting
+
+        def due(_: Any) -> None:
+            if token == self.waiting:
+                self.refresh(view)
+
+        self.ctx.run_async(asyncio.sleep(CARET_DEBOUNCE_S), on_done=due)
+
     def on_caret(self, e: api.Event) -> None:
-        self.refresh(e.view)
+        self.later(e.view)
+
+    def on_text(self, e: api.Event) -> None:
+        self.edits += 1  # the text differs: the same word may now be another type
+        self.later(e.view)
 
     def on_activated(self, e: api.Event) -> None:
         self.refresh(e.view)
@@ -151,29 +194,50 @@ class CodePeek:
                 window.open_file(Path(path), line=line)
 
     # -- hover / go to definition -------------------------------------------------------------
-    async def find(self, view: api.View, pos: int) -> list[dict[str, Any]]:
-        name = word_at(view.text(), pos)
-        if name is None or not handled(view):
-            return []
-        result = await self.backend().request("find", self.params(view, name=name), timeout=10.0)
-        return list(result or [])
+    # Called on the GUI thread: everything from the view and the settings is read here, the
+    # returned coroutine only talks to the backend (it runs on the editor's asyncio loop).
+    def find_params(self, view: api.View, pos: int) -> dict[str, Any] | None:
+        if not handled(view):
+            return None
+        name = word_in(view, pos)
+        return None if name is None else self.params(view, name=name)
 
-    async def hover(self, view: api.View, pos: int) -> api.Hover | None:
+    @staticmethod
+    async def ask_find(backend: api.Backend, params: dict[str, Any]) -> list[dict[str, Any]]:
+        return list(await backend.request("find", params, timeout=10.0) or [])
+
+    def hover(self, view: api.View, pos: int) -> Coroutine[Any, Any, api.Hover | None] | None:
         if not self.ctx.settings.get_own("hover", True):
             return None
-        found = await self.find(view, pos)
-        if not found:
+        params = self.find_params(view, pos)
+        if params is None:
             return None
-        return api.Hover(hover_markdown(found[0], len(found) - 1, view))
+        root, backend = view.project_root, self.backend()
 
-    async def definition(self, view: api.View, pos: int) -> list[api.Location] | None:
+        async def answer() -> api.Hover | None:
+            found = await self.ask_find(backend, params)
+            return api.Hover(hover_markdown(found[0], len(found) - 1, root)) if found else None
+
+        return answer()
+
+    def definition(
+        self, view: api.View, pos: int
+    ) -> Coroutine[Any, Any, list[api.Location] | None] | None:
         if not self.ctx.settings.get_own("definitions", True):
             return None
-        found = await self.find(view, pos)
-        return [
-            api.Location(Path(t["path"]), t["line"], 0, title=f"{t['kind']} {t['name']}")
-            for t in found
-        ] or None
+        params = self.find_params(view, pos)
+        if params is None:
+            return None
+        backend = self.backend()
+
+        async def answer() -> list[api.Location] | None:
+            found = await self.ask_find(backend, params)
+            return [
+                api.Location(Path(t["path"]), t["line"], 0, title=f"{t['kind']} {t['name']}")
+                for t in found
+            ] or None
+
+        return answer()
 
     # -- commands -----------------------------------------------------------------------------
     def cmd_toggle(self, c: api.CommandContext) -> None:
@@ -187,11 +251,17 @@ class CodePeek:
         self.refresh(c.view, force=True)
 
 
-def hover_markdown(t: dict[str, Any], more: int, view: api.View) -> str:
+def fence_for(lines: list[str]) -> str:
+    """A backtick fence longer than any backtick run in ``lines`` (at least three)."""
+    longest = max((len(m) for line in lines for m in re.findall(r"`+", line)), default=0)
+    return "`" * max(3, longest + 1)
+
+
+def hover_markdown(t: dict[str, Any], more: int, root: Path | None) -> str:
     where = Path(t["path"])
-    if view.project_root is not None:
+    if root is not None:
         with contextlib.suppress(ValueError):
-            where = where.relative_to(view.project_root)
+            where = where.relative_to(root)
     head = f"**{t['kind']} {t['name']}**"
     if t.get("bases"):
         head += " : " + ", ".join(f"`{b}`" for b in t["bases"][:6])
@@ -199,7 +269,8 @@ def hover_markdown(t: dict[str, Any], more: int, view: api.View) -> str:
     lines = t["skeleton"].splitlines()
     if len(lines) > HOVER_LINES:
         lines = [*lines[:HOVER_LINES], "…"]
-    parts = [head, "", f"```{FENCE.get(t['lang'], '')}", *lines, "```"]
+    fence = fence_for(lines)
+    parts = [head, "", f"{fence}{FENCE.get(t['lang'], '')}", *lines, fence]
     extra = t.get("extra") or []
     if extra:
         parts.append(
@@ -225,4 +296,5 @@ def activate(ctx: api.PluginContext) -> None:
     ctx.hover_provider(peek.hover, globs=GLOBS, timeout=4.0)
     ctx.definition_provider(peek.definition, globs=GLOBS, timeout=8.0)
     ctx.events.on("caret_moved", peek.on_caret)
+    ctx.events.on("text_changed", peek.on_text)
     ctx.events.on("view_activated", peek.on_activated)
