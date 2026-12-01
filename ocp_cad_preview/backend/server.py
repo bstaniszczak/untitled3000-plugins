@@ -65,10 +65,12 @@ three-cad-viewer uses, so a pick (``path`` + ``component``) maps straight back.
 
 Records: ``ObjectInfo`` = ``{path, name, parent, kind (the Python type, e.g.
 "cadquery.Workplane"; for parts "group" or the drawn kind), file, line (of the show_object
-/ show call), color, alpha (opacity), edge_color, debug (shown by debug()), children:
-[path]}``; ``VarInfo`` = ``{name, type, value (a short repr), cad (a CAD object:
-inspectable / showable)}``; ``ErrorInfo`` = ``{type, message, frames: [{file, line, name,
-text}]}`` (frames inside the project or the script only, innermost last); ``LogLine`` =
+/ show call), color, alpha (opacity), edge_color, debug (shown by debug(), or a local of
+a stopped frame), local (a local of a stopped frame: the debugger's snapshot,
+``backend/debughost.py``), children: [path]}``; ``VarInfo`` = ``{name, type, value (a short
+repr), cad (a CAD object: inspectable / showable)}``; ``ErrorInfo`` = ``{type, message,
+frames: [{file, line, name, text}]}`` (frames inside the project or the script only,
+innermost last); ``LogLine`` =
 ``{time, level ("info" | "warning" | "error" | "stdout" | "stderr"), message}``.
 
 A script that never ends is stopped by the shim (``cancel_all`` + backend restart); the

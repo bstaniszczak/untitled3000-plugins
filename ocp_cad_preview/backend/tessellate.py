@@ -296,7 +296,8 @@ def object_infos(model: Model) -> list[dict[str, Any]]:
                 "color": color,
                 "alpha": alpha,
                 "edge_color": edge_color,
-                "debug": bool(shown and shown.debug),
+                "debug": bool(shown and (shown.debug or shown.local)),
+                "local": bool(shown and shown.local),
                 "children": children.get(pid, []),
             }
         )

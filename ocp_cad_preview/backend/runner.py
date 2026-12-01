@@ -70,6 +70,7 @@ class Shown:
     alpha: float | None = None  # opacity, 1 = opaque
     edge_color: Any = None
     debug: bool = False
+    local: bool = False  # a local of a stopped frame (the debugger), not shown by the script
 
 
 class ShowRegistry:
