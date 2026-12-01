@@ -1,3 +1,5 @@
 * text=auto eol=lf
 *.sh text eol=lf
 .githooks/* text eol=lf
+# vendored third-party builds: byte for byte as published (VERSION.json has their sha256)
+django_map/web/vendor/** -text
