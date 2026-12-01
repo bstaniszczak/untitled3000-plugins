@@ -112,7 +112,7 @@ start   inc BORDER
 | `c64_asm.output_dir` | `"build"` | Where the `.prg` and labels go (relative to the file's folder) |
 | `c64_asm.extra_args` | `[]` | More assembler arguments, e.g. `["-DDEBUG=1"]` |
 | `c64_asm.vice` | `"x64sc"` | The emulator |
-| `c64_asm.vice_args` | `[]` | More VICE arguments, e.g. `["-warp"]` |
+| `c64_asm.vice_args` | `[]` | More VICE arguments. VICE runs at 100 % speed (the plugin passes `+warp +autostart-warp`); `["-warp"]` turns warp mode on, `["-autostart-warp"]` only for the load |
 | `c64_asm.restart_vice` | `true` | Close the VICE started before when running again |
 | `c64_asm.monitor_port` | `6502` | The port of VICE's binary monitor while debugging |
 | `c64_asm.c1541` | `"c1541"` | VICE's disk tool (for `.d64` images) |

@@ -107,6 +107,7 @@ def test_a_debug_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
         "ip4://127.0.0.1:6502",
     ]
     assert "-moncommands" in argv and str(tmp_path / "build" / "multi.prg") not in argv
+    assert argv[4:6] == ["+warp", "+autostart-warp"]  # 100 % speed
     backend = ctx.dbg
     assert [m for m, _ in backend.calls] == [
         "connect",

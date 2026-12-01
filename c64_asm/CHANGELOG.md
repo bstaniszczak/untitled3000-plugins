@@ -37,4 +37,5 @@ The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
   the sprite back one row per line in binary.
 - **C64: Build Disk Image (.d64)** with VICE's `c1541`.
 - **C64: Build and Run in VICE** (Ctrl+F5 in an assembly file): `x64sc` autostarts the
-  `.prg` with the labels in its monitor; the VICE started before is closed first.
+  `.prg` with the labels in its monitor, at 100 % speed (`+warp +autostart-warp`: VICE
+  otherwise boots and loads in warp mode); the VICE started before is closed first.

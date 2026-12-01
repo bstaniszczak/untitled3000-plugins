@@ -86,19 +86,8 @@ def test_messages() -> None:
 
 def test_vice_argv(tmp_path: Path) -> None:
     prg, labels = tmp_path / "g.prg", tmp_path / "g.vs"
-    assert asm.vice_argv("/v/x64sc", prg, labels, []) == [
-        "/v/x64sc",
-        "-autostartprgmode",
-        "1",
-        str(prg),
-    ]
+    base = ["/v/x64sc", "-autostartprgmode", "1", "+warp", "+autostart-warp"]  # 100 % speed
+    assert asm.vice_argv("/v/x64sc", prg, labels, []) == [*base, str(prg)]
     labels.write_text("al C:0810 .start\n")
-    assert asm.vice_argv("/v/x64sc", prg, labels, ["-warp"]) == [
-        "/v/x64sc",
-        "-autostartprgmode",
-        "1",
-        "-warp",
-        "-moncommands",
-        str(labels),
-        str(prg),
-    ]
+    got = asm.vice_argv("/v/x64sc", prg, labels, ["-warp"])  # the user's arguments come after
+    assert got == [*base, "-warp", "-moncommands", str(labels), str(prg)]

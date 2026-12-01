@@ -184,7 +184,7 @@
       },
       "vice_args": {
         "default": [],
-        "description": "More arguments for VICE, e.g. [\"-warp\"] or [\"-remotemonitor\"]"
+        "description": "More arguments for VICE, after the plugin's own (it runs VICE at 100 % speed: +warp +autostart-warp), e.g. [\"-warp\"] for warp mode or [\"-autostart-warp\"] for a fast load"
       },
       "restart_vice": {
         "default": true,

@@ -130,6 +130,7 @@ class Debugger:
         port = int(self.c64.get("monitor_port", 6502))
         extra = self.c64.get("vice_args", [])
         argv = [exe, "-binarymonitor", "-binarymonitoraddress", f"ip4://127.0.0.1:{port}"]
+        argv += asm.REAL_SPEED
         argv += [str(x) for x in extra] if isinstance(extra, list) else []
         if build.labels.exists():
             argv += ["-moncommands", str(build.labels)]

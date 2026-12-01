@@ -159,9 +159,16 @@ def parse_messages(kind: Kind, output: str) -> list[Message]:
     return out[:200]
 
 
+# VICE runs the autostart in warp mode by default (AutostartWarp): the machine boots and
+# loads at full speed. The plugin asks for 100 % throughout; c64_asm.vice_args come after
+# these, so ["-warp"] or ["-autostart-warp"] turn it back on.
+REAL_SPEED = ["+warp", "+autostart-warp"]
+
+
 def vice_argv(vice: str, prg: Path, labels: Path | None, extra: list[str]) -> list[str]:
-    """``x64sc`` autostarting ``prg`` (injected into RAM), the labels in its monitor."""
-    argv = [vice, "-autostartprgmode", "1", *extra]
+    """``x64sc`` autostarting ``prg`` (injected into RAM) at 100 % speed, the labels in its
+    monitor."""
+    argv = [vice, "-autostartprgmode", "1", *REAL_SPEED, *extra]
     if labels is not None and labels.exists():
         argv += ["-moncommands", str(labels)]
     return [*argv, str(prg)]
