@@ -10,6 +10,7 @@ runs, ``when`` clauses beat the editor's defaults), breakpoint marks and its Deb
 from __future__ import annotations
 
 import shutil
+import socket
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -28,6 +29,19 @@ PC_KEY = "c64_asm.pc"
 BP_COLOR = "#e51400"
 PC_COLOR = "#ffd700"
 PANE = "debug"
+HOST = "127.0.0.1"
+
+
+def monitor_port(wanted: int) -> int | None:
+    """The port for VICE's binary monitor: ``wanted`` if it is free, a free one the system
+    picks for 0; None when ``wanted`` is taken (another VICE, say: the debugger would attach
+    to it)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind((HOST, wanted))
+        except OSError:
+            return None
+        return int(s.getsockname()[1])
 
 
 class Session:
@@ -127,9 +141,20 @@ class Debugger:
                 window.show_error(f"C64: VICE not found (setting c64_asm.vice): {vice}")
             return
         self.c64.stop()  # a VICE started by Run
-        port = int(self.c64.get("monitor_port", 6502))
+        try:
+            wanted = int(self.c64.get("monitor_port", 0))
+        except (TypeError, ValueError):
+            wanted = 0
+        port = monitor_port(wanted if 0 < wanted < 65536 else 0)
+        if port is None:
+            if window is not None:
+                window.show_error(
+                    f"C64: port {wanted} is in use (another VICE?); close that program or set "
+                    "c64_asm.monitor_port to 0 for a free port"
+                )
+            return
         extra = self.c64.get("vice_args", [])
-        argv = [exe, "-binarymonitor", "-binarymonitoraddress", f"ip4://127.0.0.1:{port}"]
+        argv = [exe, "-binarymonitor", "-binarymonitoraddress", f"ip4://{HOST}:{port}"]
         argv += asm.REAL_SPEED
         argv += [str(x) for x in extra] if isinstance(extra, list) else []
         if build.labels.exists():
@@ -149,7 +174,9 @@ class Debugger:
         addrs, _ = self.addresses(smap)
 
         async def go() -> None:
-            await backend.request("connect", {"port": port, "timeout": 20.0}, timeout=30.0)
+            await backend.request(
+                "connect", {"host": HOST, "port": port, "timeout": 20.0}, timeout=30.0
+            )
             await backend.request("breakpoints", {"addresses": addrs}, timeout=10.0)
             await backend.request("autostart", {"path": str(build.prg)}, timeout=20.0)
             # the autostart resets the machine and VICE reports stops in the KERNAL; the

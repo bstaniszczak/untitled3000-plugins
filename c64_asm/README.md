@@ -24,8 +24,8 @@ Install an assembler and VICE:
   add their folders to PATH or name the programs in the settings.
 
 Put them on PATH or name them in the settings below. Files ending in `.asm`, `.a`, `.a65`,
-`.s65`, `.tas`, `.inc`, `.6502` or `.65s` get the features. Windows, macOS and Linux;
-debugging needs ACME or 64tass (KickAssembler programs build and run, but do not debug).
+`.s65`, `.tas`, `.inc`, `.6502` or `.65s` get the features. Debugging needs ACME or 64tass
+(KickAssembler programs build and run, but do not debug).
 
 **First steps**: open a folder with a `.asm` file (the example below), press **Ctrl+F5** to
 build it and run it in VICE, then **F9** on a line and **F5** to stop there in the debugger.
@@ -39,11 +39,41 @@ build it and run it in VICE, then **F9** on a line and **F5** to stop there in t
 | F6 / F10 / F11 / Shift+F11 | Pause / Step Over / Step Into / Step Out |
 | Shift+F5 | C64: Stop Debugging |
 
+## Versions and platforms
+
+- **VICE 3.5 or newer** for debugging: the debugger talks to VICE's binary monitor
+  (`-binarymonitor`), which VICE has since 3.5.
+- Tested with **ACME 0.97**, **64tass 1.60.3243** and **VICE 3.10** (`x64sc`, `c1541`).
+  KickAssembler's command line and messages are covered by unit tests only (no real
+  KickAssembler run).
+- Tested on **macOS** only so far. Windows and Linux are untested: the plugin uses nothing
+  platform-specific, but reports are welcome.
+- Windows: the official VICE zip (the GTK3 build, e.g. `GTKVICE-3.10-win64.zip`) has the
+  programs in its `bin\` folder — `GTKVICE-3.10-win64\bin\x64sc.exe` and
+  `GTKVICE-3.10-win64\bin\c1541.exe`. Add that folder to PATH, or set `c64_asm.vice` and
+  `c64_asm.c1541` to the full paths.
+
+## Programs come from your user settings
+
+The settings that name a program or its arguments — `c64_asm.acme`, `c64_asm.tass`,
+`c64_asm.java`, `c64_asm.kickass_jar`, `c64_asm.vice`, `c64_asm.c1541`,
+`c64_asm.extra_args` and `c64_asm.vice_args` — are read from your user settings (and the
+defaults) only. A project's `.untitled/project.json` comes with a cloned repository, so its
+values for them are ignored (the status bar says so once). The other settings work per
+project as usual.
+
+Building code you did not write is running code you did not write: **KickAssembler** can
+load Java plugins named in the sources (`.plugin`), which run with your rights, and every
+assembler reads whatever files the source includes. Build untrusted sources the way you
+would run untrusted programs.
+
 ## What it does
 
 - **Colours** for instructions, labels, numbers, directives (`!byte`, `.text`, `*=`,
   `BasicUpstart2`), strings and comments (`;`, and `//` for KickAssembler). The editor has
-  no 6502 syntax, so these are the plugin's highlights.
+  no 6502 syntax, so these are the plugin's highlights. They and the cycle counts follow
+  typing a moment after the last change; files over 400 K characters (big generated data
+  includes) get neither.
 - **Cycles in the gutter**: `4`, `4+` when an indexed read crossing a page takes one more,
   `2+` for branches (3 taken, 4 taken to another page). The tooltip gives the addressing
   mode, the range and the size. Select lines to see their sum in the status bar:
@@ -72,7 +102,7 @@ build it and run it in VICE, then **F9** on a line and **F5** to stop there in t
 - **Debugging** (**C64: Debug in VICE**, F5 in an assembly file):
   - F9 sets a breakpoint on the caret's line (a red mark); breakpoints set while the program
     runs reach VICE at once.
-  - The file is built, VICE starts with its binary monitor and the labels, the breakpoints
+  - The file is built, VICE starts with its binary monitor (on a free local port) and the labels, the breakpoints
     are set on the addresses of their lines (from the assembler's listing — ACME or 64tass;
     lines without code are reported), then the program autostarts.
   - When it stops, the line lights up (yellow), the **C64 Debug** pane (bottom) shows the
@@ -146,7 +176,7 @@ start   inc BORDER
 | `c64_asm.vice` | `"x64sc"` | The emulator |
 | `c64_asm.vice_args` | `[]` | More VICE arguments. VICE runs at 100 % speed (the plugin passes `+warp +autostart-warp`); `["-warp"]` turns warp mode on, `["-autostart-warp"]` only for the load |
 | `c64_asm.restart_vice` | `true` | Close the VICE started before when running again |
-| `c64_asm.monitor_port` | `6502` | The port of VICE's binary monitor while debugging |
+| `c64_asm.monitor_port` | `0` | The port of VICE's binary monitor while debugging (127.0.0.1); `0` picks a free port at each start, a port in use is reported (no attaching to another VICE) |
 | `c64_asm.c1541` | `"c1541"` | VICE's disk tool (for `.d64` images) |
 | `c64_asm.colors` | `true` | Colour the code |
 | `c64_asm.show_cycles` | `true` | Cycles in the gutter |

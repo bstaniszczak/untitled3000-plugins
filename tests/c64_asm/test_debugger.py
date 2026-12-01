@@ -3,6 +3,7 @@ and c1541)."""
 
 from __future__ import annotations
 
+import socket
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -100,12 +101,13 @@ def test_a_debug_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     c64.debugger.launch(build_for(tmp_path))
     ctx.drain()
     argv = FakeVice.started[-1]
-    assert argv[:4] == [
-        "/bin/x64sc",
-        "-binarymonitor",
-        "-binarymonitoraddress",
-        "ip4://127.0.0.1:6502",
-    ]
+    assert argv[:3] == ["/bin/x64sc", "-binarymonitor", "-binarymonitoraddress"]
+    # a free port picked for this session, and the backend connects to that one
+    port = int(argv[3].removeprefix("ip4://127.0.0.1:"))
+    assert port > 0 and ctx.dbg.calls[0] == (
+        "connect",
+        {"host": "127.0.0.1", "port": port, "timeout": 20.0},
+    )
     assert "-moncommands" in argv and str(tmp_path / "build" / "multi.prg") not in argv
     assert argv[4:6] == ["+warp", "+autostart-warp"]  # 100 % speed
     backend = ctx.dbg
@@ -211,3 +213,31 @@ def test_build_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ctx.drain()
     assert ran[0][:3] == ["/bin/c1541", "-format", "multi,01"]
     assert window.statuses[-1] == 'C64: multi.d64 written; LOAD"multi",8,1'
+
+
+def test_the_monitor_port() -> None:
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        taken = busy.getsockname()[1]
+        assert dbg.monitor_port(taken) is None
+        free = dbg.monitor_port(0)
+        assert free is not None and free != taken
+    assert dbg.monitor_port(taken) == taken  # free again
+
+
+def test_a_busy_monitor_port_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A second VICE listening on the configured port: no attaching to it."""
+    ctx, window, _, c64 = setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(dbg.subprocess, "Popen", FakeVice)
+    FakeVice.started.clear()
+    with socket.socket() as other:
+        other.bind(("127.0.0.1", 0))
+        other.listen()
+        port = other.getsockname()[1]
+        ctx.settings.own["monitor_port"] = port
+        c64.debugger.launch(build_for(tmp_path))
+        ctx.drain()
+    assert FakeVice.started == [] and ctx.dbg.calls == []
+    assert c64.debugger.session is None
+    assert f"port {port} is in use" in window.errors[-1]

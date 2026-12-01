@@ -16,6 +16,7 @@ Only ``untitled3000.api`` and the standard library are imported here.
 
 from __future__ import annotations
 
+import asyncio
 import re
 import shutil
 import subprocess
@@ -45,7 +46,16 @@ COLORS = {
 SPRITE_PANE = "sprite"
 TOKEN_AT = re.compile(r"[$%]?[\w.@!]+")
 BUILD_TIMEOUT = 120.0
-MAX_COLOR_CHARS = 400_000
+# Colours and cycle markers follow typing: the file is parsed again a moment after the last
+# change, and not at all above this size (multi-MB generated data files are common).
+DECORATE_DELAY = 0.25
+MAX_LIVE_CHARS = 400_000
+# Settings that name a program to run or its arguments: read from the defaults and the
+# user settings only. A project's .untitled/project.json comes with a cloned repository, so
+# it must not choose what runs on the next build / run / debug.
+PROGRAM_KEYS = frozenset(
+    {"acme", "tass", "java", "kickass_jar", "vice", "c1541", "extra_args", "vice_args"}
+)
 
 
 def wait_for_save(path: Path, text: str, timeout: float = 3.0) -> None:
@@ -77,10 +87,38 @@ class C64:
         self.debugger = Debugger(self)
         self.sprite_pane = ctx.web_pane(SPRITE_PANE)
         self.sprite_pane.on_message(self.from_sprite_pane)
+        self.decorate_tokens: dict[int, int] = {}  # view id -> the latest scheduled update
+        self.too_big: set[int] = set()  # views told they are over MAX_LIVE_CHARS
+        self.ignored: set[tuple[str, str]] = set()  # (key, project value) reported once
 
     def get(self, key: str, default: Any) -> Any:
+        if key in PROGRAM_KEYS:
+            return self.user_setting(key, default)
         value = self.ctx.settings.get_own(key, default)
         return default if value is None else value
+
+    def user_setting(self, key: str, default: Any) -> Any:
+        """A program- or argument-valued setting from the defaults and the user settings; a
+        project's value is ignored (and reported once)."""
+        lay = self.ctx.settings.inspect(key)
+        if lay.has_user and lay.user is not None:
+            value = lay.user
+        elif lay.has_default and lay.default is not None:
+            value = lay.default
+        else:
+            value = default
+        if lay.has_project and lay.project != value:
+            seen = (key, repr(lay.project))
+            if seen not in self.ignored:
+                self.ignored.add(seen)
+                window = self.ctx.window
+                if window is not None:
+                    window.status_message(
+                        f"C64: c64_asm.{key} from the project settings ignored; programs and "
+                        "their arguments come from your user settings only",
+                        8.0,
+                    )
+        return value
 
     def settings(self) -> asm.Settings:
         extra = self.get("extra_args", [])
@@ -110,8 +148,19 @@ class C64:
         self.ctx.set_context(f"{NAME}.file", True, view=view)
         self.last_asm_view = view.id
         self.debugger.show_breakpoints(view)
+        if view.length() > MAX_LIVE_CHARS:
+            self.clear_decorations(view)
+            if view.id not in self.too_big and self.ctx.window is not None:
+                self.too_big.add(view.id)
+                self.ctx.window.status_message(
+                    f"C64: {view.path.name if view.path else 'the file'} is over "
+                    f"{MAX_LIVE_CHARS // 1000} K characters: no colours or cycle counts",
+                    6.0,
+                )
+            return
+        self.too_big.discard(view.id)
         lines, symbols, _ = self.lines_of(view)
-        if self.get("colors", True) and view.length() <= MAX_COLOR_CHARS:
+        if self.get("colors", True):
             by_class: dict[str, list[api.Region]] = {c: [] for c in COLORS}
             for ln in lines:
                 start = view.line_region(ln.number).a
@@ -139,9 +188,33 @@ class C64:
         else:
             view.clear_margin_markers(f"{NAME}.cycles")
 
+    def clear_decorations(self, view: api.View) -> None:
+        for cls in COLORS:
+            view.clear_decorations(f"{NAME}.{cls}")
+        view.clear_margin_markers(f"{NAME}.cycles")
+
+    def schedule_decorate(self, view: api.View) -> None:
+        """Decorate ``view`` once typing pauses (DECORATE_DELAY after the last change)."""
+        token = self.decorate_tokens.get(view.id, 0) + 1
+        self.decorate_tokens[view.id] = token
+
+        def due(_r: Any) -> None:
+            if self.decorate_tokens.get(view.id) != token:
+                return
+            del self.decorate_tokens[view.id]
+            if not view.is_alive:
+                return
+            self.decorate(view)
+            window = self.ctx.window
+            active = window.active_view() if window is not None else None
+            if active is not None and active.id == view.id:
+                self.status.set(self.selection_cycles(view))
+
+        self.ctx.run_async(asyncio.sleep(DECORATE_DELAY), on_done=due)
+
     def selection_cycles(self, view: api.View) -> str:
         sel = view.selections()
-        if not sel:
+        if not sel or view.length() > MAX_LIVE_CHARS:
             return ""
         a, b = sorted((sel[0].a, sel[0].b))
         first, last = view.line_of(a), view.line_of(max(a, b - 1) if b > a else b)
@@ -158,9 +231,13 @@ class C64:
         return f"Σ {cyc} cycles · {size} bytes" if count > 1 else f"{cyc} cycles · {size} bytes"
 
     # -- events -------------------------------------------------------------------------------
-    def on_text(self, e: api.Event) -> None:
+    def on_opened(self, e: api.Event) -> None:
         if is_asm(e.view):
             self.decorate(e.view)  # type: ignore[arg-type]
+
+    def on_text(self, e: api.Event) -> None:
+        if is_asm(e.view):
+            self.schedule_decorate(e.view)  # type: ignore[arg-type]
 
     def on_activated(self, e: api.Event) -> None:
         if is_asm(e.view):
@@ -170,7 +247,8 @@ class C64:
             self.status.set("")
 
     def on_caret(self, e: api.Event) -> None:
-        if is_asm(e.view):
+        # while an update is pending the text changed: that update sets the sum
+        if is_asm(e.view) and e.view.id not in self.decorate_tokens:  # type: ignore[union-attr]
             self.status.set(self.selection_cycles(e.view))  # type: ignore[arg-type]
 
     def on_closed(self, e: api.Event) -> None:
@@ -178,6 +256,7 @@ class C64:
         alive = {v.id for v in window.views()} if window is not None else set()
         for vid in [v for v in self.parsed if v not in alive]:
             del self.parsed[vid]
+        self.too_big &= alive
 
     def on_settings(self, e: api.Event) -> None:
         if any(k.startswith(f"{NAME}.") for k in e.keys):
@@ -655,8 +734,8 @@ def activate(ctx: api.PluginContext) -> None:
     ctx.commands.register(f"{NAME}.toggle_cycles", c64.cmd_toggle_cycles)
     ctx.hover_provider(c64.hover, globs=GLOBS)
     ctx.completion_provider(c64.complete, globs=GLOBS, trigger_characters=["!", "."])
-    for name in ("file_opened", "text_changed"):
-        ctx.events.on(name, c64.on_text)
+    ctx.events.on("file_opened", c64.on_opened)
+    ctx.events.on("text_changed", c64.on_text)
     ctx.events.on("view_activated", c64.on_activated)
     ctx.events.on("caret_moved", c64.on_caret)
     ctx.events.on("file_closed", c64.on_closed)

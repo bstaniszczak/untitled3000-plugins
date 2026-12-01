@@ -39,3 +39,15 @@ The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
 - **C64: Build and Run in VICE** (Ctrl+F5 in an assembly file): `x64sc` autostarts the
   `.prg` with the labels in its monitor, at 100 % speed (`+warp +autostart-warp`: VICE
   otherwise boots and loads in warp mode); the VICE started before is closed first.
+- Colours and cycle counts follow typing 0.25 s after the last change (not on every
+  keystroke); files over 400 K characters get neither (big generated data includes).
+- The program- and argument-valued settings (`acme`, `tass`, `java`, `kickass_jar`, `vice`,
+  `c1541`, `extra_args`, `vice_args`) are read from the user settings only: a project's
+  `.untitled/project.json` cannot choose what runs; an ignored project value is reported
+  once in the status bar.
+- The debugger's binary monitor runs on a free local port picked at each start
+  (`c64_asm.monitor_port` = 0, the default); a set port that is already in use (another
+  VICE) is reported instead of attaching to it.
+- README: VICE 3.5 or newer for debugging, the tested versions (ACME 0.97, 64tass
+  1.60.3243, VICE 3.10, macOS only), where the Windows VICE zip has `x64sc` / `c1541`, and
+  a note that building untrusted sources runs code (KickAssembler's Java plugins).

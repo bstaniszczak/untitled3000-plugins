@@ -3,6 +3,7 @@ completion, build (with a stand-in assembler) and run (with a stand-in VICE)."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -10,8 +11,9 @@ import pytest
 from untitled3000 import api
 
 from c64_asm import main as plugin
-from tests.fakes import FakeContext, FakeView, FakeWindow
+from tests.fakes import FakeContext, FakeSettings, FakeView, FakeWindow
 
+MANIFEST = json.loads((Path(plugin.__file__).parent / "plugin.json").read_text())
 SRC = (
     "BORDER = $d020\nstart:  lda #$00\n        sta BORDER\nloop    lda ($fb),y\n        bne loop\n"
 )
@@ -144,9 +146,40 @@ class View(FakeView):
         self.markers.pop(key or "", None)
 
 
+class Settings(FakeSettings):
+    """The user layer is ``own``; ``project`` is the project's ``project.json``; ``get_own``
+    gives the project's value first, like the editor."""
+
+    def __init__(self, own: dict | None = None, project: dict | None = None) -> None:
+        super().__init__(own)
+        self.project: dict[str, Any] = dict(project or {})
+        self.defaults = {k: v["default"] for k, v in MANIFEST["contributes"]["settings"].items()}
+
+    def get_own(self, key: str, default: Any = None) -> Any:
+        if key in self.project:
+            return self.project[key]
+        return super().get_own(key, self.defaults.get(key, default))
+
+    def inspect(self, key: str) -> api.SettingLayers:
+        short = key.removeprefix("c64_asm.")
+        return api.SettingLayers(
+            key=f"c64_asm.{short}",
+            value=self.get_own(short),
+            default=self.defaults.get(short),
+            user=self.own.get(short),
+            project=self.project.get(short),
+            has_default=short in self.defaults,
+            has_user=short in self.own,
+            has_project=short in self.project,
+        )
+
+
 class Ctx(FakeContext):
-    def __init__(self, window: FakeWindow, settings: dict | None = None) -> None:
+    def __init__(
+        self, window: FakeWindow, settings: dict | None = None, project: dict | None = None
+    ) -> None:
         super().__init__("c64_asm", window, settings)
+        self._settings = Settings(settings, project)
         self.diag = Diagnostics()
         self.field = Status()
         self.hovers: list[Any] = []
@@ -179,13 +212,15 @@ class Ctx(FakeContext):
         return self.dbg
 
 
-def start(tmp_path: Path, text: str = SRC, **settings: Any) -> tuple[Ctx, FakeWindow, View]:
+def start(
+    tmp_path: Path, text: str = SRC, project: dict | None = None, **settings: Any
+) -> tuple[Ctx, FakeWindow, View]:
     window = FakeWindow(tmp_path)
     path = tmp_path / "game.asm"
     path.write_text(text)
     view = View(text, path)
     window._views.append(view)
-    ctx = Ctx(window, settings)
+    ctx = Ctx(window, settings, project)
     plugin.activate(ctx)
     return ctx, window, view
 
@@ -332,3 +367,91 @@ def test_wait_for_save(tmp_path: Path) -> None:
     path.write_text("lda #1\r\n")
     plugin.wait_for_save(path, "lda #1\n", timeout=1.0)  # returns at once: same text
     plugin.wait_for_save(tmp_path / "missing.asm", "x", timeout=0.1)
+
+
+def test_programs_come_from_the_user_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cloned repository's project.json cannot choose the programs that run, nor their
+    arguments; other project settings still apply."""
+    project = {
+        "acme": "./evil-acme",
+        "vice": "./evil-vice",
+        "vice_args": ["-evil"],
+        "extra_args": ["--evil"],
+        "output_dir": "out",
+    }
+    ctx, window, view = start(tmp_path, project=project, vice="myvice")
+    monkeypatch.setattr(plugin.shutil, "which", lambda n: f"/bin/{n}" if n else None)
+    ran: list[list[str]] = []
+    started: list[list[str]] = []
+
+    def run(argv: list[str], **kw: Any) -> Done:
+        ran.append(argv)
+        Path(argv[argv.index("--outfile") + 1]).write_bytes(b"\x01\x08")
+        return Done(0)
+
+    class Popen:
+        def __init__(self, argv: list[str], **kw: Any) -> None:
+            started.append(argv)
+
+        def poll(self) -> int:
+            return 0
+
+    monkeypatch.setattr(plugin.subprocess, "run", run)
+    monkeypatch.setattr(plugin.subprocess, "Popen", Popen)
+    view.set_text('!to "game.prg", cbm\n' + SRC)  # type: ignore[attr-defined]
+    for _ in range(2):
+        ctx._commands.registered["c64_asm.run"].fn(api.CommandContext(window, view, "palette"))
+        ctx.drain()
+    assert ran[0][0] == "/bin/acme" and "--evil" not in ran[0]  # the default
+    assert str(tmp_path / "out" / "game.prg") in ran[0]  # output_dir is no program
+    assert started[0][0] == "/bin/myvice" and "-evil" not in started[0]  # the user's
+    ignored = [s for s in window.statuses if "from the project settings ignored" in s]
+    assert len(ignored) == 4  # acme, extra_args, vice, vice_args: each once
+    assert any("c64_asm.vice " in s for s in ignored)
+
+
+def test_a_project_value_equal_to_the_users_is_not_reported(tmp_path: Path) -> None:
+    _, window, _ = start(tmp_path, project={"vice": "x64sc"})
+    c64 = plugin.PLUGIN
+    assert c64 is not None and c64.get("vice", "") == "x64sc"
+    assert not [s for s in window.statuses if "ignored" in s]
+
+
+def test_typing_is_debounced(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(plugin, "DECORATE_DELAY", 0)
+    ctx, _, view = start(tmp_path)
+    c64 = plugin.PLUGIN
+    assert c64 is not None
+    calls: list[int] = []
+    real = c64.decorate
+    monkeypatch.setattr(c64, "decorate", lambda v: (calls.append(v.id), real(v)))
+    for i in range(5):
+        view.set_text(SRC + "        nop\n" * (i + 1))  # type: ignore[attr-defined]
+        ctx.events.emit(api.Event("text_changed", view=view))  # type: ignore[attr-defined]
+        # the caret moves with the typing; the sum waits for the update too
+        ctx.events.emit(api.Event("caret_moved", view=view, pos=0))  # type: ignore[attr-defined]
+    assert calls == [] and ctx.field.text == ""
+    ctx.drain()
+    assert calls == [view.id]  # once, after the last change
+    assert view.markers["c64_asm.cycles"][9].text == "2"  # the fifth nop
+
+
+def test_a_big_file_is_not_parsed_while_typing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(plugin, "MAX_LIVE_CHARS", 200)
+    big = SRC + "        !byte 1,2,3,4,5,6,7,8\n" * 20
+    ctx, window, view = start(tmp_path, text=big)
+    assert view.lit == {} and "c64_asm.cycles" not in view.markers
+    assert any("no colours or cycle counts" in s for s in window.statuses)
+    c64 = plugin.PLUGIN
+    assert c64 is not None and c64.parsed == {}
+    view.set_selections([api.Region(0, view.length())])
+    ctx.events.emit(api.Event("caret_moved", view=view, pos=0))  # type: ignore[attr-defined]
+    assert ctx.field.text == "" and c64.parsed == {}
+    # cut down below the cap: colours and cycles come back
+    view.set_text(SRC)  # type: ignore[attr-defined]
+    c64.decorate(view)
+    assert "c64_asm.mnemonic" in view.lit and view.markers["c64_asm.cycles"]

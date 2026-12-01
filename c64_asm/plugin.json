@@ -156,19 +156,19 @@
       },
       "acme": {
         "default": "acme",
-        "description": "The ACME program (a name on PATH or a full path)"
+        "description": "The ACME program (a name on PATH or a full path); read from the user settings only (a project's value is ignored)"
       },
       "tass": {
         "default": "64tass",
-        "description": "The 64tass program (a name on PATH or a full path)"
+        "description": "The 64tass program (a name on PATH or a full path); read from the user settings only (a project's value is ignored)"
       },
       "kickass_jar": {
         "default": "",
-        "description": "KickAss.jar of KickAssembler (it runs with c64_asm.java)"
+        "description": "KickAss.jar of KickAssembler (it runs with c64_asm.java); read from the user settings only (a project's value is ignored)"
       },
       "java": {
         "default": "java",
-        "description": "The Java runtime for KickAssembler"
+        "description": "The Java runtime for KickAssembler; read from the user settings only (a project's value is ignored)"
       },
       "output_dir": {
         "default": "build",
@@ -176,15 +176,15 @@
       },
       "extra_args": {
         "default": [],
-        "description": "More arguments for the assembler, e.g. [\"-DDEBUG=1\"]"
+        "description": "More arguments for the assembler, e.g. [\"-DDEBUG=1\"]; read from the user settings only (a project's value is ignored)"
       },
       "vice": {
         "default": "x64sc",
-        "description": "The VICE emulator to run the .prg in (x64sc, x64, or a full path)"
+        "description": "The VICE emulator to run the .prg in (x64sc, x64, or a full path); read from the user settings only (a project's value is ignored)"
       },
       "vice_args": {
         "default": [],
-        "description": "More arguments for VICE, after the plugin's own (it runs VICE at 100 % speed: +warp +autostart-warp), e.g. [\"-warp\"] for warp mode or [\"-autostart-warp\"] for a fast load"
+        "description": "More arguments for VICE, after the plugin's own (it runs VICE at 100 % speed: +warp +autostart-warp), e.g. [\"-warp\"] for warp mode or [\"-autostart-warp\"] for a fast load; read from the user settings only (a project's value is ignored)"
       },
       "restart_vice": {
         "default": true,
@@ -199,12 +199,12 @@
         "description": "Show the cycles of each instruction in the gutter (4, 4+ when a page crossing adds one, 2+ for branches)"
       },
       "monitor_port": {
-        "default": 6502,
-        "description": "The port of VICE's binary monitor while debugging (127.0.0.1)"
+        "default": 0,
+        "description": "The port of VICE's binary monitor while debugging (127.0.0.1); 0: a free port picked at each start. A port already in use is reported instead of attaching to the program there"
       },
       "c1541": {
         "default": "c1541",
-        "description": "VICE's disk tool for C64: Build Disk Image (a name on PATH or a full path)"
+        "description": "VICE's disk tool for C64: Build Disk Image (a name on PATH or a full path); read from the user settings only (a project's value is ignored)"
       }
     },
     "panes": [
