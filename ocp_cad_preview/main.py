@@ -1,4 +1,4 @@
-"""OCP CAD Preview: a live 3D preview for CadQuery and build123d scripts (plugin API 1.2).
+"""OCP CAD Preview: a live 3D preview for CadQuery and build123d scripts (plugin API 1.3).
 
 This part runs inside the editor and imports only the standard library and
 ``untitled3000.api``. Every script run, tessellation, pick, measurement and export happens
@@ -46,6 +46,7 @@ from untitled3000.api.backend import (
 from .exports import FORMAT_LABELS, FORMATS, default_path, png_bytes, resolve_path, write_file
 from .model import RunState, log_line
 from .scripts import (
+    CAD_CONTENT,
     TEMPLATES,
     detect_library,
     error_frame,
@@ -185,6 +186,7 @@ class CadPreview:
         self.panes: dict[str, api.WebSurface] = {}
         self.auto_opened = False
         self.screenshots: dict[int, tuple[Tab, Path]] = {}
+        self.provider: api.PreviewProvider | None = None
         self._ids = itertools.count(1)
         self._watched: set[int] = set()
 
@@ -209,7 +211,7 @@ class CadPreview:
             commands[f"cad.toggle_{pane}"] = self._pane_command(pane)
         for cid, fn in commands.items():
             ctx.commands.register(cid, fn)
-        ctx.preview_provider(
+        self.provider = ctx.preview_provider(
             PROVIDER,
             title="3D",
             entry="web/viewer.html",
@@ -218,6 +220,7 @@ class CadPreview:
             mode="toggle",
             factory=lambda view, surface: ViewerPage(self, view, surface),
             debounce_ms=500,
+            content=CAD_CONTENT,  # only Python files that import cadquery / build123d
         )
         for pane, title in PANE_TITLES.items():
             surface = ctx.web_pane(pane, title=title, entry=f"web/{pane}.html")
@@ -433,6 +436,9 @@ class CadPreview:
                 self.show_preview(view)
 
     def show_preview(self, view: api.View) -> None:
+        # side by side, like View: Toggle Side-by-Side Preview
+        if self.provider is not None and self.provider.show(view, layout="split"):
+            return
         window = self.ctx.window
         active = window.active_view() if window is not None else None
         if active is not None and active.id == view.id:

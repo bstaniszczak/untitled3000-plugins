@@ -37,7 +37,7 @@ def test_editor_accepts_the_plugin_folder() -> None:
     assert [(b.name, b.module, b.envs) for b in m.backends] == [
         ("main", "backend.server", ("project",))
     ]
-    assert m.min_editor_version == "0.4.0"
+    assert m.min_editor_version == "0.5.0"  # plugin API 1.3
     assert [(p.id, p.entry) for p in m.panes] == [(p, f"web/{p}.html") for p in PANES]
 
 

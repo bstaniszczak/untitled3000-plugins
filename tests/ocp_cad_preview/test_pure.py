@@ -4,6 +4,7 @@ the per-tab run state (no editor API)."""
 from __future__ import annotations
 
 import base64
+import re
 from pathlib import Path
 
 import pytest
@@ -35,6 +36,16 @@ from .cad_data import error_result, obj, sample_model
 )
 def test_detect_library(text: str, library: str | None) -> None:
     assert scripts.detect_library(text) == library
+    # the preview provider's content condition agrees (API 1.3: re.MULTILINE, first 64 KB)
+    content = re.compile(scripts.CAD_CONTENT, re.MULTILINE)
+    assert bool(content.search(text)) == (library is not None)
+
+
+def test_the_content_condition_is_short_enough_for_the_editor() -> None:
+    assert len(scripts.CAD_CONTENT) <= 1000
+    content = re.compile(scripts.CAD_CONTENT, re.MULTILINE)
+    assert content.search("import os, cadquery.vis\n")
+    assert not content.search("from build123dx import a\n")
 
 
 def test_error_frame_is_the_innermost_in_the_script(tmp_path: Path) -> None:

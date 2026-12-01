@@ -1,6 +1,8 @@
-"""The CAD preview's shim (main.py) inside a fake editor (API 1.2 stand-ins) with a scripted
+"""The CAD preview's shim (main.py) inside a fake editor (API 1.3 stand-ins) with a scripted
 backend: runs (save, command, errors, cancel, timeouts), the 3D page's messages (picks,
-selections, measurements, hints, screenshots), the panes, the commands and settings."""
+selections, measurements, hints, screenshots), the panes, the commands and settings.
+tests/ocp_cad_preview/test_plugin_13.py: what API 1.3 brought (debugger, autoreload,
+diagnostics, pane visibility)."""
 
 from __future__ import annotations
 
@@ -20,6 +22,7 @@ from .fakes_cad import (
     CadContext,
     CadView,
     CadWindow,
+    FakePreviewProvider,
     FakeSurface,
     ScriptedBackend,
 )
@@ -166,7 +169,9 @@ def test_a_script_without_cad_imports_is_not_run(ctx: CadContext) -> None:
 def test_run_command_shows_the_preview(ctx: CadContext) -> None:
     view = script(ctx)
     ctx.run_cmd("cad.run", view)
-    assert ("view.toggle_preview_layout", None) in ctx.executed
+    provider = cad(ctx).provider
+    assert isinstance(provider, FakePreviewProvider) and provider.shown == [view.id]
+    assert provider.layouts == ["split"]  # side by side
     ctx.run_all()
     assert backend(ctx).runs == 1
     window = ctx.window

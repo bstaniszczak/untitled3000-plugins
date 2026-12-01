@@ -9,6 +9,12 @@ from collections.abc import Sequence
 from typing import Any
 
 LIBRARIES = ("cadquery", "build123d")
+#: the preview provider's content condition (API 1.3; searched in the first 64 KB with
+#: ``re.MULTILINE``): an import of cadquery / build123d, as :func:`detect_library` sees it
+CAD_CONTENT = (
+    r"^[ \t]*(?:from[ \t]+(?:cadquery|build123d)(?:\.[\w.]*)?[ \t]+import\b"
+    r"|import[ \t]+(?:[\w.]+(?:[ \t]+as[ \t]+\w+)?[ \t]*,[ \t]*)*(?:cadquery|build123d)\b)"
+)
 _IMPORT = re.compile(
     r"^[ \t]*(?:from[ \t]+(cadquery|build123d)(?:\.[\w.]*)?[ \t]+import\b"
     r"|import[ \t]+([\w., \t]+?)(?:[ \t]+as[ \t]+\w+)?[ \t]*(?:#[^\r\n]*)?\r?$)",

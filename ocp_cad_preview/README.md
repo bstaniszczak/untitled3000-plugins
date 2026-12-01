@@ -4,7 +4,7 @@ A live 3D preview for **CadQuery** and **build123d** scripts in
 [Untitled 3000](https://github.com/mstaniszczak/untitled3000) — the panels of CQ-editor
 (objects, workplane inspector, variables, console, log) next to a full editor.
 
-**Work in progress** — not released yet. Needs **Untitled 3000 0.4.0** (plugin API 1.2).
+**Work in progress** — not released yet. Needs **Untitled 3000 0.5.0** (plugin API 1.3).
 
 The script runs in your **project's** Python environment (`.untitled/project.json`
 `"python"`, else `.venv` / `venv`; also inside WSL or the project's Docker container), with
@@ -24,7 +24,8 @@ the editor and the script runs. Then it runs again **every time you save** the f
 name=…)` (CQ-editor style) or `show(…)` (ocp_vscode style); `debug(…)`,
 `log(…)` and `rand_color()` are there too.
 
-- A Python file that imports neither library is **not run**: its preview says so.
+- The 3D preview is there only for Python files that import `cadquery` or `build123d`: on
+  other Python files *View: Toggle Preview* says there is no preview.
 - A run that fails keeps the previous model on screen, **greyed out**, with the error; the
   line of the error (the innermost frame in your script) gets a squiggle and the message
   below it, and the **Problems** tab of the Log pane lists the frames (a click opens the
