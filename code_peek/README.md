@@ -1,5 +1,7 @@
 # Code Peek (`code_peek`)
 
+![The Peek pane next to a Python file: the caret on Circle shows the class from shapes.py, its method bodies folded, and its members](docs/images/overview.png)
+
 A quick look at the definition of a **class, struct, enum, union, trait or interface** in
 **Python, Go, Rust, C and C++** — highlighted, with method bodies folded — without leaving
 the line you are on, and without a language server.
@@ -32,9 +34,15 @@ Needs Untitled 3000 **0.5.0** or later (plugin API 1.3).
     definitions** of the same name; a click opens any of them;
   - 📌 keeps the current type while you move around.
 - **Hover** on a type name: the skeleton (first 30 lines), its bases and where it lives.
+
+  ![A hover on Circle: the class skeleton, its base Shape and shapes.py:20](docs/images/hover.png)
 - **Go to Definition** (F12) for type names. The editor merges these targets with a
   language server's; Go and Rust files have no server in the editor, so there this is the
   only F12 for types.
+
+  ![F12 on Circle opened shapes.py at the class; the Peek pane shows it](docs/images/definition.png)
+
+  ![A Rust struct in the Peek pane: its field, the methods of its impl blocks and the traits it implements (Shape, fmt::Display)](docs/images/rust.png)
 
 | Language | Types | Bases / extras |
 |---|---|---|
