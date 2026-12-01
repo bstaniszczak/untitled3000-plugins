@@ -542,6 +542,7 @@ class SqlContext(FakeContext):
         """The tab shows its results panel: the preview provider's factory runs."""
         surface = FakeSurface(f"sql_client.results.{view.id}")
         session = self.providers["results"]["factory"](view, surface)
+        self.preview_providers["results"].sessions[view.id] = session
         session.shown()
         return surface
 

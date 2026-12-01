@@ -162,10 +162,16 @@ Above the editor of every SQL tab:
   connected.
 - **read-only** when the connection is read-only.
 - **Run** / **Cancel**, and the connection's state (the server once connected, *running…*).
+- **Results** — shows / hides the results panel (below).
 
 ### The results panel
 
-Below the editor (*View: Toggle Preview Panel*, Ctrl+K Ctrl+Alt+V, hides / shows it):
+Below the editor. The toolbar's **Results** toggle — or **SQL: Toggle Results**
+(`sql.toggle_results`), or the editor's *View: Toggle Preview Panel* (Ctrl+K Ctrl+Alt+V) —
+hides and shows it; the toggle is pressed while the panel is open. Running a statement opens
+a hidden panel by itself. A tab opened for the first time starts with the panel as
+`sql_client.results_panel` says (`"shown"`, the default, or `"collapsed"`); each tab keeps
+its own layout afterwards, also across restarts.
 
 - **one tab per result set** of the run, and **Messages**: each statement with rows
   returned or affected (and PostgreSQL's status, e.g. `UPDATE 3`), how long it took, and the
@@ -277,6 +283,7 @@ editor. The backend starts again with the next statement; every SQL tab reconnec
 | `sql_client.page_size` | `500` | rows per page of the grid (10 to 10 000) |
 | `sql_client.max_rows` | `100000` | rows kept for paging when the database reads forward only (MySQL, SQLite) |
 | `sql_client.csv_delimiter` | `","` | the field separator of CSV exports |
+| `sql_client.results_panel` | `"shown"` | the results panel of a SQL tab opened for the first time: `"shown"` or `"collapsed"` |
 
 ## Context keys
 

@@ -40,6 +40,7 @@ PROVIDER = "results"
 TOOLBAR = "sql"
 ERROR_KEY = "sql_error"
 RUNNING_KEY = f"{NAME}.running"
+RESULTS_KEY = "results"  # in a tab's state: the default layout was applied
 NO_CONNECTION = "(no connection)"
 ADD_CONNECTION = "Add connection…"
 NO_SCHEMA = "(default)"
@@ -95,7 +96,6 @@ class ResultsPage(api.PreviewSession):
         self.surface = surface
         self.tab = client.tab(view)
         self.tab.page = self
-        self.showing = False
         surface.on_message(self.from_page)
         surface.post(self.tab.model.replay(page_size=client.page_size()))
 
@@ -120,11 +120,11 @@ class ResultsPage(api.PreviewSession):
         elif kind == "cancel":
             self.client.cancel(self.tab)
 
-    def shown(self) -> None:
-        self.showing = True
-
-    def hidden(self) -> None:
-        self.showing = False
+    def layout_changed(self, state: api.PreviewLayoutState) -> None:
+        """Collapsed / expanded (by the user or the plugin): the toolbar's *Results*
+        toggle shows it."""
+        if self.client.toolbar is not None and self.view.is_alive:
+            self.client.toolbar.update(self.view)
 
     def dispose(self) -> None:
         if self.tab.page is self:
@@ -140,6 +140,7 @@ class SqlClient:
         self.connections: dict[str, list[cx.Connection]] = {}  # by project folder
         self.problems: list[str] = []
         self.toolbar: api.TabToolbar | None = None
+        self.results: api.PreviewProvider | None = None
         self._watched: set[int] = set()
         self.schema_tree = SchemaTree(self)
 
@@ -154,6 +155,7 @@ class SqlClient:
             "sql.add_connection": self.cmd_add_connection,
             "sql.edit_connection": self.cmd_edit_connection,
             "sql.choose_connection": self.cmd_choose_connection,
+            "sql.toggle_results": self.cmd_toggle_results,
             "sql.refresh_databases": self.schema_tree.cmd_refresh,
             "sql.select_rows": self.schema_tree.cmd_select_rows,
             "sql.open_console": self.schema_tree.cmd_open_console,
@@ -163,7 +165,7 @@ class SqlClient:
         }
         for cid, fn in commands.items():
             ctx.commands.register(cid, fn)
-        ctx.preview_provider(
+        self.results = ctx.preview_provider(
             PROVIDER,
             title="Results",
             entry="web/results.html",
@@ -206,6 +208,13 @@ class SqlClient:
                     when=RUNNING_KEY,
                 ),
                 api.ToolbarLabel("state", ""),
+                api.ToolbarToggle(
+                    "results",
+                    "Results",
+                    command="sql.toggle_results",
+                    checked=self.results_open,
+                    tooltip="Show / hide the results panel (SQL: Toggle Results)",
+                ),
             ],
         )
         ctx.hover_provider(self.hover, syntaxes=[SYNTAX], timeout=2.0)
@@ -226,6 +235,11 @@ class SqlClient:
     def setting(self, key: str, default: Any) -> Any:
         value = self.ctx.settings.get_own(key, default)
         return default if value is None else value
+
+    def results_default(self) -> str:
+        """``sql_client.results_panel``: ``"shown"`` or ``"collapsed"`` for new tabs."""
+        value = str(self.setting("results_panel", "shown") or "shown").strip().lower()
+        return value if value in ("shown", "collapsed") else "shown"
 
     def page_size(self) -> int:
         try:
@@ -304,8 +318,41 @@ class SqlClient:
             tab.schema = state.get("schema") or None
             if tab.connection is None:
                 tab.connection = self.default_connection()
+            self.apply_results_default(view, state)
             self.refresh(tab)
         return tab
+
+    def apply_results_default(self, view: api.View, state: dict[str, Any]) -> None:
+        """A tab seen for the first time starts with the results panel as
+        ``sql_client.results_panel`` says; the tab remembers that it did (its layout is the
+        user's afterwards, also after a restart)."""
+        if self.results is None or state.get(RESULTS_KEY) or view.syntax != SYNTAX:
+            return
+        if self.results_default() != "collapsed":
+            return
+        if self.results.hide(view):
+            view.set_state({**view.get_state(), RESULTS_KEY: "collapsed"})
+
+    def results_open(self, view: api.View) -> bool:
+        """The tab shows its results panel (the toolbar's *Results* toggle)."""
+        state = self.results.state(view) if self.results is not None else None
+        return state is not None and state.preview_visible
+
+    def cmd_toggle_results(self, c: api.CommandContext) -> None:
+        """Show or hide the results panel of this SQL tab."""
+        view = self.view_of(c)
+        if view is None or self.results is None:
+            return
+        if self.results.state(view) is None:
+            if c.window is not None:
+                c.window.status_message("SQL: this tab has no results panel")
+            return
+        if self.results_open(view):
+            self.results.hide(view)
+        else:
+            self.results.show(view)
+        if self.toolbar is not None:
+            self.toolbar.update(view)
 
     def default_connection(self) -> str | None:
         """``sql_client.default_connection``, else the only connection there is."""
@@ -538,12 +585,9 @@ class SqlClient:
             tab.page.post(msg)
 
     def show_panel(self, tab: Tab) -> None:
-        """Make sure the results panel is there (it may be collapsed)."""
-        page = tab.page
-        if page is not None and page.showing:
-            return
-        if self.ctx.window is not None and self.ctx.window.active_view() is tab.view:
-            self.ctx.commands.execute("view.toggle_preview_panel")
+        """Expand the results panel when it is collapsed (a statement runs)."""
+        if self.results is not None and tab.view.is_alive and not self.results_open(tab.view):
+            self.results.show(tab.view)
 
     def mark_error(self, tab: Tab, out: dict[str, Any]) -> None:
         view = tab.view

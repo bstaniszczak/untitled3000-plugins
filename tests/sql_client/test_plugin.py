@@ -92,6 +92,7 @@ def test_activation_registers_everything(ctx: SqlContext) -> None:
         "sql.add_connection",
         "sql.edit_connection",
         "sql.choose_connection",
+        "sql.toggle_results",
         "sql.refresh_databases",
         "sql.select_rows",
         "sql.open_console",
@@ -104,7 +105,15 @@ def test_activation_registers_everything(ctx: SqlContext) -> None:
     assert results["placement"] == "bottom" and results["mode"] == "always"
     assert results["syntaxes"] == ["sql"] and results["entry"] == "web/results.html"
     assert ctx.toolbar is not None
-    assert [i.id for i in ctx.toolbar.items] == ["conn", "schema", "ro", "run", "cancel", "state"]
+    assert [i.id for i in ctx.toolbar.items] == [
+        "conn",
+        "schema",
+        "ro",
+        "run",
+        "cancel",
+        "state",
+        "results",
+    ]
     assert ctx.toolbar.item("run").when == "!sql_client.running"
     assert ctx.hovers
     assert [c.name for c in client(ctx).known_connections()] == ["local"]
@@ -502,13 +511,61 @@ def test_a_late_panel_gets_everything_again(ctx: SqlContext) -> None:
     assert isinstance(window, SqlWindow)
     view = SqlView("select 7", syntax="sql")
     window.add(view)
+    results = ctx.preview_providers["results"]
+    results.collapsed[view.id] = True
     ctx.run_cmd("sql.run_statement", view)
-    assert ctx.executed == ["view.toggle_preview_panel"]  # the panel was not there: show it
+    assert results.calls == [("show", view.id)]  # collapsed: running expands it
     ctx.run_all()
     page = ctx.open_results(view)
     (replay,) = page.of("replay")
     assert replay["results"][0]["rows"] == [["7"]]
     assert replay["page_size"] == 100
+
+
+def test_the_results_toggle(ctx: SqlContext) -> None:
+    view, _page = sql_tab(ctx, "select 1")
+    assert ctx.toolbar is not None
+    toggle = ctx.toolbar.item("results")
+    assert toggle.command == "sql.toggle_results"
+    results = ctx.preview_providers["results"]
+    assert toggle.checked(view) is True
+    updates = ctx.toolbar.updates
+    ctx.run_cmd("sql.toggle_results", view)
+    assert results.calls[-1] == ("hide", view.id) and toggle.checked(view) is False
+    assert ctx.toolbar.updates > updates  # layout_changed: the toggle reads its state again
+    ctx.run_cmd("sql.toggle_results", view)
+    assert results.calls[-1] == ("show", view.id) and toggle.checked(view) is True
+    # the user collapses it, a statement runs: it opens again
+    results.hide(view)
+    ctx.run_cmd("sql.run_statement", view)
+    assert results.calls[-1] == ("show", view.id) and toggle.checked(view) is True
+    ctx.run_all()
+    # a tab that shows another preview: no toggle state, the command says so
+    results.foreign.add(view.id)
+    assert toggle.checked(view) is False
+    ctx.run_cmd("sql.toggle_results", view)
+    assert ctx.window is not None
+    assert "no results panel" in ctx.window.statuses[-1]  # type: ignore[attr-defined]
+
+
+def test_results_panel_setting_collapses_new_tabs(home: Path, dbfile: Path) -> None:
+    write_user(home, [LOCAL])
+    ctx = SqlContext(SqlWindow(dbfile.parent.parent), {"results_panel": "collapsed"})
+    plugin.activate(ctx)
+    ctx.run_all()
+    window = ctx.window
+    assert isinstance(window, SqlWindow)
+    view = window.add(SqlView("select 1", syntax="sql"))
+    client(ctx).tab(view)
+    results = ctx.preview_providers["results"]
+    assert results.calls == [("hide", view.id)]
+    assert view.get_state()["results"] == "collapsed"
+    # a tab seen before (its state says so: restored from the session) keeps its layout
+    again = window.add(SqlView("select 2", syntax="sql"))
+    again.state = {"connection": "local", "results": "collapsed"}
+    client(ctx).tab(again)
+    assert ("hide", again.id) not in results.calls
+    ctx.discard()
 
 
 def test_backend_restart_marks_tabs_disconnected(ctx: SqlContext) -> None:

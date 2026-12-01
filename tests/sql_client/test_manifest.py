@@ -90,10 +90,12 @@ def test_settings_defaults_match_the_code() -> None:
         "page_size",
         "max_rows",
         "csv_delimiter",
+        "results_panel",
     }
     assert all(s["description"] for s in settings.values())
     assert settings["page_size"]["default"] == 500
     assert settings["max_rows"]["default"] == 100_000
+    assert settings["results_panel"]["default"] == "shown"
 
 
 def test_web_pages_exist() -> None:

@@ -26,8 +26,16 @@ Needs Untitled 3000 0.5.0 (plugin API 1.3).
   the completion and the hover; it is read again after a statement that creates, drops,
   alters or renames something.
 
+- A **Results** toggle in the SQL tab toolbar and **SQL: Toggle Results**
+  (`sql.toggle_results`): shows / hides the results panel, pressed while it is open (kept in
+  sync with the editor's own keys and bar). Setting `sql_client.results_panel` (`"shown"` /
+  `"collapsed"`) for tabs opened for the first time.
+
 ### Changed
 
+- Running a statement expands a collapsed results panel through the plugin API
+  (`PreviewProvider.show`) — also in a tab that is not the active one, and never collapses
+  an open one.
 - The hover over a table name reads the schema cache: it works for SQLite before anything
   ran and understands `schema.table`.
 

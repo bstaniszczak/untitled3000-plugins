@@ -50,6 +50,11 @@
         "description": "Choose the connection this SQL tab runs against (kept with the tab)."
       },
       {
+        "id": "sql.toggle_results",
+        "title": "SQL: Toggle Results",
+        "description": "Show or hide the results panel below this SQL tab (the toolbar's Results toggle; it opens by itself when a statement runs)."
+      },
+      {
         "id": "sql.refresh_databases",
         "title": "SQL: Refresh Databases",
         "description": "Read the schema of every connection again (from the Databases tree's context menu: of that connection) — the tree, the completion and the hover."
@@ -112,6 +117,10 @@
       "csv_delimiter": {
         "default": ",",
         "description": "The field separator of CSV exports (one character, e.g. \";\")"
+      },
+      "results_panel": {
+        "default": "shown",
+        "description": "The results panel of a SQL tab opened for the first time: \"shown\" or \"collapsed\" (it opens by itself when a statement runs; each tab keeps its own layout afterwards)"
       }
     },
     "tree_views": [
