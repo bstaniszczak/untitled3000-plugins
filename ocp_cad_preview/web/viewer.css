@@ -1,0 +1,239 @@
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--u3k-bg, #fff);
+  color: var(--u3k-fg, #222);
+  font-family: var(--u3k-font, system-ui, sans-serif);
+  font-size: var(--u3k-font-size, 13px);
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+}
+
+#stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+#cad {
+  position: absolute;
+  inset: 0;
+}
+
+/* an error keeps the previous model, greyed out */
+#stage.stale #cad {
+  filter: grayscale(1) opacity(0.45);
+  transition: filter 0.2s;
+}
+
+#notice {
+  position: absolute;
+  left: 50%;
+  top: 40%;
+  transform: translate(-50%, -50%);
+  max-width: min(80%, 520px);
+  padding: 14px 18px;
+  border: 1px solid var(--u3k-border, #ccc);
+  border-radius: 6px;
+  background: var(--u3k-panel-bg, #f6f6f6);
+  color: var(--u3k-panel-fg, #222);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.15);
+  z-index: 20;
+}
+
+#notice.error {
+  border-color: var(--u3k-error, #e05252);
+}
+
+#notice.overlay {
+  top: auto;
+  bottom: 12px;
+  transform: translateX(-50%);
+}
+
+.notice-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.notice-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--u3k-mono, monospace);
+  font-size: 12px;
+}
+
+#statusbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-top: 1px solid var(--u3k-border, #ccc);
+  background: var(--u3k-panel-bg, #f3f3f3);
+  color: var(--u3k-panel-fg, #222);
+  min-height: 22px;
+}
+
+#status {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.spacer {
+  flex: 1 1 auto;
+}
+
+.dot {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--u3k-muted, #999);
+}
+
+.dot.running {
+  background: var(--u3k-info, #3b82f6);
+  animation: pulse 1s infinite alternate;
+}
+
+.dot.ok {
+  background: var(--u3k-success, #3a9d5d);
+}
+
+.dot.error,
+.dot.cancelled {
+  background: var(--u3k-error, #e05252);
+}
+
+@keyframes pulse {
+  from { opacity: 1; }
+  to { opacity: 0.3; }
+}
+
+button {
+  font: inherit;
+  color: var(--u3k-input-fg, inherit);
+  background: var(--u3k-input-bg, #fff);
+  border: 1px solid var(--u3k-border, #bbb);
+  border-radius: 3px;
+  padding: 1px 8px;
+  cursor: pointer;
+}
+
+button:hover {
+  background: var(--u3k-hover, #eee);
+}
+
+/* the pick info panel */
+#info {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: min(360px, calc(100% - 16px));
+  max-height: calc(100% - 70px);
+  overflow: auto;
+  border: 1px solid var(--u3k-border, #ccc);
+  border-radius: 6px;
+  background: var(--u3k-panel-bg, #f8f8f8);
+  color: var(--u3k-panel-fg, #222);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+  z-index: 30;
+  font-size: 12px;
+}
+
+#info header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--u3k-border, #ddd);
+  font-weight: 600;
+}
+
+#info header button {
+  border: none;
+  background: none;
+  font-size: 15px;
+  padding: 0 4px;
+}
+
+#info-body {
+  padding: 6px 8px 8px;
+}
+
+.pick-block + .pick-block {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--u3k-border, #ddd);
+}
+
+.pick-path {
+  color: var(--u3k-muted, #777);
+  font-family: var(--u3k-mono, monospace);
+}
+
+table.kv {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+table.kv td {
+  padding: 1px 4px 1px 0;
+  vertical-align: top;
+}
+
+table.kv td:first-child {
+  color: var(--u3k-muted, #777);
+  white-space: nowrap;
+  width: 1%;
+}
+
+.hints-title {
+  margin: 8px 0 3px;
+  font-weight: 600;
+}
+
+.hint {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 2px 0;
+}
+
+.hint code {
+  flex: 1 1 auto;
+  font-family: var(--u3k-mono, monospace);
+  background: var(--u3k-input-bg, #fff);
+  border: 1px solid var(--u3k-border, #ddd);
+  border-radius: 3px;
+  padding: 1px 4px;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+.hint button {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  font-size: 11px;
+}
+
+.fragile {
+  color: var(--u3k-warning, #b7791f);
+  font-weight: normal;
+}
+
+.muted {
+  color: var(--u3k-muted, #777);
+}
+
+.err {
+  color: var(--u3k-error, #e05252);
+}

@@ -18,6 +18,7 @@ with tags `<plugin>/vX.Y.Z`.
 | **Vim** | [`vim`](vim/README.md) | Vim emulation: modes, motions, operators, text objects, registers, visual block, search, Ex commands, marks, macros | [pstankiewicz](https://github.com/pstankiewicz) | `vim/v0.3.0` |
 | **SQL Client** | [`sql_client`](sql_client/README.md) | PostgreSQL, MySQL / MariaDB and SQLite from `.sql` files and consoles: results below the editor (paging, CSV), a connection toolbar, read-only connections, a confirmation before risky statements; needs editor 0.4.0 | [mstaniszczak](https://github.com/mstaniszczak) | `sql_client/v0.1.0` |
 | **Django Map** | [`django_map`](django_map/README.md) | A map of a Django project: go to definition / hover for URL and template names, a URLs pane, model and migration diagrams (Mermaid), views using a template; reads the project with its own Python and Django (also WSL / Docker), never the database unless asked, static mode as a fallback; needs editor 0.4.0 | [mstaniszczak](https://github.com/mstaniszczak) | `django_map/v0.1.0` |
+| **OCP CAD Preview** | [`ocp_cad_preview`](ocp_cad_preview/README.md) | A live 3D preview for CadQuery and build123d scripts: objects, inspector, variables, console, log, selector hints for picked faces / edges, exact measurements, export; runs in the project's environment; needs editor 0.4.0 | [mstaniszczak](https://github.com/mstaniszczak) | not released yet |
 
 The formatters run the **project's** tool as an external process (the project interpreter, its
 `.venv`, `PATH`, or `uvx`), so the project's tool version and configuration apply. They
@@ -94,7 +95,9 @@ service containers (Linux). Its *django_map with Django* job runs `tests/django_
 the Django map's live backend in a separate Python 3.12 with Django (Windows and Linux).
 Its *Plugins in the editor* job runs `editor_tests/` (the Vim plugin, the SQL client and
 the Django map inside the real editor, wxPython) on Windows from a checkout of
-the editor at its pinned tags (v0.3.0 for plugin API 1.1, v0.4.0 for 1.2). Pull requests
+the editor at its pinned tags (v0.3.0 for plugin API 1.1, v0.4.0 for 1.2). Its *CAD preview in the
+editor (Linux, Xvfb)* job runs the CAD preview's editor test with WebKitGTK (wxPython built
+from source, cached). Pull requests
 from first-time contributors run after a maintainer approves them in the Actions tab.
 
 - **Shared code**: the formatter plugins share the package `shared/formatkit/` (tool

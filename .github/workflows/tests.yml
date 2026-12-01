@@ -5,8 +5,9 @@
 # The plugins have no GUI (the editor's wxPython is switched off in pyproject.toml), so no
 # virtual display is needed. The SQL client's backend runs against PostgreSQL and MySQL in
 # service containers (Linux only; throwaway passwords, nothing secret). The Django map's live
-# backend runs with real Django in a separate Python 3.12 (Windows and Linux). Pull requests
-# from first-time contributors wait for approval in
+# backend runs with real Django in a separate Python 3.12 (Windows and Linux). The OCP CAD
+# preview's backend runs in Python 3.14 environments with CadQuery and with build123d
+# (jobs "CAD backend"). Pull requests from first-time contributors wait for approval in
 # the Actions tab. No secrets; every action pinned to a commit SHA (the comment names its
 # release), uv pinned as in the editor's workflows.
 name: Tests
@@ -81,6 +82,47 @@ jobs:
       - name: basedpyright
         if: ${{ !cancelled() }}
         run: uv run basedpyright
+
+  cad-backend:
+    # The OCP CAD preview's backend runs in the project's Python with OCP and CadQuery or
+    # build123d (they need different OCP versions: one environment each). This repository's
+    # environment is Python 3.15 without OCP, so a separate 3.14 venv (uv venv + uv pip, not
+    # uv run: the project requires 3.15) runs tests/ocp_cad_preview: the real/ tests and the
+    # selector hints need OCP, the pure tests run there too.
+    name: CAD backend (${{ matrix.library }}) on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04]
+        library: [cadquery, build123d]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Check out with LF line endings (like the local checkouts)
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: OpenGL libraries for OCP (Linux)
+        if: ${{ runner.os == 'Linux' }}
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1 libxrender1
+      - name: A Python 3.14 environment with ${{ matrix.library }}
+        env:
+          LIBRARY: ${{ matrix.library }}
+        run: |
+          uv venv --python 3.14 .cad-venv
+          case "$LIBRARY" in
+            cadquery) spec="cadquery>=2.8.0" ;;
+            build123d) spec="build123d>=0.13.0" ;;
+          esac
+          uv pip install --python .cad-venv "$spec" "pytest>=9.2.0" "jedi>=0.20.1"
+      - name: pytest tests/ocp_cad_preview
+        run: |
+          if [ -x .cad-venv/Scripts/python.exe ]; then py=.cad-venv/Scripts/python.exe; else py=.cad-venv/bin/python; fi
+          "$py" -m pytest tests/ocp_cad_preview -ra -p no:cacheprovider
 
   sql-databases:
     # sql_client's backend against real servers: tests/sql_client with U3K_TEST_POSTGRES /
@@ -208,3 +250,71 @@ jobs:
       - name: pytest editor_tests
         working-directory: editor
         run: env -u UV_PYTHON uv run python -m pytest -c ../editor_tests/pytest.ini ../editor_tests
+
+  cad-preview-linux:
+    # OCP CAD Preview's 3D page in the real editor on Linux: WebKitGTK under Xvfb (does it
+    # get WebGL 2? Without it the page must show its fallback message). The editor's Linux
+    # setup (its tests.yml): Ubuntu 22.04, wxPython built from its sdist, the build cached.
+    name: CAD preview in the editor (Linux, Xvfb, editor v0.4.0)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+    env:
+      NO_AT_BRIDGE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out the editor at v0.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: mstaniszczak/untitled3000
+          ref: v0.4.0
+          path: editor
+          persist-credentials: false
+      - name: System packages (wxPython source build, virtual display)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev \
+              libgl-dev libegl-dev libjpeg-dev libpng-dev libtiff-dev libsm-dev libxtst-dev \
+              libexpat1-dev xvfb xauth dbus
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - name: wxPython version and uv cache folder
+        id: wx
+        working-directory: editor
+        run: |
+          version="$(uv run --no-project python -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("uv.lock", "rb"))["package"] if p["name"] == "wxpython"))')"
+          echo "wxPython $version, uv cache $(uv cache dir)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "cache-dir=$(uv cache dir)" >> "$GITHUB_OUTPUT"
+      - name: Restore the wxPython build
+        id: wx-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.wx.outputs.cache-dir }}
+          key: wxpython-${{ steps.wx.outputs.version }}-editor-v0.4.0-uv${{ env.UV_VERSION }}-ubuntu-22.04
+      - name: The editor's dev environment (builds wxPython on a cache miss)
+        timeout-minutes: 120
+        working-directory: editor
+        run: |
+          env -u UV_PYTHON uv sync --locked
+          env -u UV_PYTHON uv run python -c "import wx, wx.html2; print('wxPython', wx.version())"
+      - name: Keep only the wheels built from source
+        if: steps.wx-cache.outputs.cache-hit != 'true'
+        run: uv cache prune --ci
+      - name: Save the wxPython build
+        if: steps.wx-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.wx.outputs.cache-dir }}
+          key: ${{ steps.wx-cache.outputs.cache-primary-key }}
+      - name: pytest the CAD preview in the editor
+        working-directory: editor
+        env:
+          U3K_HOME: ${{ runner.temp }}/u3k-home
+        run: >-
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24"
+          env -u UV_PYTHON uv run python -m pytest -c ../editor_tests/pytest.ini -rA
+          ../editor_tests/test_ocp_cad_preview_in_editor.py

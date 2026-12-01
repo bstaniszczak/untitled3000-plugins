@@ -55,6 +55,8 @@ dev = [
 line-length = 100
 # the plugin code keeps a syntax older editors (Python 3.12) can still read
 target-version = "py312"
+# third-party code shipped as it is (tools/bump_cad_viewer.py writes it)
+extend-exclude = ["ocp_cad_preview/backend/_vendor", "ocp_cad_preview/web/vendor"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
@@ -75,7 +77,20 @@ typeCheckingMode = "standard"
 # editor_tests/ runs inside an editor checkout (wxPython, the editor's test fixtures): CI job
 # "Vim in the editor"; this environment has neither
 # tests/django_map/fixture_project is a Django project (test data; Django has no type stubs)
-exclude = [".venv", "**/__pycache__", "editor_tests", "tests/django_map/fixture_project"]
+exclude = [
+    ".venv",
+    "**/__pycache__",
+    "editor_tests",
+    "tests/django_map/fixture_project",
+    "ocp_cad_preview/backend/_vendor",
+]
+# the CAD preview's backend runs in the project's Python (3.11 or newer) with OCP and
+# CadQuery / build123d, which this environment does not have: imported lazily and as Any
+executionEnvironments = [
+    { root = "ocp_cad_preview/backend", pythonVersion = "3.11", reportMissingImports = "none" },
+    { root = "tests/ocp_cad_preview/real", pythonVersion = "3.11", reportMissingImports = "none" },
+    { root = "." },
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
