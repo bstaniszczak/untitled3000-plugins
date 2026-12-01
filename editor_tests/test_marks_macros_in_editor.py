@@ -6,8 +6,15 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pytest
 import wx
 from conftest import press, pump, type_char, type_keys
+from untitled3000 import api
+
+pytestmark = pytest.mark.skipif(
+    not hasattr(api.PluginContext, "clipboard"),
+    reason="vim 0.4 needs plugin API 1.3 (editor 0.5.0)",
+)
 
 
 def open_text(frame: Any, text: str, pos: int = 0) -> Any:
