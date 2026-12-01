@@ -16,7 +16,7 @@
       {
         "id": "cad.run",
         "title": "CAD: Run",
-        "description": "Run this tab's CadQuery / build123d script in the project's Python environment (unsaved changes too) and show what it shows in the 3D preview. A script also runs when it is saved (ocp_cad_preview.run_on_save)."
+        "description": "Run this tab's CadQuery / build123d script in the project's Python environment (unsaved changes too) and show what it shows in the 3D preview. A script also runs when it is saved (ocp_cad_preview.run_on_save) and when another program changes it or a project module it imported (ocp_cad_preview.autoreload)."
       },
       {
         "id": "cad.cancel",
@@ -158,6 +158,14 @@
       "run_on_save": {
         "default": true,
         "description": "Run the script each time its tab is saved while its 3D preview is open (CAD: Run runs it any time)"
+      },
+      "autoreload": {
+        "default": true,
+        "description": "Run the script again when another program changes it on disk while its 3D preview is open (the editor's own saves: run_on_save)"
+      },
+      "watch_imports": {
+        "default": true,
+        "description": "With autoreload: also run it again when a module of the project that the last run imported changes on disk (like CQ-editor's \"watch imported modules\")"
       },
       "run_timeout": {
         "default": 120,

@@ -114,6 +114,10 @@ def test_backend_paths_are_mapped_both_ways(ctx: CadContext, tmp_path: Path) -> 
         str(view.path),
         "/elsewhere/lib.py",
     ]
+    # the imports the editor can reach are watched (with the script)
+    assert tab.imports == [str(jig), "/usr/lib/python3/elsewhere.py"]
+    (watch,) = ctx.live_watches()
+    assert [p.name for p in watch.paths] == ["part.py", "jig.py", "elsewhere.py"]
     # a run that works clears both
     fake.answer("run", fake.ok_run)
     ctx.run_cmd("cad.run", view)
@@ -138,3 +142,83 @@ def test_a_failed_run_and_a_closed_tab_clear_the_diagnostics(ctx: CadContext) ->
     view.close()
     cad(ctx).forget(tab)
     assert problems.items == {}
+
+
+# -- autoreload ------------------------------------------------------------------------------------
+def with_imports(ctx: CadContext, *names: str) -> list[Path]:
+    paths = []
+    for name in names:
+        path = root_of(ctx) / name
+        path.write_text("WIDTH = 20\n", encoding="utf-8")
+        paths.append(path)
+    fake = ctx.fake_backend
+
+    def ok(params: dict[str, Any]) -> dict[str, Any]:
+        return {**fake.ok_run(params), "imports": [str(p) for p in paths]}
+
+    fake.answer("run", *[ok] * 20)
+    return paths
+
+
+def test_an_outside_change_runs_the_script_again(ctx: CadContext) -> None:
+    (jig,) = with_imports(ctx, "jig.py")
+    view, _surface, tab = shown(ctx)
+    (watch,) = ctx.live_watches()
+    assert watch.paths == [view.path, jig]
+    assert watch.kwargs["debounce_ms"] == plugin.AUTORELOAD_DEBOUNCE_MS
+    fake = ctx.fake_backend
+    watch.fire((jig, "modified"))
+    ctx.run_all()
+    assert fake.runs == 2 and "jig.py changed on disk: running part.py again" in lines(tab)
+    assert ctx.live_watches() == [watch]  # the same files: the same watch
+    # the script itself: run with the file's new text (the tab has no changes)
+    assert view.path is not None
+    view.path.write_text(SCRIPT + "# v2\n", encoding="utf-8")
+    watch.fire((view.path, "modified"))
+    ctx.run_all()
+    assert fake.runs == 3 and fake.params("run")["text"].endswith("# v2\n")
+    # ... but not over unsaved changes (the editor asks about the file)
+    view.dirty = True
+    watch.fire((view.path, "modified"))
+    ctx.run_all()
+    assert fake.runs == 3 and "has unsaved changes: not run" in lines(tab)[-1]
+    # a deleted module alone runs nothing
+    watch.fire((jig, "deleted"))
+    ctx.run_all()
+    assert fake.runs == 3
+
+
+def test_autoreload_follows_the_settings_and_the_preview(ctx: CadContext) -> None:
+    (jig,) = with_imports(ctx, "jig.py")
+    view, _surface, tab = shown(ctx)
+    (watch,) = ctx.live_watches()
+    ctx.settings.own["watch_imports"] = False
+    ctx.events.emit(
+        api.Event("settings_changed", keys=frozenset({"ocp_cad_preview.watch_imports"}))
+    )
+    assert watch.disposed
+    (only_script,) = ctx.live_watches()
+    assert only_script.paths == [view.path]
+    ctx.settings.own["autoreload"] = False
+    ctx.events.emit(api.Event("settings_changed", keys=frozenset({"ocp_cad_preview.autoreload"})))
+    assert ctx.live_watches() == []
+    only_script.fire((jig, "modified"))  # a late batch of a stopped watch: nothing
+    ctx.run_all()
+    assert ctx.fake_backend.runs == 1
+    ctx.settings.own["autoreload"] = True
+    ctx.events.emit(api.Event("settings_changed", keys=frozenset({"ocp_cad_preview.autoreload"})))
+    assert len(ctx.live_watches()) == 1
+    # the preview goes: so does the watch
+    assert tab.page is not None
+    tab.page.dispose()
+    assert ctx.live_watches() == []
+
+
+def test_too_many_watches_is_a_warning(ctx: CadContext) -> None:
+    def refuse(*_a: Any, **_k: Any) -> api.Disposable:
+        raise ValueError("64 watches already")
+
+    ctx.watch = refuse  # type: ignore[method-assign]
+    _view, _surface, tab = shown(ctx)
+    assert "Autoreload is off for part.py: 64 watches already" in lines(tab)
+    assert tab.watch is None

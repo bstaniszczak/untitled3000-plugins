@@ -19,10 +19,12 @@ Install: `https://github.com/mstaniszczak/untitled3000-plugins#ocp_cad_preview` 
 
 Open a Python file that imports `cadquery` or `build123d` and run **CAD: Show 3D Preview**
 (or **View: Toggle Side-by-Side Preview**, Ctrl+K Ctrl+Shift+V): the 3D view opens next to
-the editor and the script runs. Then it runs again **every time you save** the file, and on
-**CAD: Run** (Ctrl+Alt+R; unsaved changes too). In the script call `show_object(obj,
-name=…)` (CQ-editor style) or `show(…)` (ocp_vscode style); `debug(…)`,
-`log(…)` and `rand_color()` are there too.
+the editor and the script runs. Then it runs again **every time you save** the file, on
+**CAD: Run** (Ctrl+Alt+R; unsaved changes too), and when **another program changes** the
+script or a module of your project that the script imported (*autoreload*, like CQ-editor's
+"watch imported modules": `ocp_cad_preview.autoreload`, `ocp_cad_preview.watch_imports`). In
+the script call `show_object(obj, name=…)` (CQ-editor style) or `show(…)` (ocp_vscode
+style); `debug(…)`, `log(…)` and `rand_color()` are there too.
 
 - The 3D preview is there only for Python files that import `cadquery` or `build123d`: on
   other Python files *View: Toggle Preview* says there is no preview.
@@ -33,6 +35,8 @@ name=…)` (CQ-editor style) or `show(…)` (ocp_vscode style); `debug(…)`,
   **Problems** pane (source `cad`). The **Problems** tab of the Log pane lists all the
   frames (a click opens the file at the line). Paths of a script that runs in WSL or a
   Docker container are mapped to the editor's.
+- A script changed on disk by another program while its tab has unsaved changes is not run
+  (the editor asks what to do with the file first).
 - A script that hangs: **CAD: Cancel** (Ctrl+Alt+K) stops it — the CAD backend (a process in
   your project's environment) is restarted, the model stays. After
   `ocp_cad_preview.run_timeout` seconds this happens by itself.
@@ -223,6 +227,8 @@ In `settings.jsonc` under `"ocp_cad_preview": {…}` (or a project's `.untitled/
 | Setting | Default | |
 |---|---|---|
 | `run_on_save` | `true` | run the script when its tab is saved (while its preview is open) |
+| `autoreload` | `true` | run it again when another program changes it on disk (while its preview is open) |
+| `watch_imports` | `true` | with `autoreload`: also when a project module the last run imported changes |
 | `run_timeout` | `120` | seconds before a run is stopped and the backend restarted (0: no limit) |
 | `clear_before_run` | `true` | each run replaces the objects; `false` keeps earlier ones it does not show again (stale) |
 | `preserve_properties` | `true` | keep the per-object mode / colour / alpha across runs |

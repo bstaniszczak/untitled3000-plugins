@@ -30,7 +30,7 @@ from __future__ import annotations
 import contextlib
 import itertools
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -64,6 +64,7 @@ PROVIDER = "viewer"
 RUNNING_KEY = f"{NAME}.running"
 OBJECT_KEY = "cad_object"
 DIAGNOSTICS = "cad"
+AUTORELOAD_DEBOUNCE_MS = 300
 PANE_TITLES = {
     "objects": "CAD Objects",
     "inspector": "CAD Inspector",
@@ -126,6 +127,9 @@ class Tab:
     page_info: dict[str, Any] = field(default_factory=dict)  # the page's hello (WebGL …)
     rendered: dict[str, Any] = field(default_factory=dict)  # the page's last "rendered"
     probe: dict[str, Any] = field(default_factory=dict)  # the page's last "probe" (tests)
+    imports: list[str] = field(default_factory=list)  # the project modules the last run used
+    watch: api.Disposable | None = None  # ctx.watch of the script + imports (autoreload)
+    watched: tuple[str, ...] = ()
     problems: list[api.View | str] = field(default_factory=list)  # where diagnostics are
 
     @property
@@ -177,6 +181,8 @@ class ViewerPage(api.PreviewSession):
             self.tab.page = None
         if not self.view.is_alive:
             self.plugin.forget(self.tab)
+        else:
+            self.plugin.update_watch(self.tab)  # no preview: no autoreload
 
 
 class CadPreview:
@@ -239,8 +245,9 @@ class CadPreview:
     def on_settings_changed(self, event: api.Event) -> None:
         if any(k == NAME or k.startswith(f"{NAME}.") for k in event.keys):
             config = {"kind": "config", "config": self.settings().viewer_config()}
-            for tab in self.tabs.values():
+            for tab in list(self.tabs.values()):
                 self.post_page(tab, config)
+                self.update_watch(tab)
 
     # == tabs ====================================================================================
     def tab(self, view: api.View) -> Tab:
@@ -254,6 +261,9 @@ class CadPreview:
             del self.tabs[tab.view.id]
         if self.current is tab:
             self.current = None
+        if tab.watch is not None:
+            tab.watch.dispose()
+            tab.watch, tab.watched = None, ()
         self.clear_problems(tab)
 
     def gc(self) -> None:
@@ -287,6 +297,7 @@ class CadPreview:
                     self.ctx.commands.execute("plugins.toggle_pane", {"pane": f"{NAME}.{pane}"})
         for pane in PANES:
             self.snapshot(pane)
+        self.update_watch(tab)
 
     def view_of(self, c: api.CommandContext, *, quiet: bool = False) -> api.View | None:
         view = c.view or (c.window.active_view() if c.window is not None else None)
@@ -457,11 +468,13 @@ class CadPreview:
             tab.not_cad = False
             self.post_page(tab, {"kind": "not_cad", "on": False})
 
-    def run(self, tab: Tab, *, force: bool = False) -> None:
+    def run(self, tab: Tab, *, force: bool = False, text: str | None = None) -> None:
+        """Run the tab's script (``text``: instead of the tab's — the file as another program
+        wrote it)."""
         view = tab.view
         if not view.is_alive:
             return
-        text = view.text()
+        text = view.text() if text is None else text
         library = detect_library(text)
         if library is None:
             tab.not_cad = True
@@ -580,6 +593,9 @@ class CadPreview:
             self.log(tab, "error", summary)
             self.status(f"CAD: {summary}")
             self.post_page(tab, state.page_status(summary))
+        if isinstance(result, dict) and isinstance(result.get("imports"), list):
+            tab.imports = [str(p) for p in result["imports"] if isinstance(p, str)]
+        self.update_watch(tab)
         self.set_problems(tab)
         self.refresh_panes(tab)
         if tab.rerun:
@@ -663,6 +679,70 @@ class CadPreview:
         for pane in ("objects", "variables", "console", "inspector"):
             self.snapshot(pane)
         self.post_pane("log", {"kind": "problems", "problems": tab.state.problems()})
+
+    # -- autoreload -------------------------------------------------------------------------------
+    def update_watch(self, tab: Tab) -> None:
+        """Watch the tab's script and the project modules its last run imported (settings
+        ``autoreload``, ``watch_imports``) while its preview is open."""
+        settings = self.settings()
+        view = tab.view
+        want: list[str] = []
+        if settings.autoreload and tab.page is not None and view.is_alive and view.path:
+            want = [str(view.path), *(tab.imports if settings.watch_imports else [])]
+        key = tuple(dict.fromkeys(want))
+        if key == tab.watched:
+            return
+        if tab.watch is not None:
+            tab.watch.dispose()
+        tab.watch, tab.watched = None, key
+        if not key:
+            return
+        try:
+            tab.watch = self.ctx.watch(
+                [Path(p) for p in key],
+                lambda events, tab=tab: self.on_files_changed(tab, events),
+                root=Path(key[0]).parent,
+                debounce_ms=AUTORELOAD_DEBOUNCE_MS,
+            )
+        except (ValueError, OSError) as e:
+            tab.watched = ()
+            self.log(tab, "warning", f"Autoreload is off for {tab.title}: {e}")
+
+    def on_files_changed(self, tab: Tab, events: Sequence[api.FileEvent]) -> None:
+        """Another program changed the script or a module it imported: run it again (the
+        editor's own saves come as ``saved``)."""
+        view = tab.view
+        if not self.settings().autoreload or tab.page is None or not view.is_alive:
+            return
+        script = str(view.path) if view.path is not None else ""
+        changed = [e for e in events if e.kind != "deleted"]
+        if not changed:
+            return
+        mine = [e for e in changed if same_file(str(e.dest or e.path), script)]
+        if not mine:
+            names = summarize_names(sorted({Path(e.dest or e.path).name for e in changed}))
+            self.log(tab, "info", f"{names} changed on disk: running {tab.title} again")
+            self.run(tab)
+            return
+        if view.is_dirty:
+            self.log(
+                tab, "warning", f"{tab.title} changed on disk but has unsaved changes: not run"
+            )
+            return
+        path = Path(script)
+
+        def read() -> str:
+            return path.read_text(encoding="utf-8")
+
+        def got(text: str) -> None:
+            self.log(tab, "info", f"{tab.title} changed on disk: running it again")
+            self.run(tab, text=text)
+
+        self.ctx.run_async(
+            read,
+            on_done=got,
+            on_error=lambda e: self.log(tab, "warning", f"{tab.title} not read: {e}"),
+        )
 
     # -- cancel -----------------------------------------------------------------------------------
     def cmd_cancel(self, c: api.CommandContext) -> None:

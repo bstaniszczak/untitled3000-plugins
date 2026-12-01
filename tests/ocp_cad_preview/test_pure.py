@@ -147,6 +147,7 @@ def test_settings_defaults_and_bad_values() -> None:
         "default_mode": "x",
         "grid": "yes",
         "auto_open_panes": ["log", "nope", "objects"],
+        "autoreload": "on",
     }
     s = Settings.read(lambda k, d: bad.get(k, d))
     assert s.run_timeout == 0.0
@@ -155,6 +156,7 @@ def test_settings_defaults_and_bad_values() -> None:
     assert s.projection == "ortho" and s.edge_color == "#707070" and s.default_mode == "shaded"
     assert s.grid is False
     assert s.auto_open_panes == ("objects", "log")
+    assert s.autoreload is True and s.watch_imports is True
     assert Settings.read(lambda k, d: False if k == "auto_open_panes" else d).auto_open_panes == ()
 
 

@@ -39,6 +39,8 @@ class Settings:
     defaults and the descriptions; a test keeps both in step)."""
 
     run_on_save: bool = True
+    autoreload: bool = True
+    watch_imports: bool = True
     run_timeout: float = 120.0
     clear_before_run: bool = True
     preserve_properties: bool = True
@@ -67,6 +69,8 @@ class Settings:
             panes = list(d.auto_open_panes)
         return cls(
             run_on_save=_bool(get("run_on_save", d.run_on_save), d.run_on_save),
+            autoreload=_bool(get("autoreload", d.autoreload), d.autoreload),
+            watch_imports=_bool(get("watch_imports", d.watch_imports), d.watch_imports),
             run_timeout=_float(get("run_timeout", d.run_timeout), d.run_timeout, 0.0, 86400.0),
             clear_before_run=_bool(get("clear_before_run", d.clear_before_run), True),
             preserve_properties=_bool(get("preserve_properties", d.preserve_properties), True),
