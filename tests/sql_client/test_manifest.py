@@ -34,7 +34,9 @@ def test_editor_accepts_the_plugin_folder() -> None:
     assert [(b.name, b.module, b.envs) for b in m.backends] == [
         ("main", "backend.server", ("plugin",))
     ]
-    assert m.min_editor_version == "0.4.0"
+    assert m.min_editor_version == "0.5.0"
+    assert [t.id for t in m.tree_views] == ["databases"]
+    assert {e.command for e in m.menus} <= {c.id for c in m.commands}
 
 
 def test_the_editor_side_imports_only_stdlib_and_the_api() -> None:

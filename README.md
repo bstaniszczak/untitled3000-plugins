@@ -16,7 +16,7 @@ with tags `<plugin>/vX.Y.Z`.
 | **Black Formatter** | [`black_format`](black_format/README.md) | Formats Python files with the project's black, by command or **on save**: the buffer, one undo step, only changed lines | [mstaniszczak](https://github.com/mstaniszczak) | `black_format/v0.2.0` |
 | **isort** | [`isort_format`](isort_format/README.md) | Sorts the imports of Python files with the project's isort, by command or **on save** (before black) | [mstaniszczak](https://github.com/mstaniszczak) | `isort_format/v0.2.0` |
 | **Vim** | [`vim`](vim/README.md) | Vim emulation: modes, motions, operators, text objects, registers, visual block, search, Ex commands, marks, macros | [pstankiewicz](https://github.com/pstankiewicz) | `vim/v0.3.0` |
-| **SQL Client** | [`sql_client`](sql_client/README.md) | PostgreSQL, MySQL / MariaDB and SQLite from `.sql` files and consoles: results below the editor (paging, CSV), a connection toolbar, read-only connections, a confirmation before risky statements; needs editor 0.4.0 | [mstaniszczak](https://github.com/mstaniszczak) | `sql_client/v0.1.0` |
+| **SQL Client** | [`sql_client`](sql_client/README.md) | PostgreSQL, MySQL / MariaDB and SQLite from `.sql` files and consoles: a Databases tree, completion of table and column names, results below the editor (paging, CSV), a connection toolbar, read-only connections, a confirmation before risky statements; 0.2.0 needs editor 0.5.0 (0.1.0: 0.4.0) | [mstaniszczak](https://github.com/mstaniszczak) | `sql_client/v0.1.0` |
 
 The formatters run the **project's** tool as an external process (the project interpreter, its
 `.venv`, `PATH`, or `uvx`), so the project's tool version and configuration apply. They
@@ -37,7 +37,8 @@ The **SQL client** is the first plugin with its own Python packages (database dr
 environment the editor creates at install time) and a **backend**: every database call
 runs in a separate process, so a stuck driver never freezes the editor. Its UI is made of
 plugin pages (the results panel below the editor, the connection form) and a toolbar above
-SQL tabs — plugin API 1.2, Untitled 3000 0.4.0.
+SQL tabs — plugin API 1.2, Untitled 3000 0.4.0; version 0.2.0 adds a native Databases tree
+and completion of names (plugin API 1.3, Untitled 3000 0.5.0).
 
 ## Install
 
@@ -88,10 +89,11 @@ git config core.hooksPath .githooks       # once per clone: the commit-msg histo
 basedpyright on Windows and Linux for every push and pull request, and for a pushed plugin
 tag; on a tag its *Plugin tag matches plugin.json* job checks that `<plugin>/vX.Y.Z` is
 the version in `<plugin>/plugin.json` and that the CHANGELOG has the release. Its *SQL
-client with PostgreSQL and MySQL* job runs `tests/sql_client/` against both databases in
-service containers (Linux). Its *Plugins in the editor* job runs `editor_tests/` (the Vim
+client with PostgreSQL, MySQL and MariaDB* job runs `tests/sql_client/` against the three
+servers in service containers (Linux). Its *Plugins in the editor* job runs `editor_tests/` (the Vim
 plugin and the SQL client inside the real editor, wxPython) on Windows from a checkout of
-the editor at its pinned tags (v0.3.0 for plugin API 1.1, v0.4.0 for 1.2). Pull requests
+the editor at its pinned tags (v0.3.0 for plugin API 1.1, v0.4.0 for 1.2) and — until
+editor 0.5.0 is tagged — its `api13` branch (plugin API 1.3, the SQL client 0.2.0). Pull requests
 from first-time contributors run after a maintainer approves them in the Actions tab.
 
 - **Shared code**: the formatter plugins share the package `shared/formatkit/` (tool
@@ -100,7 +102,8 @@ from first-time contributors run after a maintainer approves them in the Actions
   `shared/formatkit/` only, then run `tools/sync_formatkit.py`. A test fails while a copy
   is out of date.
 - **The editor in the tests**: the dev dependencies include the editor itself, from git
-  (`[tool.uv.sources]` in `pyproject.toml`: editor tag v0.4.0, plugin API 1.2; it needs
+  (`[tool.uv.sources]` in `pyproject.toml`: the editor's `api13` branch, plugin API 1.3,
+  until editor 0.5.0 is tagged; it needs
   Python 3.15, so does this environment). The tests
   import `untitled3000.api` and run the editor's own install checks on every plugin
   folder: the manifest validator and the import lint, which allows only the standard
@@ -112,11 +115,12 @@ from first-time contributors run after a maintainer approves them in the Actions
   an editor checkout with its dev environment, so it is not part of `uv run pytest` here
   (see [`vim/README.md`](vim/README.md#tests)).
 - **SQL client tests**: `tests/sql_client/` — the pure parts with plain pytest, the plugin
-  against in-memory fakes of API 1.2 (`tests/sql_client/fakes_sql.py`) and the backend
+  against in-memory fakes of API 1.3 (`tests/sql_client/fakes_sql.py`) and the backend
   against real databases: SQLite always, PostgreSQL / MySQL when
   `U3K_TEST_POSTGRES=postgresql://user:password@host:port/db` /
   `U3K_TEST_MYSQL=mysql://user:password@host:port/db` name a server (otherwise those cases
-  are skipped). On CI the Linux job starts both as service containers. The database
+  are skipped; `U3K_TEST_MARIADB` the same for MariaDB). On CI the Linux job starts all
+  three as service containers. The database
   drivers and sqlparse are dev dependencies, like the formatters' tools.
 - **Tests**: a fake tool (`tests/fake_tool.py`) covers timeouts, errors and the command
   line. The real black and isort (dev dependencies) cover the results and the project

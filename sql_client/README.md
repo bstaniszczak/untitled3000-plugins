@@ -1,12 +1,15 @@
 # SQL Client (`sql_client`)
 
 Run SQL against **PostgreSQL**, **MySQL / MariaDB** and **SQLite** from `.sql` files and SQL
-consoles in [Untitled 3000](https://github.com/mstaniszczak/untitled3000). Results appear in
-a panel below the editor; a toolbar above it picks the connection; risky statements ask
-before they run; passwords stay in the system keychain.
+consoles in [Untitled 3000](https://github.com/mstaniszczak/untitled3000). A **Databases
+tree** shows what each connection holds; table and column names **complete as you type**;
+results appear in a panel below the editor; a toolbar above it picks the connection; risky
+statements ask before they run; passwords stay in the system keychain.
 
-Needs **Untitled 3000 0.4.0** (plugin API 1.2: plugin backends, web views, secrets, preview
-providers, tab toolbars, per-tab state).
+Version 0.2.0 needs **Untitled 3000 0.5.0** (plugin API 1.3: tree views, completion
+providers, the preview layout, settings writes, file dialogs, diagnostics — on top of 1.2's
+plugin backends, web views, secrets, preview providers, tab toolbars and per-tab state). On
+Untitled 3000 0.4.0 use `sql_client/v0.1.0`.
 
 ## Install
 
@@ -294,10 +297,10 @@ editor. The backend starts again with the next statement; every SQL tab reconnec
 `sql_client.running` — true in a tab while its statement runs (the toolbar's Run / Cancel
 use it; your key bindings may too).
 
-## Not in 0.1.0
+## Not in 0.2.0
 
-A query builder, ER diagrams, a transaction manager, editing results in the grid, completion
-of names (see *Hover* above), more databases.
+A query builder, ER diagrams, a transaction manager, editing results in the grid, more
+databases.
 
 ## How it works
 
@@ -313,9 +316,12 @@ of names (see *Hover* above), more databases.
 ## Tests
 
 `tests/sql_client/` in the repository: the pure parts (splitting, the caret, the risk
-table per dialect, error positions, settings merge, JSONC reading, CSV streaming, paging, completion contexts) and
-the backend against SQLite always, against PostgreSQL and MySQL when
-`U3K_TEST_POSTGRES=postgresql://user:password@host:port/db` /
-`U3K_TEST_MYSQL=mysql://user:password@host:port/db` name a server (the CI's *Tests*
-workflow starts both as service containers). `editor_tests/test_sql_client_in_editor.py`
-runs the plugin in the real editor (CI).
+table per dialect, error positions, settings merge, JSONC reading, CSV streaming, paging,
+completion contexts), the plugin against fakes of the editor's API, and the backend — the
+statements and the schema cache — against SQLite always, against PostgreSQL, MySQL and
+MariaDB when `U3K_TEST_POSTGRES=postgresql://user:password@host:port/db` /
+`U3K_TEST_MYSQL=mysql://user:password@host:port/db` / `U3K_TEST_MARIADB=mysql://…` name a
+server (the CI's *Tests* workflow starts all three as service containers).
+`editor_tests/test_sql_client_in_editor.py` runs the plugin in the real editor (CI: the
+editor's `api13` branch until 0.5.0 is tagged) — running, cancel, consoles, the tree
+loading lazily, completion after `alias.`, the Results toggle.
