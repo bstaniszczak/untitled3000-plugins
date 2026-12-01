@@ -452,6 +452,30 @@ def test_hover_shows_the_columns_of_a_table(ctx: SqlContext) -> None:
     assert asyncio.run(hover(view, 2)) is None  # "select" is no table
 
 
+def test_completion_offers_the_columns_of_an_alias(ctx: SqlContext) -> None:
+    (fn, kwargs) = ctx.completions[0]
+    assert kwargs["syntaxes"] == ["sql"] and kwargs["trigger_characters"] == ["."]
+    text = "select i. from items i"
+    view, _ = sql_tab(ctx, text)
+    result = asyncio.run(fn(view, text.index(".") + 1))
+    assert [(c.label, c.kind) for c in result] == [("id", "field"), ("name", "field")]
+    assert result[0].detail == "INTEGER · i"
+    assert result[0].sort_text is not None and result[0].sort_text.startswith("0")
+    tables = asyncio.run(fn(view, text.index("items")))  # "from |items"
+    assert [c.label for c in tables if c.kind == "class"] == ["items"]
+    keywords = asyncio.run(fn(view, 0))
+    assert {c.kind for c in keywords} == {"keyword"}
+
+
+def test_no_completion_without_a_connection(ctx: SqlContext, home: Path) -> None:
+    write_user(home, [LOCAL, {**LOCAL, "name": "other"}])
+    client(ctx).reload_connections()
+    ctx.run_all()
+    view, _ = sql_tab(ctx, "select * from ")
+    fn, _kw = ctx.completions[0]
+    assert fn(view, 14) is None
+
+
 def test_a_closed_tab_closes_its_session(ctx: SqlContext) -> None:
     view, _ = sql_tab(ctx, "select 1")
     ctx.run_cmd("sql.run_statement", view)

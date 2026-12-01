@@ -162,11 +162,40 @@ there is marked); MySQL's `… at line N` marks that line; otherwise the stateme
 line. (Edits made while the statement ran leave the marks out — the positions no longer
 fit.) The next run clears them.
 
+### Completion while typing
+
+The editor's completion list (as you type, or Ctrl+Space) offers names of the tab's
+database:
+
+- after `FROM`, `JOIN`, `INTO`, `UPDATE`, `TABLE` (and a `,` in a `FROM` list): the tables
+  and views of the tab's schema (PostgreSQL: then `public`), and the schemas;
+- `schema.` → its tables and views (and functions where an expression goes);
+- `alias.` → the columns of that table of the statement — `select i.| from items i`
+  works, the `FROM` may come after the caret; `table.` and `schema.table.` too;
+- `INSERT INTO t (` → the columns of `t`;
+- where an expression goes (`SELECT`, `WHERE`, `ON`, `SET`, `ORDER BY` …): the columns of
+  the statement's tables, their aliases, functions (built-in per database and the
+  schema's own) and keywords; at the start of a statement, keywords.
+
+Names that need quotes are inserted quoted (`"Invoices"` on PostgreSQL, `` `my table` `` on
+MySQL). The names come from the [schema cache](#the-schema-cache), so typing never waits for
+the database; nothing is offered inside strings and comments. A connection with a password
+completes names once a tab of it is connected (completion never asks for a password); a
+SQLite file at once.
+
 ### Hover: the columns of a table
 
-With the tab connected, resting the mouse on a table name shows its columns and types.
-(Completion of table and column names needs a completion provider in the editor's plugin API,
-which it does not have yet.)
+Resting the mouse on a table name (`items`, `public.items`) shows its columns and types,
+from the same cache.
+
+### The schema cache
+
+The tree, the completion and the hover read the database's catalog through **one cache per
+connection** in the plugin's backend, with a read-only connection of its own (never a tab's
+session, so a running statement never blocks them). It is filled as needed — a schema's
+objects when first shown or completed, a table's columns when first needed — and read again
+after **SQL: Refresh Databases** and after a statement that creates, drops, alters or
+renames something.
 
 ## Safety
 

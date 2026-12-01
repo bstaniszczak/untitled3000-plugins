@@ -46,6 +46,8 @@ CANCEL_GRACE_S = 5.0
 PLAN_TIMEOUT_S = 30.0
 META_TIMEOUT_S = 20.0
 TEST_TIMEOUT_S = 25.0
+COMPLETE_TIMEOUT_S = 2.0
+COMPLETE_WINDOW = 100_000  # characters around the caret sent for completion in a big file
 
 # the backend's own error codes (backend/server.py)
 AUTH_FAILED = 1001
@@ -199,6 +201,9 @@ class SqlClient:
             ],
         )
         ctx.hover_provider(self.hover, syntaxes=[SYNTAX], timeout=2.0)
+        ctx.completion_provider(
+            self.complete, syntaxes=[SYNTAX], trigger_characters=["."], timeout=COMPLETE_TIMEOUT_S
+        )
         ctx.events.on("settings_changed", self.on_settings_changed)
         ctx.events.on("view_activated", self.on_view_activated)
         ctx.events.on("file_opened", self.on_view_activated)
@@ -1148,6 +1153,48 @@ class SqlClient:
             )
 
         return columns()
+
+    # == completion: names from the schema cache ================================================
+    def complete(self, view: api.View, pos: int) -> Any:
+        """Tables, columns (aliases resolved), schemas, functions and keywords at ``pos`` —
+        worked out by the backend from the statement and its schema cache. Never waits: a
+        coroutine on the editor's loop; the editor drops it when the list closes."""
+        tab = self.tabs.get(view.id)
+        conn = self.find_connection(tab.connection) if tab is not None else None
+        if tab is None or conn is None:
+            return None
+        start, end = 0, view.length()
+        if end > 2 * COMPLETE_WINDOW:  # a big file: the part around the caret
+            start = view.line_region(view.line_of(max(0, pos - COMPLETE_WINDOW))).begin
+            end = view.line_region(view.line_of(min(end, pos + COMPLETE_WINDOW))).end
+        params = {
+            "connection": conn.to_backend(self.project_root()),
+            "schema": tab.schema,
+            "text": view.substr(api.Region(start, end)),
+            "caret": pos - start,
+        }
+        backend = self.shared_backend()
+
+        async def ask() -> list[api.CompletionItem]:
+            out = await backend.request("complete", params, timeout=COMPLETE_TIMEOUT_S - 0.2)
+            items = out.get("items", []) if isinstance(out, dict) else []
+            return [completion_item(i) for i in items if isinstance(i, dict) and i.get("label")]
+
+        return ask()
+
+
+def completion_item(item: dict[str, Any]) -> api.CompletionItem:
+    """The backend's ``{label, kind, sort, detail?, documentation?, insert?}`` as an
+    editor completion item."""
+    kind = str(item.get("kind") or "text")
+    return api.CompletionItem(
+        str(item["label"]),
+        kind if kind in api.COMPLETION_KINDS else "text",  # type: ignore[arg-type]
+        detail=item.get("detail") or None,
+        documentation=item.get("documentation") or None,
+        insert_text=item.get("insert") or None,
+        sort_text=item.get("sort") or None,
+    )
 
 
 def _name_char(ch: str) -> bool:

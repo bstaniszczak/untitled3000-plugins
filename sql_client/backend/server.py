@@ -29,15 +29,17 @@ password not given is taken from a tab's session of the same connection):
   foreign_keys}`` or None.
 * ``catalog_ddl`` ``{connection, password, schema, name, kind, args?}`` → ``{ddl}``.
 * ``catalog_refresh`` ``{connection}`` → ``{refreshed}`` — forget what was read.
-* ``columns`` ``{connection, schema, table}`` → the columns of a table or None — the hover:
-  it never asks for a password (it connects when a tab of the connection is connected, or
-  for SQLite) and waits for the cache only briefly.
+* ``complete`` ``{connection, text, caret, schema}`` → ``{items}`` — never asks for a
+  password and waits for the cache only briefly (what is not known is left out).
+* ``columns`` ``{connection, schema, table}`` → the columns of a table (the hover; the same
+  rules as ``complete``) or None.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
+from . import complete as cp
 from . import statements as st
 from .catalog import (
     LOCK_WAIT_S,
@@ -308,7 +310,7 @@ class Handlers:
         return {"refreshed": True}
 
     def _quick(self, params: dict[str, Any]) -> Catalog | None:
-        """The catalog for the hover with its lock held, or None (it could not
+        """The catalog for completion / hover with its lock held, or None (it could not
         connect without a password prompt, it is busy, connecting failed)."""
         cfg = params.get("connection")
         if not isinstance(cfg, dict):
@@ -320,6 +322,26 @@ class Handlers:
             return self._catalog({"connection": cfg}, COMPLETE_WAIT_S)
         except Exception:
             return None
+
+    def complete(self, params: dict[str, Any]) -> dict[str, Any]:
+        text = str(params.get("text", ""))
+        caret = _int(params, "caret", len(text), 0, len(text))
+        sql, offset = cp.statement_around(text, caret, st.split)
+        ctx = cp.context(sql, offset)
+        cfg = params.get("connection")
+        dialect = str(cfg.get("dialect", "")) if isinstance(cfg, dict) else ""
+        if ctx.kind in ("none", "keyword", "after"):
+            return {"items": cp.candidates(ctx, NO_CATALOG, dialect)}
+        catalog = self._quick(params)
+        if catalog is None:
+            return {"items": cp.candidates(ctx, NO_CATALOG, dialect)}
+        try:
+            look = CatalogLookup(catalog, params.get("schema") or None)
+            return {"items": cp.candidates(ctx, look, dialect)}
+        except CatalogError:
+            return {"items": cp.candidates(ctx, NO_CATALOG, dialect)}
+        finally:
+            catalog.lock.release()
 
     def columns(self, params: dict[str, Any]) -> list[dict[str, Any]] | None:
         """The columns of a table for the hover (``schema.table`` or a plain name)."""
@@ -339,8 +361,30 @@ class Handlers:
             catalog.lock.release()
 
 
+class _NoCatalog:
+    """Nothing known about the database: keywords and built-in functions only."""
+
+    def schemas(self) -> list[str]:
+        return []
+
+    def search(self) -> list[str]:
+        return []
+
+    def objects(self, schema: str) -> dict[str, list[dict[str, Any]]]:
+        return {}
+
+    def find_table(self, name: str, schema: str | None) -> tuple[str, str] | None:
+        return None
+
+    def columns(self, schema: str, table: str) -> list[dict[str, Any]]:
+        return []
+
+
+NO_CATALOG = _NoCatalog()
+
+
 class CatalogLookup:
-    """The schema cache seen by name lookups (its lock held)."""
+    """:class:`complete.Lookup` on a catalog (its lock held)."""
 
     def __init__(self, catalog: Catalog, schema: str | None) -> None:
         self.catalog = catalog
@@ -377,6 +421,7 @@ METHODS = (
     "catalog_table",
     "catalog_ddl",
     "catalog_refresh",
+    "complete",
 )
 
 

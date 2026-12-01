@@ -375,6 +375,7 @@ class SqlContext(FakeContext):
         self.preview_providers: dict[str, FakePreviewProvider] = {}
         self.toolbar: FakeToolbar | None = None
         self.hovers: list[Callable[..., Any]] = []
+        self.completions: list[tuple[Callable[..., Any], dict[str, Any]]] = []
         self.context: dict[tuple[str, int | None], Any] = {}
         self.executed: list[str] = []
 
@@ -404,6 +405,10 @@ class SqlContext(FakeContext):
 
     def hover_provider(self, fn: Any, **kwargs: Any) -> api.Disposable:
         self.hovers.append(fn)
+        return api.Disposable()
+
+    def completion_provider(self, fn: Any, **kwargs: Any) -> api.Disposable:
+        self.completions.append((fn, kwargs))
         return api.Disposable()
 
     def set_context(

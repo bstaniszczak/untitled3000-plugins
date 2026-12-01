@@ -1,7 +1,7 @@
 """The schema cache of the backend against real databases (SQLite always, PostgreSQL and
 MySQL / MariaDB with ``U3K_TEST_POSTGRES`` / ``U3K_TEST_MYSQL``): schemas, a schema's
-objects, a table's columns / indexes / foreign keys, DDL, the hover from the cache, and the
-cache dropped after a DDL statement."""
+objects, a table's columns / indexes / foreign keys, DDL, completion and the hover from the
+cache, and the cache dropped after a DDL statement."""
 
 from __future__ import annotations
 
@@ -139,6 +139,41 @@ def test_ddl(handlers: Handlers, shop: Shop) -> None:
         assert "ix_orders_customer" in ddl("ix_orders_customer", "index")
     if shop.db.dialect == "mysql":
         assert "x * 2" in ddl("double_it", "function")
+
+
+def test_completion_from_the_cache(handlers: Handlers, shop: Shop) -> None:
+    db = shop.db
+    if db.dialect != "sqlite":  # completion connects only once a tab is connected
+        handlers.schemas({"session": "tab", **shop.cfg()})
+
+    def labels(text: str, caret: int | None = None) -> list[str]:
+        out = handlers.complete(
+            {
+                "connection": db.connection(),
+                "text": text,
+                "caret": len(text) if caret is None else caret,
+                "schema": shop.schema,
+            }
+        )
+        return [i["label"] for i in out["items"]]
+
+    assert {"customers", "orders", "big_orders"} <= set(labels("select * from "))
+    assert labels(f"select * from {shop.schema}.")[:3] == ["customers", "orders", "big_orders"]
+    text = "select o. from orders o join customers c on c.id = o.customer_id"
+    assert labels(text, text.index(". ") + 1) == ["id", "customer_id", "total"]
+    assert labels("select * from customers c where c.") == ["id", "name"]
+    assert labels("insert into orders (") == ["id", "customer_id", "total"]
+    assert "SELECT" in labels("sel")
+    assert labels("select 'o.") == []
+
+
+def test_completion_waits_for_a_connected_tab(handlers: Handlers, shop: Shop) -> None:
+    if shop.db.dialect == "sqlite":
+        pytest.skip("SQLite needs no password")
+    out = handlers.complete(
+        {"connection": shop.db.connection(), "text": "select * from ", "caret": 14}
+    )
+    assert out["items"] == []  # no tab connected: no catalog (and no password prompt)
 
 
 def test_hover_columns(handlers: Handlers, shop: Shop) -> None:

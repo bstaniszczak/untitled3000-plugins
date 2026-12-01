@@ -6,6 +6,25 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+Needs Untitled 3000 0.5.0 (plugin API 1.3).
+
+### Added
+
+- **Completion while typing** (plugin API 1.3 completion providers): tables and views after
+  `FROM` / `JOIN` / `INTO` / `UPDATE` / `TABLE`, a schema's objects after `schema.`, the
+  columns of a table after `alias.` (aliases of the statement resolved, also when `FROM`
+  comes after the caret), the columns of `INSERT INTO t (`, columns, functions and
+  keywords per database where an expression goes. Never asks for a password and never
+  waits for the database.
+- A **schema cache** per connection in the backend (its own read-only connection) that feeds
+  the completion and the hover; it is read again after a statement that creates, drops,
+  alters or renames something.
+
+### Changed
+
+- The hover over a table name reads the schema cache: it works for SQLite before anything
+  ran and understands `schema.table`.
+
 ## [0.1.0] - 2026-11-30
 
 The first release. Needs Untitled 3000 0.4.0 (plugin API 1.2).
