@@ -134,6 +134,23 @@ is; for a template, the file it resolves to — or that it was not found.
 In `settings.jsonc` under `"django_map"`, or for one project in `.untitled/project.json`
 (`"settings": {"django_map": {…}}`):
 
+For example a project whose `manage.py` and `.venv` are in `backend/` and whose `manage.py`
+does not set `DJANGO_SETTINGS_MODULE` itself — the file `<project>/.untitled/project.json`:
+
+```jsonc
+{
+  "python": "backend/.venv",               // the project's Python (a venv folder, relative to the project)
+  "settings": {
+    "django_map": {
+      "settings_module": "mysite.settings.dev",  // what DJANGO_SETTINGS_MODULE would be
+      "manage_dir": "backend"                    // optional: found by itself up to two levels down
+    }
+  }
+}
+```
+
+Saving it in the editor re-reads the project (no *Django: Refresh* needed).
+
 | Setting | Default | |
 |---|---|---|
 | `django_map.settings_module` | `""` | the `DJANGO_SETTINGS_MODULE` (e.g. `"mysite.settings.dev"`); empty: from `manage.py`, else the environment |
