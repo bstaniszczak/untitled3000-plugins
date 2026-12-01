@@ -112,7 +112,10 @@ function row(o, depth) {
       onclick: (e) => select(o.path, e.ctrlKey || e.metaKey),
     },
     el("span", { style: { width: `${depth * 12}px`, flex: "0 0 auto" } }),
-    el("span", { class: `name${o.stale ? " stale" : ""}` }, o.name, o.debug ? " (debug)" : ""),
+    el("span", {
+      class: `name${o.stale ? " stale" : ""}`,
+      title: o.local ? "A local of the frame the debugger stopped in" : undefined,
+    }, o.name, o.local ? " (debug: local)" : o.debug ? " (debug)" : ""),
     el("span", { class: "kind" }, (o.kind || "").split(".").at(-1)),
     mode,
     color,

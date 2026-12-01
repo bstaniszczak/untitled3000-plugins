@@ -1,6 +1,8 @@
-// The Variables pane: the script's variables after the last run (name, type, value). CAD
-// objects can be shown (show_object in the console) or inspected (Inspector pane).
-// From the plugin: variables {title, variables: [{name, type, value, cad}]}.
+// The Variables pane: the script's variables after the last run (name, type, value) — or,
+// while the debugger is stopped (CAD: Debug Script), the stopped frame's locals. CAD
+// objects can be shown (show_object in the console; when debugging: selected in 3D, where
+// they are shown already) or inspected (Inspector pane).
+// From the plugin: variables {title, variables: [{name, type, value, cad}], debug}.
 // To the plugin: hello, show {name}, inspect {name}.
 
 import { bridge, el, fill } from "./dom.js";
@@ -69,9 +71,11 @@ function table() {
             v.cad &&
               el("button", {
                 class: "small",
-                title: "show_object() it in the 3D preview",
+                title: data.debug
+                  ? "Select it in the 3D preview (the stopped frame's CAD locals are shown)"
+                  : "show_object() it in the 3D preview",
                 onclick: () => bridge.post({ kind: "show", name: v.name }),
-              }, "show"),
+              }, data.debug ? "select" : "show"),
             v.cad &&
               el("button", {
                 class: "small",

@@ -5,6 +5,7 @@ snapshots, variables, picks and the console at a stop, the end)."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -15,8 +16,8 @@ from untitled3000 import api
 from ocp_cad_preview import main as plugin
 from ocp_cad_preview.scripts import CAD_CONTENT
 
-from .cad_data import error_result
-from .fakes_cad import CadContext, CadView, CadWindow, FakeSurface
+from .cad_data import error_result, obj, sample_model
+from .fakes_cad import PLUGIN_DIR, CadContext, CadView, CadWindow, FakeDebugSession, FakeSurface
 
 SCRIPT = """import cadquery as cq
 from jig import WIDTH
@@ -261,3 +262,227 @@ def test_the_inspector_shows_its_last_frames_again(tmp_path: Path) -> None:
         assert inspector.last("frames")["frames"][0]["label"] == "box"
     finally:
         c.discard()
+
+
+# -- the debugger --------------------------------------------------------------------------------
+def snapshot(seq: int, *, local: tuple[str, ...] = ("moved",)) -> dict[str, Any]:
+    objects = [obj("/Group/plate", None, 6, "#e8b024")]
+    objects += [
+        {**obj(f"/Group/{n}", None, 0, "#e8b024"), "local": True, "debug": True} for n in local
+    ]
+    return {
+        "run": f"debug:{seq}",
+        "status": "ok",
+        "model": sample_model(),
+        "objects": objects,
+        "variables": [
+            {"name": "height", "type": "int", "value": "8", "cad": False},
+            *({"name": n, "type": "cadquery.Workplane", "value": "<>", "cad": True} for n in local),
+        ],
+        "locals": list(local),
+        "skipped": [],
+    }
+
+
+def answer_file(tmp_path: Path, name: str, data: Any) -> str:
+    path = tmp_path / name
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return str(path)
+
+
+def debugging(ctx: CadContext) -> tuple[CadView, FakeSurface, plugin.Tab, FakeDebugSession]:
+    view, surface, tab = shown(ctx)
+    ctx.run_cmd("cad.debug", view)
+    session = ctx.debug.session
+    assert session is not None and tab.debug is not None
+    return view, surface, tab, session
+
+
+def test_debug_starts_the_runner_module(ctx: CadContext) -> None:
+    view, surface, tab, session = debugging(ctx)
+    ((config, extra),) = ctx.debug.started
+    assert config["module"] == "u3k_cad_debug" and config["args"] == [str(view.path)]
+    assert config["cwd"] == str(root_of(ctx)) and config["justMyCode"] is True
+    assert extra["name"] == "CAD: part.py"
+    assert extra["python_path"] == [plugin.debugging.runner_folder(PLUGIN_DIR)]
+    env = json.loads(config["env"]["U3K_CAD_DEBUG"])
+    assert env["settings"]["deviation"] == 0.3 and Path(env["out"]).is_dir()
+    assert surface.last("status")["summary"] == "Debugging part.py…"
+    assert ctx.context[(plugin.RUNNING_KEY, view.id)] is True
+    # while it runs, saves and CAD: Run do not run the script in the backend
+    runs = ctx.fake_backend.runs
+    cad(ctx).on_saved(tab)
+    ctx.run_cmd("cad.run", view)
+    ctx.run_all()
+    assert ctx.fake_backend.runs == runs
+    window = ctx.window
+    assert isinstance(window, CadWindow) and "runs under the debugger" in window.statuses[-1]
+    ctx.run_cmd("cad.debug", view)
+    assert "being debugged already" in window.statuses[-1]
+    # CAD: Cancel ends the session
+    ctx.run_cmd("cad.cancel", view)
+    assert session.stop_calls == 1 and session.state == "ended"
+    ctx.run_all()
+    assert tab.debug is None and not Path(env["out"]).exists()
+    assert ctx.context[(plugin.RUNNING_KEY, view.id)] is None
+
+
+def test_a_stop_shows_the_shapes_and_the_frames_locals(ctx: CadContext, tmp_path: Path) -> None:
+    view, surface, tab, session = debugging(ctx)
+    session.answers["__u3k_cad__.snapshot"] = lambda e: answer_file(
+        tmp_path, "snap.json", snapshot(int(e.rsplit(",", 1)[1].strip(" )")))
+    )
+    session.locals = [
+        api.Variable("special variables", "", None, 3),
+        api.Variable("height", "8", "int"),
+        api.Variable("moved", "<cadquery.Workplane>", "Workplane", 11),
+    ]
+    assert view.path is not None
+    session.stop_at(view.path, 8)
+    ctx.run_all()
+    expression, frame_id, context = session.evaluated[0]
+    assert expression == "__u3k_cad__.snapshot(locals(), 1)"
+    assert (frame_id, context) == (7, "clipboard")
+    status = surface.last("status")
+    assert status["state"] == "paused"
+    assert status["summary"] == "Paused at part.py:9: 1 local shown"
+    model = surface.last("model")
+    assert model["run"] == "debug:1" and model["model"]["id"] == "/Group"
+    objects = ctx.panes["objects"].last("objects")
+    assert [(o["name"], o["debug"]) for o in objects["objects"]] == [
+        ("plate", False),
+        ("moved", True),
+    ]
+    assert objects["title"] == "part.py — debugging at part.py:9"
+    variables = ctx.panes["variables"].last("variables")
+    assert variables["debug"] is True
+    assert [(v["name"], v["cad"]) for v in variables["variables"]] == [
+        ("height", False),
+        ("moved", True),
+    ]
+    # "select" in the Variables pane: the local is shown already, it gets selected
+    ctx.panes["variables"].send({"kind": "show", "name": "moved"})
+    assert surface.last("highlight")["paths"] == ["/Group/moved"]
+    assert tab.state.selected == "/Group/moved"
+    # it goes on, and stops again: the next snapshot
+    session.go_on()
+    assert surface.last("status")["summary"] == "Debugging part.py…"
+    session.stop_at(view.path, 9, "step")
+    ctx.run_all()
+    assert surface.last("model")["run"] == "debug:2"
+
+
+def test_questions_at_a_stop_go_to_the_debugged_program(ctx: CadContext, tmp_path: Path) -> None:
+    view, surface, _tab, session = debugging(ctx)
+    session.answers["__u3k_cad__.snapshot"] = answer_file(tmp_path, "s.json", snapshot(1))
+    pick = {"items": [{"path": "/Group/moved", "kind": "face"}], "hints": [], "index_form": ""}
+    session.answers["__u3k_cad__.call('pick'"] = json.dumps({"result": pick})
+    session.answers["__u3k_cad__.call('inspect'"] = answer_file(
+        tmp_path, "i.json", {"result": {"frames": [{"label": "box"}], "model": None}}
+    )
+    session.answers["__u3k_cad__.call('measure'"] = json.dumps(
+        {"error": {"code": 2002, "message": "picks must be a list"}}
+    )
+    session.answers["height * 2"] = 16
+    assert view.path is not None
+    session.stop_at(view.path, 8)
+    ctx.run_all()
+    surface.send(
+        {"kind": "pick", "path": "/Group/moved", "component": "/Group/moved/faces/faces_0"}
+    )
+    ctx.run_all()
+    expression = session.evaluated[-1][0]
+    assert expression.startswith("__u3k_cad__.call('pick', ")
+    assert '"run": "debug:1"' in expression
+    assert surface.last("pick_info")["info"] == pick
+    assert "pick" not in ctx.fake_backend.methods()
+    ctx.panes["inspector"].send({"kind": "inspect", "variable": "moved"})
+    ctx.run_all()
+    assert session.evaluated[-1][0].endswith(", {**globals(), **locals()})")
+    assert ctx.panes["inspector"].last("frames")["frames"] == [{"label": "box"}]
+    surface.send({"kind": "measure", "tool": "distance", "seq": 1, "picks": [{"path": "/a"}]})
+    ctx.run_all()
+    assert surface.last("measure_result")["error"] == "picks must be a list"
+    # the console evaluates in the stopped frame (like the Debug Console)
+    console = ctx.panes["console"]
+    console.send({"kind": "exec", "source": "height * 2"})
+    ctx.run_all()
+    assert console.last("output")["output"] == "16"
+    assert session.evaluated[-1] == ("height * 2", None, "repl")
+    console.send({"kind": "exec", "source": "nope"})
+    ctx.run_all()
+    assert console.last("output")["error"] is True
+    console.send({"kind": "complete", "id": 5, "source": "he"})
+    assert console.last("completions") == {"kind": "completions", "id": 5, "items": []}
+    # while it runs: no answers
+    session.go_on()
+    surface.send(
+        {"kind": "pick", "path": "/Group/moved", "component": "/Group/moved/faces/faces_0"}
+    )
+    ctx.run_all()
+    assert "the program runs" in surface.last("pick_info")["error"]
+    console.send({"kind": "exec", "source": "height"})
+    assert "wait for it to stop" in console.last("output")["output"]
+
+
+def test_the_end_of_a_session_shows_the_whole_run(ctx: CadContext) -> None:
+    view, surface, tab, session = debugging(ctx)
+    ((config, _extra),) = ctx.debug.started
+    out = Path(json.loads(config["env"]["U3K_CAD_DEBUG"])["out"])
+    final = {
+        **snapshot(0, local=()),
+        "run": "debug:final",
+        "status": "error",
+        "error": {
+            "type": "ValueError",
+            "message": "boom",
+            "frames": [{"file": str(view.path), "line": 5, "name": "<module>", "text": "x"}],
+        },
+    }
+    (out / "final.json").write_text(json.dumps(final), encoding="utf-8")
+    session.end(1)
+    ctx.run_all()
+    assert tab.debug is None and not out.exists()
+    assert tab.state.status == "error" and surface.last("model")["run"] == "debug:final"
+    status = surface.last("status")
+    assert status["state"] == "error" and status["summary"] == "ValueError: boom"
+    (diag,) = ctx.collections["cad"].items[str(view.path)]
+    assert diag.line == 4
+    assert "Debug session ended (exit code 1)" in lines(tab)
+    # normal runs again
+    ctx.run_cmd("cad.run", view)
+    ctx.run_all()
+    assert tab.state.status == "ok" and ctx.collections["cad"].items == {}
+
+
+def test_a_snapshot_that_fails_still_shows_the_variables(ctx: CadContext) -> None:
+    view, surface, _tab, session = debugging(ctx)
+    session.answers["__u3k_cad__.snapshot"] = api.DebugError("name '__u3k_cad__' is not defined")
+    session.locals = [api.Variable("n", "3", "int")]
+    assert view.path is not None
+    session.stop_at(view.path, 2)
+    ctx.run_all()
+    assert "no shapes (name '__u3k_cad__' is not defined)" in surface.last("status")["summary"]
+    assert [v["name"] for v in ctx.panes["variables"].last("variables")["variables"]] == ["n"]
+
+
+def test_debug_needs_a_saved_cad_script_and_reports_start_failures(ctx: CadContext) -> None:
+    window = ctx.window
+    assert isinstance(window, CadWindow)
+    untitled = CadView(SCRIPT, syntax="python")
+    window.add(untitled)
+    ctx.run_cmd("cad.debug", untitled)
+    assert "save the script first" in window.statuses[-1]
+    plain = root_of(ctx) / "plain.py"
+    plain.write_text("print(1)\n", encoding="utf-8")
+    ctx.run_cmd("cad.debug", window.add(CadView("print(1)\n", path=plain, syntax="python")))
+    assert "not a CadQuery" in window.statuses[-1]
+    assert ctx.debug.started == []
+    view, _surface, tab = shown(ctx)
+    ctx.debug.fail = api.DebugError("a session is running in this window: stop it first")
+    ctx.run_cmd("cad.debug", view)
+    ctx.run_all()
+    assert tab.debug is None
+    assert window.errors[-1] == (
+        "CAD: the debugger did not start — a session is running in this window: stop it first"
+    )

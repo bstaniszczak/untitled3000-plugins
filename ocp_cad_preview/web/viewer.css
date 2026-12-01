@@ -108,6 +108,10 @@ body {
   background: var(--u3k-success, #3a9d5d);
 }
 
+.dot.paused {
+  background: var(--u3k-warning, #d4a017);
+}
+
 .dot.error,
 .dot.cancelled {
   background: var(--u3k-error, #e05252);

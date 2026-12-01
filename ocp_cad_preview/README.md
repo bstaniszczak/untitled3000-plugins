@@ -24,7 +24,8 @@ the editor and the script runs. Then it runs again **every time you save** the f
 script or a module of your project that the script imported (*autoreload*, like CQ-editor's
 "watch imported modules": `ocp_cad_preview.autoreload`, `ocp_cad_preview.watch_imports`). In
 the script call `show_object(obj, name=…)` (CQ-editor style) or `show(…)` (ocp_vscode
-style); `debug(…)`, `log(…)` and `rand_color()` are there too.
+style); `debug(…)`, `log(…)` and `rand_color()` are there too. **CAD: Debug Script** runs it
+under the editor's debugger ([below](#debugging-a-script)).
 
 - The 3D preview is there only for Python files that import `cadquery` or `build123d`: on
   other Python files *View: Toggle Preview* says there is no preview.
@@ -92,10 +93,11 @@ up when it is shown.
   plane) or a build123d ShapeList / builder. A click on a step or an object highlights it in
   3D.
 - **CAD Variables** — the script's variables after the last run (name, type, value); CAD
-  objects can be **shown** (`show_object` in the console) or **inspected**.
+  objects can be **shown** (`show_object` in the console) or **inspected**. While the
+  debugger is stopped: the stopped frame's locals (CAD ones **select** their object in 3D).
 - **CAD Console** — Python in the namespace of the last run (blocks continue with `...`),
   Up / Down for the history (kept), Tab completes; `show_object(…)` from here updates the
-  preview.
+  preview. While the debugger is stopped it evaluates in the stopped frame.
 - **CAD Log** — the script's output (`print`, `log()`, warnings, stderr) and the plugin's own
   messages, filtered by level, **Clear**; the **Problems** tab: the last run's error with its
   frames.
@@ -110,6 +112,35 @@ without a suffix gets the type's). It opens next to the script — later in the 
 with the format, you used last in the project. STL is written binary
 (`ocp_cad_preview.export_stl_binary`: `false` for text STL); `.glb` is binary glTF, `.gltf`
 the text form. **CAD: Save Screenshot…** saves a PNG of the view, of any size, the same way.
+
+## Debugging a script
+
+**CAD: Debug Script** (also in the *CAD* menu) runs the tab's script — as saved — under the
+editor's **debugger** with the project's Python (the editor brings debugpy; nothing is
+installed into the project). Set breakpoints in the gutter as usual; stepping, the call
+stack, the Debug Console and *Debug: Stop* are the editor's own Debug UI. At **every stop**:
+
+- the 3D preview shows what the script showed so far (`show_object`, `show`, `debug`)
+  **plus the CAD objects among the stopped frame's local variables** — tessellated inside
+  the debugged program, marked *debug: local* in CAD Objects (at most 50 of them; a frame
+  whose objects would make a model over 64 MB shows the shown ones only);
+- **CAD Variables** lists the frame's locals (from the debugger); the CAD ones **select**
+  their object in 3D or open in the **Inspector**;
+- picks, selector hints, measurements and export work on what the stop shows, and **CAD
+  Console** evaluates in the stopped frame.
+
+When the session ends (the script finished, failed, or *Debug: Stop* / **CAD: Cancel**), the
+objects the whole run showed stay on screen; an error is a problem as after a normal run.
+While a script is debugged, saving it does not run it in the backend.
+
+Where it works: **local** projects (a Windows / macOS / Linux venv). A project **inside WSL**
+cannot be debugged in place (the editor has no WSL debug transport). In a **Docker**
+container the editor attaches to debugpy inside the container; the plugin's runner module
+(`backend/_debug/u3k_cad_debug.py` and the `backend` folder of the installed plugin) has to
+be mounted into the container and put on its `PYTHONPATH` in the compose file, and the
+debug configuration started by hand (`"module": "u3k_cad_debug", "args": ["<script>"]`) —
+*CAD: Debug Script* itself starts local sessions only. Without a shared folder the stops
+still show the shapes (the answers come back through the debugger).
 
 ## The project's environment
 
@@ -187,7 +218,8 @@ height. A combination the library cannot write fails with its message.
 | Command | Id | Key |
 |---|---|---|
 | CAD: Run | `cad.run` | Ctrl+Alt+R (Python tabs) |
-| CAD: Cancel | `cad.cancel` | Ctrl+Alt+K (while a script runs) |
+| CAD: Debug Script | `cad.debug` | |
+| CAD: Cancel | `cad.cancel` | Ctrl+Alt+K (while a script runs or is debugged) |
 | CAD: Show 3D Preview | `cad.show_preview` | |
 | CAD: Export… | `cad.export` | |
 | CAD: Save Screenshot… | `cad.screenshot` | |

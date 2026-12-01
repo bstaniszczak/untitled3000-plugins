@@ -21,6 +21,15 @@ pane) selects an object (its ``show_object`` line), a double click in 3D identif
 edge (info + verified selector hints), the Select tool collects several, the measure tools
 show the mesh value at once and the backend's exact one when it arrives.
 
+API 1.3: the preview applies only to Python files that import cadquery / build123d (a
+content condition); run errors are diagnostics (``ctx.diagnostics("cad")``: squiggle,
+Problems, F8) with the backend's paths mapped (``Backend.local_path``); the script runs
+again when it or a project module it imported changes on disk (``ctx.watch``); *CAD: Debug
+Script* runs it under the editor's debugger and shows, at every stop, what it showed so far
+plus the stopped frame's CAD locals (``debugging.py``, ``backend/debughost.py``); exports and
+screenshots use the system's save dialog, screenshots come as blobs; the panes get data only
+while they are visible.
+
 The message protocol between this module and the pages is described in
 ``ocp_cad_preview/README.md`` (section *Development*).
 """
@@ -29,6 +38,8 @@ from __future__ import annotations
 
 import contextlib
 import itertools
+import shutil
+import tempfile
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -43,6 +54,8 @@ from untitled3000.api.backend import (
     START_FAILED,
 )
 
+from . import debugging
+from .debugging import DebugCallError
 from .exports import (
     FORMATS,
     PNG_FILTERS,
@@ -147,11 +160,24 @@ class Tab:
     watch: api.Disposable | None = None  # ctx.watch of the script + imports (autoreload)
     watched: tuple[str, ...] = ()
     problems: list[api.View | str] = field(default_factory=list)  # where diagnostics are
+    debug: DebugRun | None = None  # CAD: Debug Script, while its session lives
 
     @property
     def title(self) -> str:
         path = self.view.path if self.view.is_alive else None
         return path.name if path is not None else "untitled"
+
+
+@dataclass
+class DebugRun:
+    """A debug session of a tab's script (*CAD: Debug Script*)."""
+
+    session: api.DebugSession
+    out: str | None  # the folder the debuggee writes its answers to
+    seq: int = 0  # the stops so far
+    place: str = ""  # where it stopped last ("part.py:12")
+    cad: list[str] = field(default_factory=list)  # the last snapshot's CAD variables
+    rows: list[dict[str, Any]] = field(default_factory=list)  # the last stop's variables
 
 
 class ViewerPage(api.PreviewSession):
@@ -221,6 +247,7 @@ class CadPreview:
         ctx = self.ctx
         commands: dict[str, Callable[..., None]] = {
             "cad.run": self.cmd_run,
+            "cad.debug": self.cmd_debug,
             "cad.cancel": self.cmd_cancel,
             "cad.show_preview": self.cmd_show_preview,
             "cad.export": self.cmd_export,
@@ -378,10 +405,15 @@ class CadPreview:
         tab = self.current
         state = tab.state if tab is not None else RunState()
         title = tab.title if tab is not None else ""
+        if tab is not None and tab.debug is not None:
+            title = f"{title} — debugging" + (f" at {tab.debug.place}" if tab.debug.place else "")
         if pane == "objects":
             self.post_pane(pane, state.objects_message(title))
         elif pane == "variables":
-            self.post_pane(pane, state.variables_message(title))
+            self.post_pane(
+                pane,
+                {**state.variables_message(title), "debug": tab is not None and bool(tab.debug)},
+            )
         elif pane == "log":
             self.post_pane(
                 pane, {"kind": "log", "title": title, "reset": True, "lines": list(state.log)}
@@ -478,6 +510,9 @@ class CadPreview:
         if view is None:
             return
         tab = self.tab(view)
+        if tab.debug is not None:
+            self.status("CAD: the script runs under the debugger (Debug: Stop first)")
+            return
         self.run(tab, force=True)
         if (tab.page is None or not tab.page.showing) and not tab.not_cad:
             self.show_preview(view)
@@ -500,7 +535,7 @@ class CadPreview:
             self.ctx.commands.execute("view.toggle_preview_layout")
 
     def on_saved(self, tab: Tab) -> None:
-        if self.settings().run_on_save:
+        if self.settings().run_on_save and tab.debug is None:
             self.run(tab)
 
     def on_text_changed(self, tab: Tab) -> None:
@@ -512,7 +547,7 @@ class CadPreview:
         """Run the tab's script (``text``: instead of the tab's — the file as another program
         wrote it)."""
         view = tab.view
-        if not view.is_alive:
+        if not view.is_alive or tab.debug is not None:
             return
         text = view.text() if text is None else text
         library = detect_library(text)
@@ -754,6 +789,8 @@ class CadPreview:
         view = tab.view
         if not self.settings().autoreload or tab.page is None or not view.is_alive:
             return
+        if tab.debug is not None:
+            return
         script = str(view.path) if view.path is not None else ""
         changed = [e for e in events if e.kind != "deleted"]
         if not changed:
@@ -787,9 +824,13 @@ class CadPreview:
     # -- cancel -----------------------------------------------------------------------------------
     def cmd_cancel(self, c: api.CommandContext) -> None:
         """Stop the running script: its request is cancelled and the CAD backend restarted
-        (the warm state of the project's runs is lost; the next run starts fresh)."""
+        (the warm state of the project's runs is lost; the next run starts fresh) — or, under
+        the debugger, the debug session ends."""
         tab = self.tab_of(c)
         if tab is None:
+            return
+        if tab.debug is not None:
+            tab.debug.session.stop()
             return
         if not tab.running:
             self.status("CAD: no script is running in this tab")
@@ -802,6 +843,229 @@ class CadPreview:
         self.post_page(tab, tab.state.page_status("Cancelled"))
         self.restart_backend(tab)
         self.refresh_panes(tab)
+
+    # == the debugger (CAD: Debug Script) ========================================================
+    def cmd_debug(self, c: api.CommandContext) -> None:
+        """Run the script under the editor's debugger: at every stop the 3D preview shows
+        what it showed so far and the stopped frame's CAD objects, the Variables pane the
+        frame's locals; the editor's Debug UI does the stepping and the breakpoints."""
+        view = self.view_of(c)
+        if view is None:
+            return
+        tab = self.tab(view)
+        if tab.debug is not None:
+            self.status("CAD: this script is being debugged already")
+            return
+        if view.path is None:
+            self.status("CAD: save the script first (the debugger runs the file)")
+            return
+        if detect_library(view.text()) is None:
+            self.status("CAD: not a CadQuery / build123d script (no import of either)")
+            return
+        script = view.path
+        root = self.project_root(view)
+        try:
+            out: str | None = tempfile.mkdtemp(prefix="u3k-cad-debug-")
+        except OSError:
+            out = None
+        config = debugging.launch_config(
+            script,
+            root,
+            self.ctx.path,
+            settings=self.settings().run_settings(),
+            out=out,
+        )
+        try:
+            pending = self.ctx.debug.start(
+                config,
+                name=config["name"],
+                python_path=[debugging.runner_folder(self.ctx.path)],
+            )
+        except (TypeError, ValueError, RuntimeError) as e:
+            self.debug_failed(tab, e, out)
+            return
+        self.log(tab, "info", f"Debug {tab.title}")
+        self.status(f"CAD: debugging {tab.title}…")
+        if tab.page is None or not tab.page.showing:
+            self.show_preview(view)
+        pending.then(
+            lambda session: self.debug_started(tab, session, out),
+            on_error=lambda e: self.debug_failed(tab, e, out),
+        )
+
+    def debug_failed(self, tab: Tab, e: BaseException, out: str | None) -> None:
+        text = f"CAD: the debugger did not start — {e}"
+        self.log(tab, "error", text.removeprefix("CAD: "))
+        window = self.ctx.window
+        if window is not None:
+            window.show_error(text)
+        _remove_folder(self.ctx, out)
+
+    def debug_started(self, tab: Tab, session: api.DebugSession, out: str | None) -> None:
+        run = DebugRun(session, out)
+        tab.debug = run
+        tab.token += 1  # a normal run still on its way is not shown
+        tab.running, tab.rerun = False, False
+        self.focus_tab(tab)
+        if tab.view.is_alive:
+            self.ctx.set_context(RUNNING_KEY, True, view=tab.view)
+        tab.state.status = "running"
+        self.post_page(tab, tab.state.page_status(f"Debugging {tab.title}…"))
+        session.on_stopped(lambda stop: self.debug_stopped(tab, run, stop))
+        session.on_continued(lambda: self.debug_continued(tab, run))
+        session.on_ended(lambda: self.debug_ended(tab, run))
+
+    def debug_continued(self, tab: Tab, run: DebugRun) -> None:
+        if tab.debug is run:
+            tab.state.status = "running"
+            self.post_page(tab, tab.state.page_status(f"Debugging {tab.title}…"))
+
+    def debug_stopped(self, tab: Tab, run: DebugRun, stop: api.StoppedEvent) -> None:
+        """A stop: the frame's variables (the debugger's) at once, then the snapshot (the
+        shown objects + the frame's CAD locals, tessellated in the debuggee)."""
+        if tab.debug is not run:
+            return
+        run.seq += 1
+        seq = run.seq
+        run.place = debugging.stop_place(stop)
+        where = f" at {run.place}" if run.place else ""
+        tab.state.status = "paused"
+        self.post_page(tab, tab.state.page_status(f"Paused{where} — reading the shapes…"))
+        session = run.session
+
+        def got_variables(variables: list[Any]) -> None:
+            if tab.debug is run and run.seq == seq:
+                run.rows = debugging.variable_rows(variables, run.cad)
+                tab.state.variables = run.rows
+                if tab is self.current:
+                    self.snapshot("variables")
+
+        self.ctx.run_async(
+            debugging.frame_variables(session, stop.frame_id),
+            on_done=got_variables,
+            on_error=lambda e: self.log(tab, "warning", f"Debug: no variables ({e})"),
+        )
+
+        def got_snapshot(snap: Any) -> None:
+            if tab.debug is not run or run.seq != seq:
+                return
+            first = tab.state.runs == 0
+            settings = self.settings()
+            tab.state.apply_snapshot(snap, preserve=settings.preserve_properties)
+            run.cad = debugging.cad_names(snap)
+            for row in run.rows:
+                row["cad"] = row["name"] in run.cad
+            tab.state.variables = run.rows
+            local = list(snap.get("locals") or []) if isinstance(snap, dict) else []
+            summary = f"Paused{where}: " + (
+                f"{len(local)} local{'s' if len(local) != 1 else ''} shown"
+                if local
+                else "no CAD locals here"
+            )
+            skipped = snap.get("skipped") if isinstance(snap, dict) else None
+            if skipped:
+                self.log(tab, "warning", f"Debug: not shown (too many / too large): {skipped}")
+            self.post_page(tab, tab.state.page_status(summary))
+            self.post_page(
+                tab,
+                tab.state.page_model(
+                    fit=first or settings.fit_automatically, edge_color=settings.edge_color
+                ),
+            )
+            self.refresh_panes(tab)
+
+        def no_snapshot(e: BaseException) -> None:
+            if tab.debug is run and run.seq == seq:
+                text = f"Paused{where}: no shapes ({self.describe_error(e)})"
+                self.log(tab, "warning", text)
+                self.post_page(tab, tab.state.page_status(text))
+
+        self.ctx.run_async(
+            debugging.evaluate_answer(
+                session.evaluate(
+                    debugging.snapshot_expression(seq),
+                    frame_id=stop.frame_id,
+                    context="clipboard",
+                ),
+                debugging.SNAPSHOT_TIMEOUT_S,
+            ),
+            on_done=got_snapshot,
+            on_error=no_snapshot,
+        )
+
+    def debug_ended(self, tab: Tab, run: DebugRun) -> None:
+        """The session ended: what the whole run showed (``final.json``) stays on screen."""
+        if tab.debug is not run:
+            return
+        tab.debug = None
+        if tab.view.is_alive:
+            self.ctx.set_context(RUNNING_KEY, None, view=tab.view)
+        code = run.session.exit_code
+        text = f"Debug session ended (exit code {code})" if code is not None else "Debug ended"
+        out = run.out
+
+        def read() -> Any:
+            final = Path(out) / debugging.FINAL if out else None
+            if final is None or not final.is_file():
+                return None
+            return debugging.load_answer(str(final))
+
+        def got(snap: Any) -> None:
+            _remove_folder(self.ctx, out)
+            if tab.debug is not None:
+                return  # a new session started meanwhile
+            if isinstance(snap, dict):
+                settings = self.settings()
+                tab.state.apply_snapshot(snap, preserve=settings.preserve_properties, final=True)
+                tab.run_file = str(tab.view.path) if tab.view.path is not None else ""
+                self.set_problems(tab)
+                self.post_page(tab, tab.state.page_model(fit=False, edge_color=settings.edge_color))
+            elif tab.state.status in ("running", "paused"):
+                tab.state.status = "ok"
+            summary = error_summary(tab.state.error) if tab.state.error else text
+            self.log(tab, "info", text)
+            self.status(f"CAD: {text}")
+            self.post_page(tab, tab.state.page_status(summary))
+            self.refresh_panes(tab)
+
+        self.ctx.run_async(read, on_done=got, on_error=lambda _e: got(None))
+
+    def query(
+        self,
+        tab: Tab,
+        method: str,
+        params: dict[str, Any],
+        on_done: Callable[[Any], None],
+        on_error: Callable[[BaseException], None] | None = None,
+        *,
+        timeout: float | None = REQUEST_TIMEOUT_S,
+    ) -> None:
+        """A question about the shown objects (``pick``, ``measure``, ``inspect``,
+        ``export``): to the backend — or, while the debugger is stopped on a snapshot, to the
+        debugged program (the same handlers, ``backend/debughost.py``)."""
+        run = tab.debug
+        if run is None or not str(tab.state.run or "").startswith("debug:"):
+            self.request(tab, method, params, on_done, on_error, timeout=timeout)
+            return
+
+        def failed(e: BaseException) -> None:
+            if on_error is not None:
+                on_error(e)
+            else:
+                self.log(tab, "error", f"{method}: {self.describe_error(e)}")
+
+        if run.session.state != "stopped":
+            failed(DebugCallError(0, "the program runs: wait for it to stop"))
+            return
+        expression = debugging.call_expression(method, params, scope=method == "inspect")
+        self.ctx.run_async(
+            debugging.evaluate_call(
+                run.session.evaluate(expression, context="clipboard"),
+                timeout or debugging.CALL_TIMEOUT_S,
+            ),
+            on_done=on_done,
+            on_error=failed,
+        )
 
     # == the 3D page ============================================================================
     def viewer_message(self, tab: Tab, msg: dict[str, Any]) -> None:
@@ -884,7 +1148,7 @@ class CadPreview:
                 tab, {"kind": "pick_info", "picks": picks, "error": self.describe_error(e)}
             )
 
-        self.request(tab, "pick", {"run": run, "picks": picks}, done, failed)
+        self.query(tab, "pick", {"run": run, "picks": picks}, done, failed)
 
     def on_measure(self, tab: Tab, msg: dict[str, Any]) -> None:
         picks = _picks(msg.get("picks"))
@@ -905,7 +1169,7 @@ class CadPreview:
         def failed(e: BaseException) -> None:
             self.post_page(tab, {**base, "error": self.describe_error(e)})
 
-        self.request(tab, "measure", {"run": run, "picks": picks}, done, failed)
+        self.query(tab, "measure", {"run": run, "picks": picks}, done, failed)
 
     def insert_code(self, tab: Tab, code: str) -> None:
         view = tab.view
@@ -1061,7 +1325,9 @@ class CadPreview:
             options = {"binary": self.settings().export_stl_binary} if fmt == "stl" else {}
             self.log(tab, "info", f"Exporting {summarize_names(names)} to {file}…")
             backend = tab.backend
-            remote = backend.remote_path(file) if backend is not None else None
+            remote = (
+                backend.remote_path(file) if backend is not None and tab.debug is None else None
+            )
 
             def done(out: Any) -> None:
                 self.log(tab, "info", f"Exported to {file}")
@@ -1071,7 +1337,7 @@ class CadPreview:
                 self.log(tab, "error", f"Export failed: {self.describe_error(e)}")
                 self.status(f"CAD: export failed — {self.describe_error(e)}")
 
-            self.request(
+            self.query(
                 tab,
                 "export",
                 {
@@ -1164,7 +1430,18 @@ class CadPreview:
         name = msg.get("name")
         if not isinstance(name, str) or not name.isidentifier():
             return
-        if msg.get("kind") == "show":
+        if msg.get("kind") == "show" and tab.debug is not None:
+            # stopped in the debugger: the frame's CAD locals are shown already
+            found = next(
+                (o for o in tab.state.objects if o.get("name") == name and not o.get("parent")),
+                None,
+            )
+            if found is None:
+                self.status(f"CAD: {name} is not shown at this stop")
+                return
+            self.select_object(tab, str(found["path"]), jump=False)
+            self.post_page(tab, {"kind": "highlight", "paths": [str(found["path"])]})
+        elif msg.get("kind") == "show":
             self.console(tab, f"show_object({name}, name={name!r})", echo=True)
         elif msg.get("kind") == "inspect":
             self.inspect(tab, name)
@@ -1177,6 +1454,9 @@ class CadPreview:
             self.complete(tab, msg)
 
     def console(self, tab: Tab, source: str, *, echo: bool = False) -> None:
+        if tab.debug is not None:
+            self.debug_console(tab, tab.debug, source)
+            return
         if tab.state.run is None:
             self.post_pane(
                 "console",
@@ -1218,11 +1498,42 @@ class CadPreview:
 
         self.request(tab, "console", {"source": source}, done, failed, timeout=CONSOLE_TIMEOUT_S)
 
+    def debug_console(self, tab: Tab, run: DebugRun, source: str) -> None:
+        """The console while debugging: evaluated in the stopped frame (like the Debug
+        Console)."""
+
+        def output(text: str, *, error: bool = False) -> None:
+            self.post_pane(
+                "console", {"kind": "output", "source": source, "output": text, "error": error}
+            )
+
+        if run.session.state != "stopped":
+            output(
+                "The program runs: wait for it to stop (a breakpoint, Debug: Pause).", error=True
+            )
+            return
+        if not source.strip():
+            output("")
+            return
+
+        def done(result: Any) -> None:
+            value = str(getattr(result, "value", "") or "")
+            output("" if value == "None" else value)
+
+        self.ctx.run_async(
+            debugging.evaluate_value(run.session.evaluate(source, context="repl")),
+            on_done=done,
+            on_error=lambda e: output(str(e) or type(e).__name__, error=True),
+        )
+
     def complete(self, tab: Tab, msg: dict[str, Any]) -> None:
         source = str(msg.get("source", ""))
         cursor = msg.get("cursor")
         cursor = cursor if isinstance(cursor, int) else len(source)
         rid = msg.get("id")
+        if tab.debug is not None:  # the backend's names are not the stopped frame's
+            self.post_pane("console", {"kind": "completions", "id": rid, "items": []})
+            return
 
         def done(out: Any) -> None:
             items = out.get("items") if isinstance(out, dict) else None
@@ -1304,7 +1615,7 @@ class CadPreview:
         def failed(e: BaseException) -> None:
             frames(frames=[], error=self.describe_error(e))
 
-        self.request(tab, "inspect", {"run": tab.state.run, "variable": variable}, done, failed)
+        self.query(tab, "inspect", {"run": tab.state.run, "variable": variable}, done, failed)
 
     # -- Log --------------------------------------------------------------------------------------
     def on_log_message(self, tab: Tab, msg: dict[str, Any]) -> None:
@@ -1414,6 +1725,12 @@ def _duration(ms: Any, started: float) -> str:
 async def _quiet(coro: Any) -> None:
     with contextlib.suppress(Exception):
         await coro
+
+
+def _remove_folder(ctx: api.PluginContext, folder: str | None) -> None:
+    """Remove a debug session's answer folder (off the GUI thread)."""
+    if folder:
+        ctx.run_async(lambda: shutil.rmtree(folder, ignore_errors=True))
 
 
 PLUGIN: CadPreview | None = None

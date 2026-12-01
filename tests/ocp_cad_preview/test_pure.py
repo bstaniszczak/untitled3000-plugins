@@ -3,12 +3,13 @@ the per-tab run state (no editor API)."""
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
 import pytest
 
-from ocp_cad_preview import exports, scripts
+from ocp_cad_preview import debugging, exports, scripts
 from ocp_cad_preview.model import RunState, clean_style, merge
 from ocp_cad_preview.settings import Settings
 
@@ -221,6 +222,60 @@ def test_screenshot_blobs_and_write(tmp_path: Path) -> None:
         exports.check_png(b"GIF89a")
     out = exports.write_file(tmp_path / "a" / "b.png", png)
     assert out.read_bytes() == png
+
+
+# -- debugging -------------------------------------------------------------------------------
+def test_the_debug_configuration(tmp_path: Path) -> None:
+    script = tmp_path / "part.py"
+    plugin_dir = tmp_path / "plugins" / "ocp_cad_preview"
+    config = debugging.launch_config(
+        script, tmp_path, plugin_dir, settings={"deviation": 0.1}, out="C:/tmp/x"
+    )
+    assert config["module"] == "u3k_cad_debug" and config["args"] == [str(script)]
+    assert config["cwd"] == str(tmp_path) and config["name"] == "CAD: part.py"
+    assert config["rules"] == [{"path": str(plugin_dir / "backend"), "include": False}]
+    env = json.loads(config["env"]["U3K_CAD_DEBUG"])
+    assert env == {"settings": {"deviation": 0.1}, "out": "C:/tmp/x", "root": str(tmp_path)}
+    assert debugging.runner_folder(plugin_dir) == plugin_dir / "backend" / "_debug"
+    assert (debugging.runner_folder(Path(exports.__file__).parent) / "u3k_cad_debug.py").is_file()
+
+
+def test_debug_expressions_and_answers(tmp_path: Path) -> None:
+    assert debugging.snapshot_expression(3) == "__u3k_cad__.snapshot(locals(), 3)"
+    expr = debugging.call_expression("pick", {"run": "debug:3", "x": "it's"})
+    assert expr == """__u3k_cad__.call('pick', '{"run": "debug:3", "x": "it\\'s"}')"""
+    assert eval(expr.removeprefix("__u3k_cad__.call"))[1] == '{"run": "debug:3", "x": "it\'s"}'
+    assert debugging.call_expression("inspect", {}, scope=True).endswith(
+        ", {**globals(), **locals()})"
+    )
+    # debugpy shows a str as its repr
+    path = tmp_path / "snapshot-1.json"
+    path.write_text('{"run": "debug:1"}', encoding="utf-8")
+    assert debugging.answer_text(repr(str(path))) == str(path)
+    assert debugging.load_answer(debugging.answer_text(repr(str(path)))) == {"run": "debug:1"}
+    assert debugging.load_answer(' {"inline": true}') == {"inline": True}
+    assert debugging.answer_text("not a literal(") == "not a literal("
+    assert debugging.answer_text("42") == "42"
+
+
+def test_debug_variable_rows_and_places(tmp_path: Path) -> None:
+    api = pytest.importorskip("untitled3000.api")  # not in the CAD backend jobs' Python
+    variables = [
+        api.Variable("special variables", "", None, 5),
+        api.Variable("__name__", "'__main__'", "str"),
+        api.Variable("plate", "<cadquery.Workplane>", "Workplane", 9),
+        api.Variable("n", "3", "int"),
+    ]
+    rows = debugging.variable_rows(variables, ["plate"])
+    assert rows == [
+        {"name": "plate", "type": "Workplane", "value": "<cadquery.Workplane>", "cad": True},
+        {"name": "n", "type": "int", "value": "3", "cad": False},
+    ]
+    snap = {"variables": [{"name": "plate", "cad": True}, {"name": "n", "cad": False}, 3]}
+    assert debugging.cad_names(snap) == ["plate"] and debugging.cad_names(None) == []
+    frame = api.StackFrame(7, "<module>", tmp_path / "part.py", 11)
+    assert debugging.stop_place(api.StoppedEvent("breakpoint", 1, 7, [frame])) == "part.py:12"
+    assert debugging.stop_place(api.StoppedEvent("pause", 1, None, [])) == ""
 
 
 # -- the run state ---------------------------------------------------------------------------

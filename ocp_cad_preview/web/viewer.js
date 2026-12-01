@@ -2,7 +2,7 @@
 //   config {config}            the viewer settings (mode, ortho, control, grid, axes, …)
 //   model {run, model, styles, override, removed, edge_colors, fit}   a run's objects
 //   styles {styles, override, removed}                   the user's display choices
-//   status {state, summary, has_model}                   running / ok / error / cancelled
+//   status {state, summary, has_model}     running / ok / paused (debugger) / error / cancelled
 //   not_cad {on, message}      a Python tab that is no CAD script
 //   action {action}            fit, iso, top …, toggle_ortho, toggle_grid, tool_select …
 //   highlight {paths}          mark objects / components (backend paths), [] clears
@@ -302,7 +302,7 @@ async function onMessage(msg) {
       if (state === "error" || state === "cancelled") {
         notice(state === "error" ? "The script failed" : "Stopped", msg.summary,
           { error: state === "error", overlay: !!msg.has_model });
-      } else if (state === "ok" || state === "running") {
+      } else if (state === "ok" || state === "running" || state === "paused") {
         if (!$("notice").classList.contains("not-cad")) notice(null);
       }
       break;
