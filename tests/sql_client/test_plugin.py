@@ -15,10 +15,16 @@ import pytest
 from untitled3000 import api
 
 from sql_client import connections as cx
-from sql_client import jsonc
 from sql_client import main as plugin
 
-from .fakes_sql import FakeSurface, SqlContext, SqlView, SqlWindow
+from .fakes_sql import (
+    FakeSurface,
+    SqlContext,
+    SqlView,
+    SqlWindow,
+    project_settings_path,
+    user_settings_path,
+)
 
 
 @pytest.fixture
@@ -48,7 +54,7 @@ def rows_in(dbfile: Path) -> tuple[int]:
 
 
 def write_user(home: Path, connections: list[dict[str, Any]]) -> Path:
-    f = cx.user_settings_file({"U3K_HOME": str(home)})
+    f = home / "config" / "settings.jsonc"
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(json.dumps({"sql_client": {"connections": connections}}), encoding="utf-8")
     return f
@@ -318,7 +324,7 @@ def test_default_connection_setting(home: Path, dbfile: Path) -> None:
 def test_project_connections_win_by_name(home: Path, dbfile: Path) -> None:
     write_user(home, [{**LOCAL, "read_only": True}, {**LOCAL, "name": "user_only"}])
     root = dbfile.parent.parent
-    project = cx.project_file(root)
+    project = project_settings_path(root)
     project.parent.mkdir()
     project.write_text(
         json.dumps({"settings": {"sql_client": {"connections": [LOCAL]}}}), encoding="utf-8"
@@ -371,8 +377,8 @@ def test_add_connection_form_tests_and_saves(ctx: SqlContext, home: Path) -> Non
     assert window.project_root is not None
     (write,) = ctx.settings.writes
     assert write[:2] == ("project", "connections")
-    text = cx.project_file(window.project_root).read_text(encoding="utf-8")
-    assert jsonc.get(text, cx.PROJECT_PATH) == [
+    text = project_settings_path(window.project_root).read_text(encoding="utf-8")
+    assert json.loads(text)["settings"]["sql_client"]["connections"] == [
         {"name": "Prod DB", "dialect": "postgresql", "host": "db1", "port": 5432, "user": "app"}
     ]
     assert "s3cret" not in text
@@ -396,8 +402,8 @@ def test_edit_connection_renames_and_moves_the_password(ctx: SqlContext, home: P
         {"connection": {"name": "pg2", "dialect": "postgresql", "host": "h2"}, "layer": "user"}
     )
     ctx.run_all()
-    text = cx.user_settings_file().read_text(encoding="utf-8")
-    assert [c["name"] for c in jsonc.get(text, cx.USER_PATH)] == ["pg2"]
+    text = user_settings_path().read_text(encoding="utf-8")
+    assert [c["name"] for c in json.loads(text)["sql_client"]["connections"]] == ["pg2"]
     assert ctx.secrets.values == {"pg2": "pw"}
 
 
@@ -634,14 +640,12 @@ def test_backend_restart_marks_tabs_disconnected(ctx: SqlContext) -> None:
     assert ctx.toolbar is not None and ctx.toolbar.values[(view.id, "state")] == ""
 
 
-def test_a_tab_opened_before_the_connections_were_read(home: Path, dbfile: Path) -> None:
+def test_the_active_tab_gets_its_connection_at_activation(home: Path, dbfile: Path) -> None:
     write_user(home, [LOCAL])
     window = SqlWindow(dbfile.parent.parent)
     view = window.add(SqlView("select 1", syntax="sql"))
     ctx = SqlContext(window)
-    plugin.activate(ctx)  # the active tab is known at once, the connections a moment later
-    assert client(ctx).tab(view).connection is None
-    ctx.run_all()
+    plugin.activate(ctx)  # the active tab is known at once, the connections with it
     assert client(ctx).tab(view).connection == "local"
     ctx.discard()
 

@@ -1,5 +1,5 @@
 """Connections: parsing, the merge of user and project settings by name, the settings
-files, saving from the form, and the secret key of a password."""
+layers, saving from the form, and the secret key of a password."""
 
 from __future__ import annotations
 
@@ -127,86 +127,44 @@ def test_parse_list_duplicates_and_bad_values() -> None:
     assert cx.parse_list(None, source="user") == ([], [])
 
 
-@pytest.mark.parametrize(
-    ("env", "platform", "expected"),
-    [
-        ({"U3K_HOME": "/tmp/h"}, "win32", Path("/tmp/h/config")),
-        (
-            {"APPDATA": "C:/Users/m/AppData/Roaming"},
-            "win32",
-            Path("C:/Users/m/AppData/Roaming/Untitled3000"),
-        ),
-        ({}, "darwin", Path("/home/m/Library/Application Support/Untitled3000")),
-        ({"XDG_CONFIG_HOME": "/x"}, "linux", Path("/x/Untitled3000")),
-        ({}, "linux", Path("/home/m/.config/Untitled3000")),
-    ],
-)
-def test_user_config_dir(env: dict[str, str], platform: str, expected: Path) -> None:
-    assert cx.user_config_dir(env, platform, Path("/home/m")) == expected
-
-
-def test_user_settings_file_follows_u3k_home(tmp_path: Path) -> None:
-    assert (
-        cx.user_settings_file({"U3K_HOME": str(tmp_path)}) == tmp_path / "config" / "settings.jsonc"
-    )
-
-
-def write(path: Path, text: str) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8", newline="")
-    return path
-
-
-USER_TEXT = """{
-  // shared
-  "sql_client": {"connections": [
+USER = [
     {"name": "dev", "dialect": "postgresql", "host": "localhost"},
-    {"name": "shared", "dialect": "mysql", "host": "user-host"}
-  ]}
-}
-"""
-
-PROJECT_TEXT = """{
-  "settings": {
-    "sql_client.connections": [
-      {"name": "shared", "dialect": "mysql", "host": "project-host"},
-      {"name": "local", "dialect": "sqlite", "path": "app.db"}
-    ]
-  }
-}
-"""
+    {"name": "shared", "dialect": "mysql", "host": "user-host"},
+]
+PROJECT = [
+    {"name": "shared", "dialect": "mysql", "host": "project-host"},
+    {"name": "local", "dialect": "sqlite", "path": "app.db"},
+]
 
 
-def test_read_layers_and_effective(tmp_path: Path) -> None:
-    user = write(tmp_path / "config" / "settings.jsonc", USER_TEXT)
-    project = write(tmp_path / "proj" / ".untitled" / "project.json", PROJECT_TEXT)
-    layers = cx.read_layers(user, project)
+def test_layers_and_effective() -> None:
+    layers = cx.layers_of(USER, PROJECT)
     assert layers.problems == []
-    merged = cx.effective(layers, from_editor=[])
+    merged = cx.effective(layers)
     assert [(c.name, c.source) for c in merged] == [
         ("dev", "user"),
         ("shared", "project"),
         ("local", "project"),
     ]
     assert merged[1].host == "project-host"
+    assert layers.user_raw == USER and layers.project_raw == PROJECT
 
 
-def test_effective_falls_back_to_the_editors_value(tmp_path: Path) -> None:
-    project = write(tmp_path / "proj" / ".untitled" / "project.json", PROJECT_TEXT)
-    layers = cx.read_layers(tmp_path / "missing.jsonc", project)
-    assert layers.user is None
-    editor = [{"name": "dev", "dialect": "sqlite", "path": "d.db"}]
-    names = [c.name for c in cx.effective(layers, editor)]
-    assert names == ["dev", "shared", "local"]
-    nothing = cx.read_layers(tmp_path / "missing.jsonc", None)
-    assert [c.name for c in cx.effective(nothing, editor)] == ["dev"]
+def test_a_layer_that_does_not_set_the_key() -> None:
+    layers = cx.layers_of(None, PROJECT, has_user=False)
+    assert layers.user is None and layers.user_raw is None
+    assert [c.name for c in cx.effective(layers)] == ["shared", "local"]
+    assert cx.effective(cx.layers_of(None, None, has_user=False, has_project=False)) == []
 
 
-def test_read_layers_reports_a_broken_file(tmp_path: Path) -> None:
-    user = write(tmp_path / "settings.jsonc", '{"sql_client": {"connections": [}')
-    layers = cx.read_layers(user, None)
-    assert layers.user is None
-    assert layers.problems and "settings.jsonc" in layers.problems[0]
+def test_layers_report_problems_and_keep_the_raw_list() -> None:
+    raw = [{"name": "x", "dialect": "oracle"}, {"name": "ok", "dialect": "mysql"}]
+    layers = cx.layers_of(raw, None, has_project=False)
+    assert [c.name for c in layers.user or []] == ["ok"]
+    assert layers.user_raw == raw  # the unusable entry stays when the list is written back
+    assert any("dialect" in p for p in layers.problems)
+    bad = cx.layers_of({"not": "a list"}, None, has_project=False)
+    assert bad.problems and bad.user_raw is None
 
 
 def test_upsert_and_remove_keep_other_entries() -> None:
@@ -217,9 +175,8 @@ def test_upsert_and_remove_keep_other_entries() -> None:
     assert items[2] == {"name": "b", "x": 1}  # not changed in place
 
 
-def test_plan_save_to_the_user_settings(tmp_path: Path) -> None:
-    user = write(tmp_path / "settings.jsonc", USER_TEXT)
-    layers = cx.read_layers(user, None)
+def test_plan_save_to_the_user_settings() -> None:
+    layers = cx.layers_of(USER, None, has_project=False)
     new = conn({"name": "new", "dialect": "sqlite", "path": "n.db"})
     ((scope, value),) = cx.plan_save(new, layer="user", layers=layers)
     assert scope == "user"
@@ -227,19 +184,16 @@ def test_plan_save_to_the_user_settings(tmp_path: Path) -> None:
     assert value is not None and value[-1] == {"name": "new", "dialect": "sqlite", "path": "n.db"}
 
 
-def test_plan_save_renames_in_place(tmp_path: Path) -> None:
-    user = write(tmp_path / "settings.jsonc", USER_TEXT)
-    layers = cx.read_layers(user, None)
+def test_plan_save_renames_in_place() -> None:
+    layers = cx.layers_of(USER, None, has_project=False)
     original = conn({"name": "dev", "dialect": "postgresql", "host": "localhost"})
     renamed = conn({"name": "dev2", "dialect": "postgresql", "host": "h"})
     ((_scope, value),) = cx.plan_save(renamed, layer="user", layers=layers, original=original)
     assert [c["name"] for c in value or []] == ["dev2", "shared"]
 
 
-def test_plan_save_moves_between_layers(tmp_path: Path) -> None:
-    user = write(tmp_path / "settings.jsonc", USER_TEXT)
-    project = write(tmp_path / "p" / ".untitled" / "project.json", PROJECT_TEXT)
-    layers = cx.read_layers(user, project)
+def test_plan_save_moves_between_layers() -> None:
+    layers = cx.layers_of(USER, PROJECT)
     original = conn({"name": "dev", "dialect": "postgresql"}, "user")
     moved = conn({"name": "dev", "dialect": "postgresql", "host": "h"}, "project")
     writes = cx.plan_save(moved, layer="project", layers=layers, original=original)
@@ -247,13 +201,7 @@ def test_plan_save_moves_between_layers(tmp_path: Path) -> None:
     assert [c["name"] for c in writes[0][1] or []] == ["shared", "local", "dev"]
     assert [c["name"] for c in writes[1][1] or []] == ["shared"]
     # the last one of a layer: the key goes (unset)
-    only = cx.read_layers(
-        write(
-            tmp_path / "one.jsonc",
-            '{"sql_client.connections": [{"name": "x", "dialect": "mysql"}]}',
-        ),
-        None,
-    )
+    only = cx.layers_of([{"name": "x", "dialect": "mysql"}], None, has_project=False)
     x = conn({"name": "x", "dialect": "mysql"}, "user")
     writes = cx.plan_save(
         conn({"name": "x", "dialect": "mysql"}, "project"), layer="project", layers=only, original=x
@@ -264,16 +212,8 @@ def test_plan_save_moves_between_layers(tmp_path: Path) -> None:
     ]
 
 
-def test_plan_save_refuses_a_broken_file(tmp_path: Path) -> None:
-    user = write(tmp_path / "settings.jsonc", '{"sql_client": {"connections": [}')
-    layers = cx.read_layers(user, None)
-    assert layers.broken == {"user"}
-    with pytest.raises(ValueError, match="not valid JSONC"):
-        cx.plan_save(conn({"name": "x", "dialect": "mysql"}), layer="user", layers=layers)
-
-
-def test_plan_save_never_writes_a_password(tmp_path: Path) -> None:
-    layers = cx.read_layers(tmp_path / "missing.jsonc", None)
+def test_plan_save_never_writes_a_password() -> None:
+    layers = cx.layers_of(None, None, has_user=False, has_project=False)
     c = conn({"name": "p", "dialect": "postgresql", "password": "hunter2"})
     ((_scope, value),) = cx.plan_save(c, layer="user", layers=layers)
     assert value == [{"name": "p", "dialect": "postgresql", "port": 5432}]

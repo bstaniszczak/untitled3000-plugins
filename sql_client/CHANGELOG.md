@@ -38,10 +38,12 @@ Needs Untitled 3000 0.5.0 (plugin API 1.3).
   picked in the system's **Save dialog** (`Window.save_file_dialog`, plugin API 1.3; it asks
   before replacing a file) instead of a path typed into the plugin's own export dialog,
   which is gone.
-- The connection form saves through the editor's settings writer (`ctx.settings.set`,
-  plugin API 1.3), which keeps the files' comments and layout; the plugin's own JSONC
-  editor is gone (a small reader stays: the form needs to know which file a connection is
-  in). A file that is not valid JSONC is left alone and the form says so.
+- Connections are read layer by layer through the editor (`ctx.settings.inspect`, plugin
+  API 1.3) and the connection form saves through its settings writer
+  (`ctx.settings.set` / `unset`), which keeps the files' comments and layout. The plugin no
+  longer reads or edits the settings files itself (its JSONC editor and its copy of the
+  editor's configuration folder rules are gone). A file that is not valid JSONC is left
+  alone and the form says so.
 - Running a statement expands a collapsed results panel through the plugin API
   (`PreviewProvider.show`) — also in a tab that is not the active one, and never collapses
   an open one.

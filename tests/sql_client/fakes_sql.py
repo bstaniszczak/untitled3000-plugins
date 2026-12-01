@@ -8,6 +8,7 @@ import asyncio
 import concurrent.futures
 import inspect
 import json
+import os
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
@@ -15,8 +16,6 @@ from typing import Any
 from untitled3000 import api
 from untitled3000.api.backend import BACKEND_STOPPED
 
-from sql_client import connections as cx
-from sql_client import jsonc
 from sql_client.backend.server import Handlers, setup
 from tests.fakes import FakeContext, FakeSettings, FakeView, FakeWindow
 
@@ -295,10 +294,28 @@ class FailedPending[T](api.Pending[T]):
         return f
 
 
+def user_settings_path() -> Path:
+    """The user settings file of the tests (``<U3K_HOME>/config/settings.jsonc``)."""
+    return Path(os.environ["U3K_HOME"]) / "config" / "settings.jsonc"
+
+
+def project_settings_path(root: Path) -> Path:
+    return root / ".untitled" / "project.json"
+
+
+def _load(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 class SqlSettings(FakeSettings):
-    """``set`` / ``unset`` (API 1.3) write the plugin's key into the user settings file
-    (``U3K_HOME``) or the window's project file — as plain JSON: keeping comments is the
-    editor's part. Every write is recorded; ``fail_with`` makes the next ones fail."""
+    """API 1.3 settings of the plugin's own keys: ``inspect`` reads the user settings
+    file (``U3K_HOME``) and the window's project file, ``set`` / ``unset`` write them — as
+    plain JSON: keeping comments is the editor's part. Every write is recorded;
+    ``fail_with`` makes the next ones fail."""
 
     def __init__(self, own: dict[str, Any] | None, window: FakeWindow) -> None:
         super().__init__(own)
@@ -313,8 +330,36 @@ class SqlSettings(FakeSettings):
             root = self.window.project_root
             if root is None:
                 raise ValueError("no project")
-            return cx.project_file(root), ["settings", "sql_client"]
-        return cx.user_settings_file(), ["sql_client"]
+            return project_settings_path(root), ["settings", "sql_client"]
+        return user_settings_path(), ["sql_client"]
+
+    def inspect(self, key: str) -> api.SettingLayers:
+        short = key.removeprefix("sql_client.")
+        values: dict[str, tuple[bool, Any]] = {}
+        for scope in ("user", "project"):
+            if (scope == "project" and self.window.project_root is None) or (
+                scope == "user" and "U3K_HOME" not in os.environ
+            ):
+                values[scope] = (False, None)
+                continue
+            path, prefix = self._target(short, scope)
+            node: Any = _load(path)
+            for k in prefix:
+                node = node.get(k) if isinstance(node, dict) else None
+            has = isinstance(node, dict) and short in node
+            values[scope] = (has, node[short] if has else None)
+        (has_user, user), (has_project, project) = values["user"], values["project"]
+        top = project if has_project else user if has_user else []
+        return api.SettingLayers(
+            f"sql_client.{short}",
+            value=top,
+            default=[],
+            user=user,
+            project=project,
+            has_default=True,
+            has_user=has_user,
+            has_project=has_project,
+        )
 
     def _change(
         self, key: str, value: Any, scope: str, *, remove: bool = False
@@ -324,8 +369,7 @@ class SqlSettings(FakeSettings):
         self.writes.append((scope, short, None if remove else value))
         if self.fail_with is not None:
             return FailedPending(self.fail_with)
-        data = jsonc.loads(path.read_text(encoding="utf-8")) if path.exists() else None
-        data = data if isinstance(data, dict) else {}
+        data = _load(path)
         node = data
         for k in prefix:
             node = node.setdefault(k, {})

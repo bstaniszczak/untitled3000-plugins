@@ -276,31 +276,28 @@ class SqlClient:
     def find_connection(self, name: str | None) -> cx.Connection | None:
         return next((c for c in self.known_connections() if c.name == name), None)
 
+    def layers(self) -> cx.Layers:
+        """The connections of the user settings and the active project, layer by layer."""
+        s = self.ctx.settings.inspect(cx.KEY)
+        return cx.layers_of(s.user, s.project, has_user=s.has_user, has_project=s.has_project)
+
     def reload_connections(self, then: Callable[[], None] | None = None) -> None:
-        root = self.project_root()
-        user_file = cx.user_settings_file()
-        project = cx.project_file(root) if root is not None else None
-        from_editor = self.ctx.settings.get_own(cx.KEY, [])
-
-        def done(layers: cx.Layers) -> None:
-            conns = cx.effective(layers, from_editor)
-            self.connections[self._key(root)] = conns
-            if layers.problems and layers.problems != self.problems:
-                for p in layers.problems:
-                    self.ctx.log.warning(p)
-                window = self.ctx.window
-                if window is not None:
-                    window.status_message(f"SQL: {layers.problems[0]}", 8.0)
-            self.problems = layers.problems
-            for tab in self.tabs.values():  # tabs opened before the connections were known
-                if tab.connection is None:
-                    tab.connection = self.default_connection()
-            self.refresh_all()
-            self.schema_tree.refresh()
-            if then is not None:
-                then()
-
-        self.ctx.run_async(lambda: cx.read_layers(user_file, project), on_done=done)
+        layers = self.layers()
+        self.connections[self._key()] = cx.effective(layers)
+        if layers.problems and layers.problems != self.problems:
+            for p in layers.problems:
+                self.ctx.log.warning(p)
+            window = self.ctx.window
+            if window is not None:
+                window.status_message(f"SQL: {layers.problems[0]}", 8.0)
+        self.problems = layers.problems
+        for tab in self.tabs.values():  # tabs opened before the connections were known
+            if tab.connection is None:
+                tab.connection = self.default_connection()
+        self.refresh_all()
+        self.schema_tree.refresh()
+        if then is not None:
+            then()
 
     def on_settings_changed(self, event: api.Event) -> None:
         if any(k == NAME or k.startswith(f"{NAME}.") for k in event.keys):
@@ -1183,8 +1180,6 @@ class SqlClient:
             return
         password = str(result.get("password") or "") or None
         forget = bool(result.get("forget_password"))
-        user_file = cx.user_settings_file()
-        project = cx.project_file(root) if root is not None else None
 
         def saved() -> None:
             if window is not None:
@@ -1210,11 +1205,7 @@ class SqlClient:
 
         def write(layers: cx.Layers) -> None:
             # the editor edits the files in place (comments kept), one after another
-            try:
-                writes = cx.plan_save(conn, layer=layer, layers=layers, original=original)
-            except ValueError as e:
-                failed(e)
-                return
+            writes = cx.plan_save(conn, layer=layer, layers=layers, original=original)
 
             def step(i: int) -> None:
                 if i == len(writes):
@@ -1235,9 +1226,7 @@ class SqlClient:
 
             step(0)
 
-        self.ctx.run_async(
-            lambda: cx.read_layers(user_file, project), on_done=write, on_error=failed
-        )
+        write(self.layers())
 
     async def store_password(
         self,

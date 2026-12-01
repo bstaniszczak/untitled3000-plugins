@@ -304,9 +304,8 @@ databases.
 
 ## How it works
 
-- `main.py` (+ `connections.py`, `jsonc.py`, `positions.py`, `results.py`,
-  `schema_tree.py`) runs in the editor and imports only the Python standard library and
-  `untitled3000.api`.
+- `main.py` (+ `connections.py`, `positions.py`, `results.py`, `schema_tree.py`) runs in
+  the editor and imports only the Python standard library and `untitled3000.api`.
 - `backend/` is the plugin's **backend** (`plugin.json` `backends`): a separate Python
   process in the plugin's environment, spoken to with JSON-RPC. It splits statements,
   checks them, connects, runs, pages, cancels, exports and reads the schema.
@@ -316,7 +315,7 @@ databases.
 ## Tests
 
 `tests/sql_client/` in the repository: the pure parts (splitting, the caret, the risk
-table per dialect, error positions, settings merge, JSONC reading, CSV streaming, paging,
+table per dialect, error positions, settings layers and merge, CSV streaming, paging,
 completion contexts), the plugin against fakes of the editor's API, and the backend — the
 statements and the schema cache — against SQLite always, against PostgreSQL, MySQL and
 MariaDB when `U3K_TEST_POSTGRES=postgresql://user:password@host:port/db` /

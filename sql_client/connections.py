@@ -1,6 +1,6 @@
 """Connections: ``sql_client.connections`` in the user settings and in a project's
-``.untitled/project.json`` (``"settings"``), merged by name (a project entry wins), plus
-where those files are (each is read on its own: the form saves into one of them), the
+``.untitled/project.json`` (``"settings"``), merged by name (a project entry wins) — each
+layer as ``ctx.settings.inspect`` gives it, since the form saves into one of them — the
 writes that save a connection (done by the editor, ``ctx.settings.set``) and the key of a
 connection's password in the editor's secrets. Standard library only — this runs inside
 the editor.
@@ -8,21 +8,13 @@ the editor.
 
 from __future__ import annotations
 
-import os
-import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import jsonc
-
 PLUGIN = "sql_client"
 KEY = "connections"
-USER_PATH = (PLUGIN, KEY)
-PROJECT_PATH = ("settings", PLUGIN, KEY)
-PROJECT_FILE = Path(".untitled") / "project.json"
-APP_NAME = "Untitled3000"
 
 DIALECTS = ("postgresql", "mysql", "sqlite")
 ALIASES = {
@@ -234,92 +226,43 @@ def merge(user: Sequence[Connection], project: Sequence[Connection]) -> list[Con
     return out + [c for c in project if c.name in by_name]
 
 
-# -- the files ---------------------------------------------------------------------------------
-def user_config_dir(
-    env: Mapping[str, str] | None = None, platform: str | None = None, home: Path | None = None
-) -> Path:
-    """The editor's user configuration folder — what it computes with ``platformdirs``
-    (``user_config_dir("Untitled3000", roaming=True)``), or ``<U3K_HOME>/config``."""
-    env = os.environ if env is None else env
-    platform = sys.platform if platform is None else platform
-    home = Path.home() if home is None else home
-    if env.get("U3K_HOME"):
-        return Path(env["U3K_HOME"]) / "config"
-    if platform == "win32":
-        base = env.get("APPDATA") or str(home / "AppData" / "Roaming")
-        return Path(base) / APP_NAME
-    if platform == "darwin":
-        return home / "Library" / "Application Support" / APP_NAME
-    base = env.get("XDG_CONFIG_HOME", "").strip() or str(home / ".config")
-    return Path(base) / APP_NAME
-
-
-def user_settings_file(env: Mapping[str, str] | None = None, platform: str | None = None) -> Path:
-    return user_config_dir(env, platform) / "settings.jsonc"
-
-
-def project_file(root: Path) -> Path:
-    return root / PROJECT_FILE
-
-
-def _read(path: Path) -> str | None:
-    try:
-        return path.read_text(encoding="utf-8-sig")
-    except FileNotFoundError:
-        return None
-
-
+# -- the layers (ctx.settings.inspect) ---------------------------------------------------------
 @dataclass
 class Layers:
-    """What the files say: None = the file or the key is not there. ``*_raw``: the lists
-    as written (unusable entries too); ``broken``: the layers whose file is not valid
-    JSONC."""
+    """What the user settings file and the project's ``project.json`` say, each on its own
+    (``ctx.settings.inspect``): the connections (None: the layer does not set the key), the
+    lists as written (unusable entries too), and the problems found."""
 
     user: list[Connection] | None
     project: list[Connection] | None
     problems: list[str]
     user_raw: list[Any] | None = None
     project_raw: list[Any] | None = None
-    broken: set[str] = field(default_factory=set)
 
 
-def read_layers(user_file: Path, project: Path | None) -> Layers:
-    """Read both files (in a worker thread: file I/O)."""
+def layers_of(
+    user: Any, project: Any, *, has_user: bool = True, has_project: bool = True
+) -> Layers:
+    """:class:`Layers` from the two layers' own values (``SettingLayers.user`` /
+    ``.project``)."""
     problems: list[str] = []
-    out: list[list[Connection] | None] = []
+    conns: list[list[Connection] | None] = []
     raws: list[list[Any] | None] = []
-    broken: set[str] = set()
-    for path, keys, source in ((user_file, USER_PATH, "user"), (project, PROJECT_PATH, "project")):
-        text = _read(path) if path is not None else None
-        raw = None
-        if text is not None:
-            try:
-                raw = jsonc.get(text, keys)
-            except jsonc.JsoncError as e:
-                problems.append(f"{path}: {e}")
-                broken.add(source)
-        raws.append(raw if isinstance(raw, list) else None)
-        if raw is None:
-            out.append(None)
+    for raw, has, source in ((user, has_user, "user"), (project, has_project, "project")):
+        if not has or raw is None:
+            conns.append(None)
+            raws.append(None)
             continue
-        conns, more = parse_list(raw, source=source)
+        parsed, more = parse_list(raw, source=source)
         problems += more
-        out.append(conns)
-    return Layers(out[0], out[1], problems, raws[0], raws[1], broken)
+        conns.append(parsed)
+        raws.append(raw if isinstance(raw, list) else None)
+    return Layers(conns[0], conns[1], problems, raws[0], raws[1])
 
 
-def effective(layers: Layers, from_editor: Any) -> list[Connection]:
-    """The connections to offer: both files merged by name. ``from_editor`` (the value the
-    editor's settings give, project over user) is the fallback when the user settings file
-    could not be found where the editor keeps it."""
-    if layers.user is None:
-        fallback, _ = parse_list(from_editor, source="user")
-        if layers.project is None:
-            return fallback
-        if fallback and {c.name for c in fallback} != {c.name for c in layers.project}:
-            return merge(fallback, layers.project)
-        return list(layers.project)
-    return merge(layers.user, layers.project or [])
+def effective(layers: Layers) -> list[Connection]:
+    """The connections to offer: both layers merged by name (a project entry wins)."""
+    return merge(layers.user or [], layers.project or [])
 
 
 # -- writing (through the editor: ctx.settings.set / unset) -----------------------------------
@@ -345,12 +288,7 @@ def plan_save(
 ) -> list[tuple[str, list[Any] | None]]:
     """The settings writes that save ``conn`` into ``layer`` (``"user"`` / ``"project"``):
     ``[(scope, the new list of sql_client.connections or None = unset)]`` — the target
-    layer first; an ``original`` of the other layer is removed from it. ``ValueError`` when
-    a file to change is not valid JSONC right now (the editor would refuse to write it)."""
-    for scope in {layer, *([original.source] if original is not None else [])}:
-        if scope in layers.broken:
-            where = "user settings" if scope == "user" else "project's settings"
-            raise ValueError(f"the {where} file is not valid JSONC — fix it first")
+    layer first; an ``original`` of the other layer is removed from it."""
     items = (layers.user_raw if layer == "user" else layers.project_raw) or []
     old_name = original.name if original is not None and original.source == layer else conn.name
     writes: list[tuple[str, list[Any] | None]] = [
