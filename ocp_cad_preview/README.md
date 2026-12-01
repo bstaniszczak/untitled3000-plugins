@@ -288,14 +288,18 @@ In `settings.jsonc` under `"ocp_cad_preview": {…}` (or a project's `.untitled/
 methods and their contract), `runner.py` (running scripts, no OCP), `tessellate.py`
 (ocp_tessellate → three-cad-viewer data, picks back to the B-rep), `geometry.py` (OCP
 geometry and measurements), `libs/` (CadQuery / build123d inspector and exports),
-`hints*.py` (selector hints), `vendored.py` + `_vendor/` (the vendored packages).
+`hints*.py` (selector hints), `vendored.py` + `_vendor/` (the vendored packages),
+`debughost.py` + `_debug/u3k_cad_debug.py` (inside a debugged program: the runner module
+of *CAD: Debug Script* and the snapshots / calls the shim evaluates at a stop — their
+protocol is the docstring of `debughost.py`).
 `tools/bump_cad_viewer.py --check | --tcv X.Y.Z | --tessellate X.Y.Z` updates the vendored
 three-cad-viewer / ocp_tessellate. Tests: `tests/ocp_cad_preview/` — the pure parts with the
 repository's `uv run pytest`; `tests/ocp_cad_preview/real/` needs a Python with CadQuery or
 build123d (`<venv>/python -m pytest tests/ocp_cad_preview`; CI jobs "CAD backend").
 
 The plugin has three parts: the **shim** (`main.py` + the pure modules `model.py`,
-`scripts.py`, `settings.py`, `exports.py`; standard library and `untitled3000.api` only),
+`scripts.py`, `settings.py`, `exports.py`, `debugging.py`; standard library and
+`untitled3000.api` only),
 the **backend** (`backend/`, run in the project's environment; its protocol is the docstring
 of `backend/server.py`) and the **pages** (`web/`).
 
@@ -303,19 +307,22 @@ of `backend/server.py`) and the **pages** (`web/`).
   that talks to three-cad-viewer (vendored, exact version and integrity in
   `web/vendor/three-cad-viewer/VERSION.json`), `web/viewer_logic.js` the pure helpers (paths,
   picks, display plans, exact measurements) tested under node.
-- `web/objects|inspector|variables|console|log.html` — the panes; `web/save.html` — the
-  export / screenshot dialog (API 1.2 has no save dialog).
+- `web/objects|inspector|variables|console|log.html` — the panes (each gets messages only
+  while it is visible, and a snapshot when it is shown).
 
 Messages between the shim and the 3D page (`kind`):
 
 | Shim → page | Page → shim |
 |---|---|
-| `config {config}` · `model {run, model, styles, override, removed, fit}` · `styles {styles, override, removed}` · `status {state, summary, has_model}` · `not_cad {on, message}` · `action {action}` · `highlight {paths}` · `overlay {model}` · `pick_info {picks, info \| error \| pending}` · `measure_result {tool, seq, picks, center, result \| error}` · `screenshot {id}` | `hello {webgl2, version, error}` · `rendered {run, ok, error}` · `pick {path, component, object, point}` · `selection {picks}` · `measure {tool, seq, picks, center}` · `insert {code}` · `copied {code}` · `screenshot {id, data_url \| error}` · `run` · `cancel` |
+| `config {config}` · `model {run, model, styles, override, removed, fit}` · `styles {styles, override, removed}` · `status {state, summary, has_model}` · `not_cad {on, message}` · `action {action}` · `highlight {paths}` · `overlay {model}` · `pick_info {picks, info \| error \| pending}` · `measure_result {tool, seq, picks, center, result \| error}` · `screenshot {id, name}` | `hello {webgl2, version, error}` · `rendered {run, ok, error}` · `pick {path, component, object, point}` · `selection {picks}` · `measure {tool, seq, picks, center}` · `insert {code}` · `copied {code}` · `screenshot {id, error}` (the PNG itself: `u3k.postBlob(name, bytes)`) · `run` · `cancel` |
 
 Paths in messages are the backend's (`/plate`, `/plate/faces/faces_6`); the page maps them to
 the viewer's tree under the model's root group. Each pane sends `hello` when it loads and gets
 a full snapshot. Tests: `tests/ocp_cad_preview/` (pure modules, the shim against API fakes,
 the page's logic under node) and `editor_tests/test_ocp_cad_preview_in_editor.py` (the real
 editor and web view: three-cad-viewer under the editor's CSP, WebGL 2, a recorded model,
-picks; with `U3K_TEST_CAD_PYTHON=<a Python with CadQuery>` also the real backend end to
-end), run on CI.
+picks, diagnostics in the Problems pane, the content condition, autoreload on another
+program's write, a screenshot blob; with `U3K_TEST_CAD_PYTHON=<a Python with CadQuery>` also
+the real backend end to end and a *CAD: Debug Script* stop under debugpy), run on CI.
+`status` states: `running`, `ok`, `paused` (stopped in the debugger), `error`,
+`cancelled`; `objects` rows carry `debug` and `local` (a local of the stopped frame).

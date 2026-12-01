@@ -6,7 +6,22 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+0.2.0 needs Untitled 3000 0.5.0 (plugin API 1.3).
+
 ### Added
+
+- *CAD: Debug Script* (`cad.debug`): the script runs under the editor's debugger (debugpy,
+  with the project's Python) through the plugin's runner module; at every stop the 3D
+  preview shows the objects shown so far plus the CAD objects among the stopped frame's
+  locals (tessellated in the debugged program, marked *debug: local* in CAD Objects), CAD
+  Variables lists the frame's locals (CAD ones selectable / inspectable), picks,
+  measurements, the inspector and the console work on the stop; after the session the
+  objects of the whole run stay. Breakpoints and stepping are the editor's Debug UI;
+  *CAD: Cancel* ends the session.
+- Autoreload: the script runs again when another program changes it or a module of the
+  project that the last run imported (settings `autoreload`, `watch_imports`, both on).
+  The backend's run result reports those modules (`imports`).
+- Settings `autoreload`, `watch_imports`, `export_stl_binary`.
 
 - The backend (in the project's Python 3.11–3.14 with CadQuery or build123d): runs a script
   as `__main__` with CQ-editor's `show_object` (options `color`, `alpha`, `rgba`,
@@ -40,3 +55,20 @@ All notable changes to this plugin are documented here. The format follows
   Variables, CAD Console, CAD Log (+ Problems); each can be shown / hidden.
 - The export and screenshot (PNG) dialog: format, file next to the script by default.
 - Commands `cad.*`, the *CAD* menu and the settings `ocp_cad_preview.*`.
+
+### Changed
+
+- Run errors are diagnostics (`cad`): a squiggle, the gutter dot, the hover, F8 and the
+  editor's Problems pane, in the script and in the project module that raised; the
+  backend's paths (WSL, Docker) are mapped to the editor's and back (`Backend.local_path`
+  / `remote_path`) instead of the file-name fallback; the annotation below the line is
+  gone.
+- The 3D preview applies only to Python files that import cadquery / build123d (a content
+  condition): *View: Toggle Preview* on other Python files says there is no preview.
+- *CAD: Export…* and *CAD: Save Screenshot…* use the system's save dialog (the file type
+  chooses the export format; the folder and the format used last are remembered per
+  project); the web save dialog is gone. Screenshots come from the page as a blob, so a
+  large view is no longer limited to 4 MB.
+- The panes of `auto_open_panes` open by themselves once ever, not once per editor
+  session; the panes get data only while they are visible and a fresh snapshot when they
+  are shown again.
