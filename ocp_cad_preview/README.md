@@ -92,7 +92,8 @@ shown until the next such switch. What was hidden is remembered per project: clo
 another tab, the editor shows those panes again with the first CAD script after a restart
 (panes you closed yourself stay closed). A Python file that gets its `import cadquery` /
 `build123d` is followed when it runs. Like the preview's bar (*Edit* | *3D*), the panes go
-by the imports in the first 64 KB of the file.
+by the imports in the first 64 KB of the file; `CAD: …` commands on Python that is not a CAD
+script say so in the status bar and run nothing.
 
 - **CAD Objects** — the shown objects as a tree (assembly parts under their assembly). Per
   object: display mode (*default*, *shaded*, *wireframe*, *transparent*, *hidden*), colour,

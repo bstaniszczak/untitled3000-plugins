@@ -414,9 +414,16 @@ class CadPreview:
             return None
         return view
 
-    def tab_of(self, c: api.CommandContext) -> Tab | None:
+    def tab_of(self, c: api.CommandContext, *, cad: bool = True) -> Tab | None:
+        """The tab a command acts on; with ``cad`` only a CadQuery / build123d script (else
+        the status bar says it is none)."""
         view = self.view_of(c)
-        return self.tab(view) if view is not None else None
+        if view is None:
+            return None
+        if cad and detect_library(view.text()) is None:
+            self.status(NOT_CAD)
+            return None
+        return self.tab(view)
 
     # == the panes follow the active tab =========================================================
     def is_cad(self, view: api.View) -> bool:
@@ -988,7 +995,7 @@ class CadPreview:
         """Stop the running script: its request is cancelled and the CAD backend restarted
         (the warm state of the project's runs is lost; the next run starts fresh) — or, under
         the debugger, the debug session ends."""
-        tab = self.tab_of(c)
+        tab = self.tab_of(c, cad=False)
         if tab is None:
             return
         if tab.debug is not None:

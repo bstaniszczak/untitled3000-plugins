@@ -300,6 +300,29 @@ def test_switched_off_the_panes_stay(ctx: CadContext) -> None:
     assert shown(ctx) == set()  # the active tab counts at once
 
 
+def test_commands_on_other_python_run_nothing(ctx: CadContext) -> None:
+    part = cad_tab(ctx)
+    plain = tab(ctx, PLAIN, "plain.py")
+    activate(ctx, plain)
+    runs = ctx.fake_backend.runs
+    for command in (
+        "cad.run",
+        "cad.debug",
+        "cad.export",
+        "cad.screenshot",
+        "cad.view_fit",
+        "cad.mode_wireframe",
+        "cad.clear",
+        "cad.inspect_at_caret",
+    ):
+        window(ctx).statuses.clear()
+        ctx.run_cmd(command, plain)
+        ctx.run_all()
+        assert window(ctx).statuses == [plugin.NOT_CAD], command
+    assert ctx.fake_backend.runs == runs
+    assert plugin.PLUGIN is not None and plugin.PLUGIN.current is plugin.PLUGIN.tabs[part.id]
+
+
 def test_only_the_start_of_a_large_file_is_searched(ctx: CadContext) -> None:
     assert plugin.PLUGIN is not None
     big = tab(ctx, "x = 1\n" * (HEAD_CHARS // 6 + 10) + "import cadquery\n", "big.py")

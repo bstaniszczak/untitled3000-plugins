@@ -30,7 +30,8 @@ All notable changes to this plugin are documented here. The format follows
   a tab that is not a CadQuery / build123d script hides the shown ones (also those stacked
   behind another pane), the next CAD script shows exactly those again — remembered per
   project, so also after a restart; a pane hidden or shown by hand stays so until the next
-  switch between a CAD script and another tab.
+  switch between a CAD script and another tab. `CAD: …` commands on Python that is not a
+  CAD script say so and run nothing.
 
 - The backend (in the project's Python 3.11–3.14 with CadQuery or build123d): runs a script
   as `__main__` with CQ-editor's `show_object` (options `color`, `alpha`, `rgba`,
