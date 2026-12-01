@@ -25,7 +25,9 @@ three-cad-viewer uses, so a pick (``path`` + ``component``) maps straight back.
   transparency}``. Progress notifications while it runs: ``{"log": LogLine}``.
   ``RunResult`` = ``{run, status: "ok" | "error", library: "cadquery" | "build123d" |
   "mixed" | null, model, objects: [ObjectInfo], variables: [VarInfo], error: ErrorInfo |
-  null, log: [LogLine], duration_ms, timings: {exec_ms, tessellate_ms}}``. ``model`` is
+  null, log: [LogLine], duration_ms, timings: {exec_ms, tessellate_ms}, imports: [path]}``
+  (``imports``: the files of the project's own modules the script imported — the shim
+  watches them to run again when one changes on disk). ``model`` is
   the three-cad-viewer ``shapes`` data of the shown objects (the instanced format
   ``{instances, shapes}``; null when nothing is shown); on an error ``model`` is null and
   ``objects`` are the previous run's, which stay (the shim greys them out; picks and
@@ -214,6 +216,7 @@ class Handlers:
                     "exec_ms": round(outcome.exec_ms, 1),
                     "tessellate_ms": round(tess_ms, 1),
                 },
+                "imports": outcome.imports,
             }
 
     def _resolve(self, model: Any, pick: Any) -> Any:

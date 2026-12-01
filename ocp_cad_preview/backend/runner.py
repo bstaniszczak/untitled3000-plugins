@@ -340,6 +340,27 @@ def module_paths(mod: Any) -> list[str]:
         return []
 
 
+MAX_IMPORTS = 200
+
+
+def project_imports(places: Places, script: str | None = None) -> list[str]:
+    """The files of the project's own modules that are loaded now (after a run: what the
+    script imported from the project, since a run purges them first), without the script
+    itself; sorted, at most ``MAX_IMPORTS``."""
+    own = _norm(script) if script else ""
+    found: dict[str, None] = {}
+    for name, mod in list(sys.modules.items()):
+        if name == "__main__":
+            continue
+        for path in module_paths(mod):
+            if not path.endswith((".py", ".pyw")) or not places.in_project(path):
+                continue
+            if own and _norm(path) == own:
+                continue
+            found[os.path.abspath(path)] = None
+    return sorted(found)[:MAX_IMPORTS]
+
+
 def purge_project_modules(places: Places) -> list[str]:
     """Forget every module imported from inside the project (re-imported by the next
     run); the names, sorted."""
@@ -520,6 +541,7 @@ class RunOutcome:
     log: list[dict[str, Any]]
     exec_ms: float
     purged: list[str] = field(default_factory=list)
+    imports: list[str] = field(default_factory=list)  # project modules the run imported
 
 
 class Runner:
@@ -630,6 +652,7 @@ class Runner:
                     self._log("error", f"{error['type']}: {error['message']}")
         finally:
             elapsed = (time.perf_counter() - start) * 1000
+            imports = project_imports(places, file)
             sys.dont_write_bytecode = old_bytecode
             if old_main is not None:
                 sys.modules["__main__"] = old_main
@@ -646,6 +669,7 @@ class Runner:
             lines,
             elapsed,
             purged,
+            imports,
         )
 
     @contextlib.contextmanager
