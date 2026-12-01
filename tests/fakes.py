@@ -7,7 +7,15 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-from collections.abc import Awaitable, Callable, Coroutine, Iterable, Iterator, Sequence
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Coroutine,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -186,7 +194,7 @@ class FakeView(api.View):
     def set_state(self, state: dict[str, Any]) -> None:
         self.state = dict(state)
 
-    # -- API 1.3 (not used by these plugins' tests unless a subclass says otherwise)
+    # -- API 1.3 (stubs)
     @property
     def window(self) -> api.Window | None:
         return None
@@ -195,13 +203,16 @@ class FakeView(api.View):
     def project_root(self) -> Path | None:
         return None
 
-    def set_margin_markers(self, key: str, markers: Any) -> None: ...
+    def set_margin_markers(self, key: str, markers: Mapping[int, api.MarginMarker]) -> None: ...
 
     def clear_margin_markers(self, key: str | None = None) -> None: ...
 
-    def set_region_markers(self, key: str, regions: Any) -> None: ...
+    def set_region_markers(self, key: str, regions: Sequence[api.RegionMarker]) -> None: ...
 
     def clear_region_markers(self, key: str | None = None) -> None: ...
+
+    def activate(self, *, focus: bool = True) -> bool:
+        return self._alive
 
 
 class LegacyView(FakeView):
@@ -286,7 +297,7 @@ class FakeWindow(api.Window):
     def focus_group(self, target: int | api.GroupDirection) -> bool:
         return False
 
-    # -- API 1.3
+    # -- API 1.3 (stubs)
     def save_file_dialog(
         self,
         *,
@@ -303,7 +314,7 @@ class FakeWindow(api.Window):
         default_path: str | Path | None = None,
         filters: Sequence[api.FileFilter] | None = None,
         multiple: bool = False,
-    ) -> api.Pending[Any]:
+    ) -> api.Pending[Path | list[Path] | None]:
         raise NotImplementedError
 
 
@@ -395,11 +406,14 @@ class FakeSettings(api.Settings):
     def get_own(self, key: str, default: Any = None) -> Any:
         return self.own.get(key, default)
 
-    # -- API 1.3
-    def set(self, key: str, value: Any, *, scope: api.SettingScope = "user") -> Any:
+    # -- API 1.3 (stubs)
+    def set(self, key: str, value: Any, *, scope: api.SettingScope = "user") -> api.Pending[None]:
         raise NotImplementedError
 
-    def unset(self, key: str, *, scope: api.SettingScope = "user") -> Any:
+    def unset(self, key: str, *, scope: api.SettingScope = "user") -> api.Pending[None]:
+        raise NotImplementedError
+
+    def inspect(self, key: str) -> api.SettingLayers:
         raise NotImplementedError
 
 
@@ -581,8 +595,14 @@ class FakeContext(api.PluginContext):
     def tab_toolbar(self, toolbar_id: str, **kwargs: Any) -> api.TabToolbar:
         raise NotImplementedError
 
-    # -- API 1.3 (stubs; the CAD preview's fakes implement the parts it uses)
+    # -- API 1.3 (not used by these plugins)
     def completion_provider(self, fn: Any, **kwargs: Any) -> api.Disposable:
+        raise NotImplementedError
+
+    def tree_view(self, view_id: str, **kwargs: Any) -> api.TreeView:
+        raise NotImplementedError
+
+    def diagnostics(self, name: str) -> api.DiagnosticCollection:
         raise NotImplementedError
 
     @property
@@ -596,17 +616,15 @@ class FakeContext(api.PluginContext):
     def project_storage_for(self, project_root: Path) -> api.Storage:
         raise NotImplementedError
 
-    def diagnostics(self, name: str) -> api.DiagnosticCollection:
-        raise NotImplementedError
-
     @property
     def debug(self) -> api.Debug:
         raise NotImplementedError
 
-    def watch(self, paths_or_globs: Any, fn: Any, **kwargs: Any) -> api.Disposable:
+    @property
+    def clipboard(self) -> api.Clipboard:
         raise NotImplementedError
 
-    def tree_view(self, view_id: str, **kwargs: Any) -> Any:
+    def watch(self, paths_or_globs: Any, fn: Any, **kwargs: Any) -> api.Disposable:
         raise NotImplementedError
 
 

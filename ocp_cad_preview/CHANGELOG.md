@@ -33,6 +33,30 @@ All notable changes to this plugin are documented here. The format follows
   switch between a CAD script and another tab. `CAD: …` commands on Python that is not a
   CAD script say so and run nothing.
 
+### Changed
+
+- Run errors are diagnostics (`cad`): a squiggle, the gutter dot, the hover, F8 and the
+  editor's Problems pane, in the script and in the project module that raised; the
+  backend's paths (WSL, Docker) are mapped to the editor's and back (`Backend.local_path`
+  / `remote_path`) instead of the file-name fallback; the annotation below the line is
+  gone.
+- The 3D preview applies only to Python files that import cadquery / build123d (a content
+  condition): *View: Toggle Preview* on other Python files says there is no preview.
+- *CAD: Export…* and *CAD: Save Screenshot…* use the system's save dialog (the file type
+  chooses the export format; the folder and the format used last are remembered per
+  project); the web save dialog is gone. Screenshots come from the page as a blob, so a
+  large view is no longer limited to 4 MB.
+- The panes of `auto_open_panes` open by themselves once ever, not once per editor
+  session; the panes get data only while they are visible and a fresh snapshot when they
+  are shown again.
+
+## [0.1.0] - 2026-12-01
+
+Needs Untitled 3000 0.4.0 (plugin API 1.2). Known limitation: the preview toggle and the CAD
+panes also show on Python tabs that are not CAD scripts (limited to CAD scripts in 0.2.0).
+
+### Added
+
 - The backend (in the project's Python 3.11–3.14 with CadQuery or build123d): runs a script
   as `__main__` with CQ-editor's `show_object` (options `color`, `alpha`, `rgba`,
   `edgecolor`), `debug`, `log`, `rand_color` and ocp_vscode's `show` (also through
@@ -66,19 +90,4 @@ All notable changes to this plugin are documented here. The format follows
 - The export and screenshot (PNG) dialog: format, file next to the script by default.
 - Commands `cad.*`, the *CAD* menu and the settings `ocp_cad_preview.*`.
 
-### Changed
-
-- Run errors are diagnostics (`cad`): a squiggle, the gutter dot, the hover, F8 and the
-  editor's Problems pane, in the script and in the project module that raised; the
-  backend's paths (WSL, Docker) are mapped to the editor's and back (`Backend.local_path`
-  / `remote_path`) instead of the file-name fallback; the annotation below the line is
-  gone.
-- The 3D preview applies only to Python files that import cadquery / build123d (a content
-  condition): *View: Toggle Preview* on other Python files says there is no preview.
-- *CAD: Export…* and *CAD: Save Screenshot…* use the system's save dialog (the file type
-  chooses the export format; the folder and the format used last are remembered per
-  project); the web save dialog is gone. Screenshots come from the page as a blob, so a
-  large view is no longer limited to 4 MB.
-- The panes of `auto_open_panes` open by themselves once ever, not once per editor
-  session; the panes get data only while they are visible and a fresh snapshot when they
-  are shown again.
+[0.1.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/ocp_cad_preview/v0.1.0

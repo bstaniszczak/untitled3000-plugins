@@ -1,9 +1,10 @@
-"""The SQL client inside the real editor (plugin API 1.2): its environment is created with
+"""The SQL client inside the real editor (plugin API 1.3): its environment is created with
 the editor's uv, a ``.sql`` file runs against SQLite through the backend process, the
-results panel and the toolbar, an error marked in the editor, cancel, and a console that
-keeps its connection in the session.
+results panel and the toolbar, an error marked in the editor, cancel, a console that
+keeps its connection in the session, the Databases tree loading lazily, completion after
+``alias.``, and the Results toggle.
 
-Run from an editor checkout with API 1.2 (editor 0.4.0, its ``api12`` branch before that);
+Run from an editor checkout with API 1.3 (editor 0.5.0);
 older editors skip it. The plugin's environment is installed from PyPI with the editor's
 uv (``uv`` on PATH on CI), which takes a while the first time."""
 
@@ -22,8 +23,8 @@ from conftest import pump
 from untitled3000 import api
 
 pytestmark = pytest.mark.skipif(
-    not hasattr(api.PluginContext, "tab_toolbar"),
-    reason="sql_client needs plugin API 1.2 (editor 0.4.0)",
+    not hasattr(api.PluginContext, "tree_view"),
+    reason="sql_client 0.2.0 needs plugin API 1.3 (editor 0.5.0)",
 )
 
 PLUGIN_SRC = Path(__file__).resolve().parent.parent / "sql_client"
@@ -86,6 +87,12 @@ def open_sql(frame: Any, path: Path, text: str) -> Any:
     view = frame.find_view(path.resolve())
     assert pump(lambda: MODULE in sys.modules and client() is not None, timeout=TIMEOUT)
     assert pump(lambda: client().known_connections() != [], timeout=TIMEOUT)
+    return view
+
+
+def focused(frame: Any, view: Any) -> Any:
+    frame.focus_view(view)
+    assert pump(lambda: frame.active_view() is view, timeout=TIMEOUT)
     return view
 
 
@@ -181,3 +188,101 @@ def test_console_keeps_its_connection_in_the_session(frame: Any) -> None:
     view.SetText("select 41 + 1")
     run_and_wait(frame, tab)
     assert tab.model.results[0]["rows"] == [["42"]]
+
+
+def test_the_databases_tree_loads_lazily(frame: Any, tmp_path: Path) -> None:
+    open_sql(frame, tmp_path / "t.sql", "select 1")
+    tree = client().schema_tree.view
+    assert tree is not None and tree.id == "sql_client.databases"
+    assert frame.run_command("plugins.toggle_pane", {"pane": tree.id})
+    panel = tree.panel_in(frame)
+    assert panel is not None
+    assert pump(lambda: panel.shown_ids() == ["local"], timeout=TIMEOUT)
+    panel.tree.Expand(panel.item_of("local"))  # SQLite: the folders right below
+    folders = ["local/main/:tables", "local/main/:views"]
+    assert pump(lambda: panel.shown_ids("local") == folders, timeout=TIMEOUT)
+    assert panel.shown_ids("local/main/:views") == []  # nothing asked for yet
+    panel.tree.Expand(panel.item_of("local/main/:tables"))
+    table = "local/main/:tables/items"
+    assert pump(lambda: panel.shown_ids("local/main/:tables") == [table], timeout=TIMEOUT)
+    panel.tree.Expand(panel.item_of(table))
+    columns = "local/main/:t/items/:columns"
+    assert pump(lambda: columns in panel.shown_ids(table), timeout=TIMEOUT)
+    assert pump(
+        lambda: panel.shown_ids(columns) == [f"{columns}/id", f"{columns}/name"],
+        timeout=TIMEOUT,
+    )  # "Columns" comes expanded
+    assert panel.row_texts(columns)[0].startswith("id — INTEGER · PK")
+
+
+def test_completion_offers_the_columns_after_an_alias(frame: Any, tmp_path: Path) -> None:
+    view = focused(frame, open_sql(frame, tmp_path / "c.sql", "select  from items i"))
+    tab_of(view)
+    view.GotoPos(len("select "))
+    feats = frame.lsp.features
+    for ch in "i.":  # typed as the keyboard would: "." is the provider's trigger
+        view.AddText(ch)
+        frame.lsp.char_typed(view, ord(ch))
+        frame.lsp.caret_moved(view)
+
+    def labels() -> list[str]:
+        return [r.label for r in feats.popup().rows] if feats.completion_visible() else []
+
+    assert pump(lambda: labels() == ["id", "name"], timeout=TIMEOUT), labels()
+    feats.completion_accept()
+    assert view.GetLine(0).startswith("select i.id from items i")
+
+
+def test_the_results_toggle_and_running_expands(frame: Any, tmp_path: Path) -> None:
+    view = focused(frame, open_sql(frame, tmp_path / "r.sql", "select 5"))
+    tab = tab_of(view)
+    page = view.page
+    sp = page.splitter
+    assert pump(lambda: sp.IsSplit(), timeout=TIMEOUT)
+    assert pump(lambda: "sql_client.sql" in page.toolbars.panels, timeout=TIMEOUT)
+    toggle = page.toolbars.panels["sql_client.sql"].controls["results"][1]
+    assert pump(lambda: toggle.GetValue(), timeout=TIMEOUT)  # pressed: the panel is open
+    assert frame.run_command("sql.toggle_results")
+    assert pump(lambda: not sp.IsSplit() and not toggle.GetValue(), timeout=TIMEOUT)
+    assert frame.run_command("sql.toggle_results")
+    assert pump(lambda: sp.IsSplit() and toggle.GetValue(), timeout=TIMEOUT)
+    # the editor's own key collapses it: the toggle follows (layout_changed)
+    assert frame.run_command("view.toggle_preview_panel")
+    assert pump(lambda: not sp.IsSplit() and not toggle.GetValue(), timeout=TIMEOUT)
+    # running a statement expands it
+    run_and_wait(frame, tab)
+    assert pump(lambda: sp.IsSplit() and toggle.GetValue(), timeout=TIMEOUT)
+    assert tab.model.results[0]["rows"] == [["5"]]
+
+
+def test_tree_commands_copy_name_and_select_rows(frame: Any, tmp_path: Path) -> None:
+    file_view = focused(frame, open_sql(frame, tmp_path / "s.sql", "select 1"))
+    tab_of(file_view)
+    tree = client().schema_tree.view
+    assert frame.run_command("plugins.toggle_pane", {"pane": tree.id})
+    panel = tree.panel_in(frame)
+    assert pump(lambda: panel.shown_ids() == ["local"], timeout=TIMEOUT)
+    panel.tree.Expand(panel.item_of("local"))
+    assert pump(lambda: "local/main/:tables" in panel.shown_ids("local"), timeout=TIMEOUT)
+    panel.tree.Expand(panel.item_of("local/main/:tables"))
+    table = "local/main/:tables/items"
+    assert pump(lambda: panel.shown_ids("local/main/:tables") == [table], timeout=TIMEOUT)
+    panel.tree.SelectItem(panel.item_of(table))
+    assert pump(lambda: tree.selection is not None and tree.selection.id == table)
+    # Copy Name: the editor's clipboard
+    assert frame.run_command("sql.copy_name")
+    assert client().ctx.clipboard.get_text() == "items"
+    # Select First 100 Rows: a new console runs it; again from the file tab: the console
+    # comes back to the front (View.activate) and runs it once more
+    assert frame.run_command("sql.select_rows")
+    assert pump(lambda: frame.active_view() is not file_view, timeout=TIMEOUT)
+    console = frame.active_view()
+    assert console.buffer.path is None
+    ctab = tab_of(console)
+    assert pump(lambda: not ctab.running and ctab.model.results, timeout=TIMEOUT)
+    assert len(ctab.model.results[0]["rows"]) == 100
+    focused(frame, file_view)
+    assert frame.run_command("sql.select_rows")
+    assert pump(lambda: frame.active_view() is console, timeout=TIMEOUT)
+    assert console.GetText().count("SELECT * FROM items LIMIT 100;") == 2
+    assert pump(lambda: not ctab.running, timeout=TIMEOUT)

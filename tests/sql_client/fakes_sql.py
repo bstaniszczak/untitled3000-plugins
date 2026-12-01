@@ -6,6 +6,9 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import inspect
+import json
+import os
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
@@ -14,7 +17,7 @@ from untitled3000 import api
 from untitled3000.api.backend import BACKEND_STOPPED
 
 from sql_client.backend.server import Handlers, setup
-from tests.fakes import FakeContext, FakePreviewProvider, FakeView, FakeWindow
+from tests.fakes import FakeContext, FakeSettings, FakeView, FakeWindow
 
 from .conftest import FakeServer, RpcError
 
@@ -26,6 +29,19 @@ class SqlView(FakeView):
         super().__init__(text, **kwargs)
         self.highlights: dict[str, tuple[list[api.Region], str]] = {}
         self.annotations: dict[str, tuple[int, str | None]] = {}
+        self.activated: list[bool] = []  # View.activate(focus=…) calls
+        self.window_of: SqlWindow | None = None
+
+    def activate(self, *, focus: bool = True) -> bool:
+        """Like the editor: the tab becomes the active one of its window."""
+        if not self.is_alive:
+            return False
+        self.activated.append(focus)
+        w = self.window_of
+        if w is not None and self in w._views:
+            w._views.remove(self)
+            w._views.append(self)
+        return True
 
     def highlight(
         self,
@@ -116,11 +132,10 @@ class FakeSurface(api.WebSurface):
     def visible(self) -> bool:
         return self.shown
 
-    # API 1.3 (editor 0.5.0)
-    def on_visible(self, handler: Callable[[bool], None]) -> api.Disposable:
+    def on_blob(self, handler: Callable[[str, bytes], None]) -> api.Disposable:
         return api.Disposable()
 
-    def on_blob(self, handler: Callable[[str, bytes], None]) -> api.Disposable:
+    def on_visible(self, handler: Callable[[bool], None]) -> api.Disposable:
         return api.Disposable()
 
     def kinds(self) -> list[str]:
@@ -192,6 +207,308 @@ class FakeToolbar(api.TabToolbar):
         return next(i for i in self.items if i.id == item_id)
 
 
+class FakePreviewProvider(api.PreviewProvider):
+    """The layout of an ``always`` / ``toggle`` preview per tab (API 1.3): expanded until
+    hidden; ``show`` / ``hide`` tell the tab's session (``layout_changed``)."""
+
+    def __init__(self, pid: str, mode: api.PreviewMode) -> None:
+        self._id = pid
+        self.mode: api.PreviewMode = mode
+        self.collapsed: dict[int, bool] = {}
+        self.sessions: dict[int, Any] = {}
+        self.calls: list[tuple[str, int]] = []
+        self.foreign: set[int] = set()  # tabs that show another provider's preview
+
+    @property
+    def id(self) -> str:
+        return self._id
+
+    def state(self, view: api.View) -> api.PreviewLayoutState | None:
+        if view.id in self.foreign:
+            return None
+        collapsed = self.collapsed.get(view.id, False)
+        return api.PreviewLayoutState(
+            provider=self._id,
+            mode=self.mode,
+            layout="split",
+            shown="preview",
+            collapsed=collapsed,
+            editor_visible=True,
+            preview_visible=not collapsed,
+        )
+
+    def _set(self, view: api.View, collapsed: bool, call: str) -> bool:
+        if view.id in self.foreign:
+            return False
+        self.calls.append((call, view.id))
+        changed = self.collapsed.get(view.id, False) != collapsed
+        self.collapsed[view.id] = collapsed
+        session = self.sessions.get(view.id)
+        if changed and session is not None:
+            (session.hidden if collapsed else session.shown)()
+            state = self.state(view)
+            assert state is not None
+            session.layout_changed(state)
+        return True
+
+    def show(self, view: api.View, *, layout: api.PreviewLayout | None = None) -> bool:
+        return self._set(view, False, "show")
+
+    def hide(self, view: api.View) -> bool:
+        return self._set(view, True, "hide")
+
+
+class DonePending[T](api.Pending[T]):
+    """A :class:`api.Pending` that is already there."""
+
+    def __init__(self, value: T) -> None:
+        self.value = value
+
+    @property
+    def done(self) -> bool:
+        return True
+
+    def result(self) -> T:
+        return self.value
+
+    def then(
+        self, fn: Callable[[T], None], on_error: Callable[[BaseException], None] | None = None
+    ) -> None:
+        fn(self.value)
+
+    def future(self) -> concurrent.futures.Future[T]:
+        f: concurrent.futures.Future[T] = concurrent.futures.Future()
+        f.set_result(self.value)
+        return f
+
+
+class FailedPending[T](api.Pending[T]):
+    """A :class:`api.Pending` that failed."""
+
+    def __init__(self, error: BaseException) -> None:
+        self.error = error
+
+    @property
+    def done(self) -> bool:
+        return True
+
+    def result(self) -> T:
+        raise self.error
+
+    def then(
+        self, fn: Callable[[T], None], on_error: Callable[[BaseException], None] | None = None
+    ) -> None:
+        if on_error is not None:
+            on_error(self.error)
+
+    def future(self) -> concurrent.futures.Future[T]:
+        f: concurrent.futures.Future[T] = concurrent.futures.Future()
+        f.set_exception(self.error)
+        return f
+
+
+def user_settings_path() -> Path:
+    """The user settings file of the tests (``<U3K_HOME>/config/settings.jsonc``)."""
+    return Path(os.environ["U3K_HOME"]) / "config" / "settings.jsonc"
+
+
+def project_settings_path(root: Path) -> Path:
+    return root / ".untitled" / "project.json"
+
+
+def _load(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+class SqlSettings(FakeSettings):
+    """API 1.3 settings of the plugin's own keys: ``inspect`` reads the user settings
+    file (``U3K_HOME``) and the window's project file, ``set`` / ``unset`` write them — as
+    plain JSON: keeping comments is the editor's part. Every write is recorded;
+    ``fail_with`` makes the next ones fail."""
+
+    def __init__(self, own: dict[str, Any] | None, window: FakeWindow) -> None:
+        super().__init__(own)
+        self.window = window
+        self.writes: list[tuple[str, str, Any]] = []  # (scope, key, value | None = unset)
+        self.fail_with: BaseException | None = None
+
+    def _target(self, key: str, scope: str) -> tuple[Path, list[str]]:
+        if "." in key and not key.startswith("sql_client."):
+            raise ValueError(f"{key!r} is not this plugin's setting")
+        if scope == "project":
+            root = self.window.project_root
+            if root is None:
+                raise ValueError("no project")
+            return project_settings_path(root), ["settings", "sql_client"]
+        return user_settings_path(), ["sql_client"]
+
+    def inspect(self, key: str) -> api.SettingLayers:
+        short = key.removeprefix("sql_client.")
+        values: dict[str, tuple[bool, Any]] = {}
+        for scope in ("user", "project"):
+            if (scope == "project" and self.window.project_root is None) or (
+                scope == "user" and "U3K_HOME" not in os.environ
+            ):
+                values[scope] = (False, None)
+                continue
+            path, prefix = self._target(short, scope)
+            node: Any = _load(path)
+            for k in prefix:
+                node = node.get(k) if isinstance(node, dict) else None
+            has = isinstance(node, dict) and short in node
+            values[scope] = (has, node[short] if has else None)
+        (has_user, user), (has_project, project) = values["user"], values["project"]
+        top = project if has_project else user if has_user else []
+        return api.SettingLayers(
+            f"sql_client.{short}",
+            value=top,
+            default=[],
+            user=user,
+            project=project,
+            has_default=True,
+            has_user=has_user,
+            has_project=has_project,
+        )
+
+    def _change(
+        self, key: str, value: Any, scope: str, *, remove: bool = False
+    ) -> api.Pending[None]:
+        path, prefix = self._target(key, scope)
+        short = key.removeprefix("sql_client.")
+        self.writes.append((scope, short, None if remove else value))
+        if self.fail_with is not None:
+            return FailedPending(self.fail_with)
+        data = _load(path)
+        node = data
+        for k in prefix:
+            node = node.setdefault(k, {})
+        if remove:
+            node.pop(short, None)
+        else:
+            node[short] = value
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, indent=2), encoding="utf-8", newline="\n")
+        return DonePending(None)
+
+    def set(self, key: str, value: Any, *, scope: api.SettingScope = "user") -> api.Pending[None]:
+        return self._change(key, value, scope)
+
+    def unset(self, key: str, *, scope: api.SettingScope = "user") -> api.Pending[None]:
+        return self._change(key, None, scope, remove=True)
+
+
+class FakeDiagnostics(api.DiagnosticCollection):
+    def __init__(self, name: str) -> None:
+        self._name = name
+        self.items: dict[int, list[api.Diagnostic]] = {}
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    def set(self, target: api.View | Path | str, items: Sequence[api.Diagnostic]) -> None:
+        assert isinstance(target, api.View)
+        self.items[target.id] = list(items)
+
+    def clear(self, target: api.View | Path | str | None = None) -> None:
+        if target is None:
+            self.items.clear()
+        elif isinstance(target, api.View):
+            self.items.pop(target.id, None)
+
+    def dispose(self) -> None:
+        self.items.clear()
+
+
+class FakeClipboard(api.Clipboard):
+    def __init__(self) -> None:
+        self.text: str | None = None
+        self.fail_with: OSError | None = None
+
+    def set_text(self, text: str) -> None:
+        if self.fail_with is not None:
+            raise self.fail_with
+        self.text = text
+
+    def get_text(self) -> str | None:
+        return self.text
+
+
+class FakeTreeView(api.TreeView):
+    """A tree view: the provider, the refreshes asked for, a selection and the message."""
+
+    def __init__(self, view_id: str, provider: api.TreeDataProvider, **kwargs: Any) -> None:
+        self._id = f"sql_client.{view_id}"
+        self.provider = provider
+        self.kwargs = kwargs
+        self.refreshed: list[str | None] = []
+        self.selected: api.TreeItem | None = None
+        self.message: str | None = None
+        self._title = "Databases"
+
+    @property
+    def id(self) -> str:
+        return self._id
+
+    @property
+    def title(self) -> str:
+        return self._title
+
+    @title.setter
+    def title(self, value: str) -> None:
+        self._title = value
+
+    def refresh(self, item: api.TreeItem | str | None = None) -> api.Pending[None]:
+        self.refreshed.append(item.id if isinstance(item, api.TreeItem) else item)
+        return DonePending(None)
+
+    def reveal(
+        self, item: api.TreeItem | str | Sequence[str], *, select: bool = True, expand: bool = True
+    ) -> api.Pending[api.TreeItem | None]:
+        return DonePending(None)
+
+    @property
+    def selection(self) -> api.TreeItem | None:
+        return self.selected
+
+    def set_message(self, text: str | None) -> None:
+        self.message = text
+
+    def focus(self) -> None: ...
+
+    @property
+    def visible(self) -> bool:
+        return True
+
+    def on_visible(self, handler: Callable[[bool], None]) -> api.Disposable:
+        return api.Disposable()
+
+    def dispose(self) -> None: ...
+
+    def children(self, parent: api.TreeItem | None = None) -> list[api.TreeItem]:
+        """The provider's answer (a coroutine is run to its end)."""
+        out = self.provider.children(parent)
+        if inspect.isawaitable(out):
+            out = asyncio.run(_wait(out))
+        return list(out)
+
+    def find(self, *labels: str) -> api.TreeItem:
+        """The item at the path of ``labels`` from the top (each level asked for)."""
+        item: api.TreeItem | None = None
+        for label in labels:
+            item = next(i for i in self.children(item) if i.label == label)
+        assert item is not None
+        return item
+
+
+async def _wait(aw: Any) -> Any:
+    return await aw
+
+
 class FakeBackend(api.Backend):
     """The real handlers, in this process (requests run one at a time)."""
 
@@ -243,18 +560,17 @@ class FakeBackend(api.Backend):
 
     def cancel_all(self) -> None: ...
 
-    # API 1.3 (editor 0.5.0): the backend runs on this machine, paths are the same
-    def local_path(self, remote: str) -> Path | None:
-        return Path(remote)
-
-    def remote_path(self, local: str | Path) -> str | None:
-        return str(local)
-
     async def stop(self) -> None:
         self.stopped += 1
         self.handlers.sessions.close_all()
         for fn in self.state_handlers:
             fn("stopped")
+
+    def local_path(self, remote: str) -> Path | None:
+        return Path(remote)
+
+    def remote_path(self, local: Path | str) -> str | None:
+        return str(local)
 
     def methods(self) -> list[str]:
         return [m for m, _ in self.requests]
@@ -269,6 +585,8 @@ class SqlWindow(FakeWindow):
         super().__init__(root)
         self.dialogs: list[FakeDialog] = []
         self.panels: list[tuple[list[api.QuickItem], Callable[[api.QuickItem], None]]] = []
+        self.save_dialogs: list[dict[str, Any]] = []
+        self.save_answer: Path | None = None
 
     def new_file(
         self,
@@ -279,6 +597,7 @@ class SqlWindow(FakeWindow):
         state: dict[str, Any] | None = None,
     ) -> api.View:
         view = SqlView(text, syntax=syntax or "plain")
+        view.window_of = self
         view.state = dict(state or {})
         self.titles = [*getattr(self, "titles", []), title]
         self._views.append(view)
@@ -286,6 +605,8 @@ class SqlWindow(FakeWindow):
 
     def add(self, view: FakeView) -> FakeView:
         self._views.append(view)
+        if isinstance(view, SqlView):
+            view.window_of = self
         return view
 
     def web_dialog(
@@ -310,6 +631,17 @@ class SqlWindow(FakeWindow):
     ) -> None:
         self.panels.append((list(items), on_select))
 
+    def save_file_dialog(
+        self,
+        *,
+        title: str = "Save As",
+        default_path: str | Path | None = None,
+        filters: Sequence[api.FileFilter] | None = None,
+    ) -> api.Pending[Path | None]:
+        """The user picks ``save_answer`` (None: cancelled)."""
+        self.save_dialogs.append({"title": title, "default_path": default_path, "filters": filters})
+        return DonePending(self.save_answer)
+
     def pick(self, text: str) -> None:
         items, fn = self.panels[-1]
         fn(next(i for i in items if i.text == text))
@@ -320,11 +652,17 @@ class SqlContext(FakeContext):
 
     def __init__(self, window: SqlWindow, settings: dict[str, Any] | None = None) -> None:
         super().__init__("sql_client", window, settings)
+        self._settings = SqlSettings(settings, window)
         self._secrets = FakeSecrets()
+        self._clipboard = FakeClipboard()
         self.fake_backend = FakeBackend()
         self.providers: dict[str, dict[str, Any]] = {}
+        self.preview_providers: dict[str, FakePreviewProvider] = {}
         self.toolbar: FakeToolbar | None = None
         self.hovers: list[Callable[..., Any]] = []
+        self.completions: list[tuple[Callable[..., Any], dict[str, Any]]] = []
+        self.trees: dict[str, FakeTreeView] = {}
+        self.problems: dict[str, FakeDiagnostics] = {}
         self.context: dict[tuple[str, int | None], Any] = {}
         self.executed: list[str] = []
 
@@ -341,9 +679,20 @@ class SqlContext(FakeContext):
     def secrets(self) -> FakeSecrets:
         return self._secrets
 
+    @property
+    def clipboard(self) -> FakeClipboard:
+        return self._clipboard
+
+    @property
+    def settings(self) -> SqlSettings:
+        assert isinstance(self._settings, SqlSettings)
+        return self._settings
+
     def preview_provider(self, provider_id: str, **kwargs: Any) -> api.PreviewProvider:
         self.providers[provider_id] = kwargs
-        return FakePreviewProvider(provider_id, **kwargs)
+        provider = FakePreviewProvider(f"sql_client.{provider_id}", kwargs.get("mode", "toggle"))
+        self.preview_providers[provider_id] = provider
+        return provider
 
     def tab_toolbar(self, toolbar_id: str, **kwargs: Any) -> api.TabToolbar:
         self.toolbar = FakeToolbar(kwargs["items"])
@@ -352,6 +701,17 @@ class SqlContext(FakeContext):
 
     def hover_provider(self, fn: Any, **kwargs: Any) -> api.Disposable:
         self.hovers.append(fn)
+        return api.Disposable()
+
+    def diagnostics(self, name: str) -> FakeDiagnostics:
+        return self.problems.setdefault(name, FakeDiagnostics(name))
+
+    def tree_view(self, view_id: str, **kwargs: Any) -> api.TreeView:
+        self.trees[view_id] = FakeTreeView(view_id, **kwargs)
+        return self.trees[view_id]
+
+    def completion_provider(self, fn: Any, **kwargs: Any) -> api.Disposable:
+        self.completions.append((fn, kwargs))
         return api.Disposable()
 
     def set_context(
@@ -384,6 +744,7 @@ class SqlContext(FakeContext):
         """The tab shows its results panel: the preview provider's factory runs."""
         surface = FakeSurface(f"sql_client.results.{view.id}")
         session = self.providers["results"]["factory"](view, surface)
+        self.preview_providers["results"].sessions[view.id] = session
         session.shown()
         return surface
 

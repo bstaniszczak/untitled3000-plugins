@@ -3,10 +3,11 @@
 # version is the plugin's (plugin.json) and that its CHANGELOG has the release.
 #
 # The plugins have no GUI (the editor's wxPython is switched off in pyproject.toml), so no
-# virtual display is needed. The SQL client's backend runs against PostgreSQL and MySQL in
-# service containers (Linux only; throwaway passwords, nothing secret). The OCP CAD
-# preview's backend runs in Python 3.14 environments with CadQuery and with build123d
-# (jobs "CAD backend"). Pull requests from first-time contributors wait for approval in
+# virtual display is needed. The SQL client's backend runs against PostgreSQL, MySQL and
+# MariaDB in service containers (Linux only; throwaway passwords, nothing secret). The
+# Django map's live backend runs with real Django in a separate Python 3.12 (Windows and
+# Linux). The OCP CAD preview's backend runs in Python 3.14 environments with CadQuery and
+# with build123d (jobs "CAD backend"). Pull requests from first-time contributors wait for approval in
 # the Actions tab. No secrets; every action pinned to a commit SHA (the comment names its
 # release), uv pinned as in the editor's workflows.
 name: Tests
@@ -125,8 +126,8 @@ jobs:
 
   sql-databases:
     # sql_client's backend against real servers: tests/sql_client with U3K_TEST_POSTGRES /
-    # U3K_TEST_MYSQL (without them those cases skip, as in the jobs above)
-    name: SQL client with PostgreSQL and MySQL (Linux)
+    # U3K_TEST_MYSQL / U3K_TEST_MARIADB (without them those cases skip, as in the jobs above)
+    name: SQL client with PostgreSQL, MySQL and MariaDB (Linux)
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     services:
@@ -148,9 +149,19 @@ jobs:
         options: >-
           --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -pu3k-throwaway" --health-interval 5s
           --health-timeout 5s --health-retries 30
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: u3k-throwaway
+          MARIADB_DATABASE: u3k
+        ports: ["3307:3306"]
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized" --health-interval 5s
+          --health-timeout 5s --health-retries 30
     env:
       U3K_TEST_POSTGRES: postgresql://postgres:u3k-throwaway@127.0.0.1:5432/u3k
       U3K_TEST_MYSQL: mysql://root:u3k-throwaway@127.0.0.1:3306/u3k
+      U3K_TEST_MARIADB: mysql://root:u3k-throwaway@127.0.0.1:3307/u3k
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -164,22 +175,59 @@ jobs:
       - name: pytest tests/sql_client
         run: uv run pytest tests/sql_client -ra
 
+  django-map:
+    # django_map's live backend in a project's Python other than this environment's 3.15:
+    # Django's oldest supported Python (3.12) with the Django the tests pin, as a project's
+    # .venv would be (U3K_TEST_DJANGO_PYTHON; the Tests job above runs them with 3.15)
+    name: django_map with Django (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - name: Check out with LF line endings (like the local checkouts)
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked
+      - name: A project environment (Python 3.12, Django 6.1.3)
+        run: |
+          uv venv --python 3.12 "$RUNNER_TEMP/django-project"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            py="$RUNNER_TEMP/django-project/Scripts/python.exe"
+          else
+            py="$RUNNER_TEMP/django-project/bin/python"
+          fi
+          uv pip install --python "$py" "django==6.1.3"
+          echo "U3K_TEST_DJANGO_PYTHON=$py" >> "$GITHUB_ENV"
+      - name: pytest tests/django_map
+        run: uv run pytest tests/django_map -ra
+
   plugins-in-editor:
     # The plugins inside the real editor: the editor's own GUI test fixtures (tests/ui of
     # the editor checkout) and wxPython, so it runs from an editor checkout with the
     # editor's dev environment. Windows: wxPython wheels, and the editor's GUI tests run
-    # there in its own CI. The SQL client's tests skip on editors without plugin API 1.2;
-    # they create the plugin's environment with the editor's uv (on PATH here). OCP CAD
-    # Preview 0.2 needs plugin API 1.3 (editor 0.5.0, until its release the editor's branch
-    # "api13"): that leg also gets a Python 3.14 environment with CadQuery for the real
-    # backend and CAD: Debug Script under the editor's debugpy (U3K_TEST_CAD_PYTHON).
+    # there in its own CI. The SQL client's and the Django map's tests skip on editors
+    # without the plugin API they need (sql_client 0.2.0: 1.3); they create the plugin's /
+    # the Django project's environment with uv (on PATH here; Django from PyPI). OCP CAD
+    # Preview 0.2 needs plugin API 1.3 (editor 0.5.0): that leg also gets a Python 3.14
+    # environment with CadQuery for the real backend and CAD: Debug Script under the
+    # editor's debugpy (U3K_TEST_CAD_PYTHON).
     name: Plugins in the editor (Windows, editor ${{ matrix.editor }})
     strategy:
       fail-fast: false
       matrix:
-        # vim needs editor 0.3.0 (plugin API 1.1); sql_client needs 0.4.0 (plugin API 1.2);
-        # ocp_cad_preview 0.2 needs plugin API 1.3 (branch api13 until editor 0.5.0)
-        editor: ["v0.3.0", "v0.4.0", "api13"]
+        # vim needs editor 0.3.0 (plugin API 1.1); django_map needs 0.4.0 (API 1.2);
+        # sql_client 0.2.0 and ocp_cad_preview 0.2.0 need 0.5.0 (API 1.3)
+        editor: ["v0.3.0", "v0.4.0", "v0.5.0"]
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -214,7 +262,7 @@ jobs:
         working-directory: editor
         run: env -u UV_PYTHON uv sync --locked
       - name: A Python 3.14 environment with CadQuery (the CAD preview's real backend)
-        if: ${{ matrix.editor == 'api13' }}
+        if: ${{ matrix.editor == 'v0.5.0' }}
         run: |
           uv venv --python 3.14 .cad-venv
           uv pip install --python .cad-venv "cadquery>=2.8.0"
@@ -227,8 +275,8 @@ jobs:
     # OCP CAD Preview's 3D page in the real editor on Linux: WebKitGTK under Xvfb (does it
     # get WebGL 2? Without it the page must show its fallback message). The editor's Linux
     # setup (its tests.yml): Ubuntu 22.04, wxPython built from its sdist, the build cached.
-    # OCP CAD Preview 0.2 needs plugin API 1.3: the editor's branch "api13" until 0.5.0.
-    name: CAD preview in the editor (Linux, Xvfb, editor api13)
+    # OCP CAD Preview 0.2 needs plugin API 1.3: editor 0.5.0.
+    name: CAD preview in the editor (Linux, Xvfb, editor v0.5.0)
     runs-on: ubuntu-22.04
     timeout-minutes: 150
     env:
@@ -237,11 +285,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check out the editor at api13
+      - name: Check out the editor at v0.5.0
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: mstaniszczak/untitled3000
-          ref: api13
+          ref: v0.5.0
           path: editor
           persist-credentials: false
       - name: System packages (wxPython source build, virtual display)

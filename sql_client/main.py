@@ -11,7 +11,8 @@ backend process.
   shown): a tab per result set, a Messages tab, paging, CSV export (``web/results.html``);
 * a tab toolbar: connection, database / schema, read-only flag, Run / Cancel;
 * commands ``sql.*``; the connection form (``web/connection.html``), the confirmation of
-  risky statements (``web/confirm.html``), the export dialog (``web/export.html``);
+  risky statements (``web/confirm.html``); CSV exports go where the system's Save dialog
+  says;
 * passwords in the editor's secrets, one per connection name.
 """
 
@@ -19,7 +20,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import os
 import time
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
@@ -32,6 +32,7 @@ from untitled3000.api.backend import BACKEND_CRASHED, BACKEND_STOPPED, REQUEST_C
 from . import connections as cx
 from .positions import error_spot
 from .results import ResultsModel, duration, outcome_text, summary
+from .schema_tree import SchemaTree
 
 NAME = "sql_client"
 SYNTAX = "sql"
@@ -39,6 +40,7 @@ PROVIDER = "results"
 TOOLBAR = "sql"
 ERROR_KEY = "sql_error"
 RUNNING_KEY = f"{NAME}.running"
+RESULTS_KEY = "results"  # in a tab's state: the default layout was applied
 NO_CONNECTION = "(no connection)"
 ADD_CONNECTION = "Add connection…"
 NO_SCHEMA = "(default)"
@@ -46,6 +48,8 @@ CANCEL_GRACE_S = 5.0
 PLAN_TIMEOUT_S = 30.0
 META_TIMEOUT_S = 20.0
 TEST_TIMEOUT_S = 25.0
+COMPLETE_TIMEOUT_S = 2.0
+COMPLETE_WINDOW = 100_000  # characters around the caret sent for completion in a big file
 
 # the backend's own error codes (backend/server.py)
 AUTH_FAILED = 1001
@@ -92,7 +96,6 @@ class ResultsPage(api.PreviewSession):
         self.surface = surface
         self.tab = client.tab(view)
         self.tab.page = self
-        self.showing = False
         surface.on_message(self.from_page)
         surface.post(self.tab.model.replay(page_size=client.page_size()))
 
@@ -117,11 +120,11 @@ class ResultsPage(api.PreviewSession):
         elif kind == "cancel":
             self.client.cancel(self.tab)
 
-    def shown(self) -> None:
-        self.showing = True
-
-    def hidden(self) -> None:
-        self.showing = False
+    def layout_changed(self, state: api.PreviewLayoutState) -> None:
+        """Collapsed / expanded (by the user or the plugin): the toolbar's *Results*
+        toggle shows it."""
+        if self.client.toolbar is not None and self.view.is_alive:
+            self.client.toolbar.update(self.view)
 
     def dispose(self) -> None:
         if self.tab.page is self:
@@ -137,7 +140,10 @@ class SqlClient:
         self.connections: dict[str, list[cx.Connection]] = {}  # by project folder
         self.problems: list[str] = []
         self.toolbar: api.TabToolbar | None = None
+        self.results: api.PreviewProvider | None = None
+        self.problems_of: api.DiagnosticCollection | None = None
         self._watched: set[int] = set()
+        self.schema_tree = SchemaTree(self)
 
     # == setup ===================================================================================
     def activate(self) -> None:
@@ -150,10 +156,17 @@ class SqlClient:
             "sql.add_connection": self.cmd_add_connection,
             "sql.edit_connection": self.cmd_edit_connection,
             "sql.choose_connection": self.cmd_choose_connection,
+            "sql.toggle_results": self.cmd_toggle_results,
+            "sql.refresh_databases": self.schema_tree.cmd_refresh,
+            "sql.select_rows": self.schema_tree.cmd_select_rows,
+            "sql.open_console": self.schema_tree.cmd_open_console,
+            "sql.copy_name": self.schema_tree.cmd_copy_name,
+            "sql.insert_name": self.schema_tree.cmd_insert_name,
+            "sql.show_ddl": self.schema_tree.cmd_show_ddl,
         }
         for cid, fn in commands.items():
             ctx.commands.register(cid, fn)
-        ctx.preview_provider(
+        self.results = ctx.preview_provider(
             PROVIDER,
             title="Results",
             entry="web/results.html",
@@ -196,9 +209,21 @@ class SqlClient:
                     when=RUNNING_KEY,
                 ),
                 api.ToolbarLabel("state", ""),
+                api.ToolbarToggle(
+                    "results",
+                    "Results",
+                    command="sql.toggle_results",
+                    checked=self.results_open,
+                    tooltip="Show / hide the results panel (SQL: Toggle Results)",
+                ),
             ],
         )
         ctx.hover_provider(self.hover, syntaxes=[SYNTAX], timeout=2.0)
+        ctx.completion_provider(
+            self.complete, syntaxes=[SYNTAX], trigger_characters=["."], timeout=COMPLETE_TIMEOUT_S
+        )
+        self.schema_tree.create(ctx)
+        self.problems_of = ctx.diagnostics(NAME)
         ctx.events.on("settings_changed", self.on_settings_changed)
         ctx.events.on("view_activated", self.on_view_activated)
         ctx.events.on("file_opened", self.on_view_activated)
@@ -212,6 +237,11 @@ class SqlClient:
     def setting(self, key: str, default: Any) -> Any:
         value = self.ctx.settings.get_own(key, default)
         return default if value is None else value
+
+    def results_default(self) -> str:
+        """``sql_client.results_panel``: ``"shown"`` or ``"collapsed"`` for new tabs."""
+        value = str(self.setting("results_panel", "shown") or "shown").strip().lower()
+        return value if value in ("shown", "collapsed") else "shown"
 
     def page_size(self) -> int:
         try:
@@ -236,33 +266,38 @@ class SqlClient:
     def known_connections(self) -> list[cx.Connection]:
         return self.connections.get(self._key(), [])
 
+    def connections_loaded(self) -> bool:
+        return self._key() in self.connections
+
+    def project_key(self) -> str:
+        """The active window's project (``""``: none) — whose connections are known."""
+        return self._key()
+
     def find_connection(self, name: str | None) -> cx.Connection | None:
         return next((c for c in self.known_connections() if c.name == name), None)
 
+    def layers(self) -> cx.Layers:
+        """The connections of the user settings and the active project, layer by layer."""
+        s = self.ctx.settings.inspect(cx.KEY)
+        return cx.layers_of(s.user, s.project, has_user=s.has_user, has_project=s.has_project)
+
     def reload_connections(self, then: Callable[[], None] | None = None) -> None:
-        root = self.project_root()
-        user_file = cx.user_settings_file()
-        project = cx.project_file(root) if root is not None else None
-        from_editor = self.ctx.settings.get_own(cx.KEY, [])
-
-        def done(layers: cx.Layers) -> None:
-            conns = cx.effective(layers, from_editor)
-            self.connections[self._key(root)] = conns
-            if layers.problems and layers.problems != self.problems:
-                for p in layers.problems:
-                    self.ctx.log.warning(p)
-                window = self.ctx.window
-                if window is not None:
-                    window.status_message(f"SQL: {layers.problems[0]}", 8.0)
-            self.problems = layers.problems
-            for tab in self.tabs.values():  # tabs opened before the connections were known
-                if tab.connection is None:
-                    tab.connection = self.default_connection()
-            self.refresh_all()
-            if then is not None:
-                then()
-
-        self.ctx.run_async(lambda: cx.read_layers(user_file, project), on_done=done)
+        layers = self.layers()
+        self.connections[self._key()] = cx.effective(layers)
+        if layers.problems and layers.problems != self.problems:
+            for p in layers.problems:
+                self.ctx.log.warning(p)
+            window = self.ctx.window
+            if window is not None:
+                window.status_message(f"SQL: {layers.problems[0]}", 8.0)
+        self.problems = layers.problems
+        for tab in self.tabs.values():  # tabs opened before the connections were known
+            if tab.connection is None:
+                tab.connection = self.default_connection()
+        self.refresh_all()
+        self.schema_tree.refresh()
+        if then is not None:
+            then()
 
     def on_settings_changed(self, event: api.Event) -> None:
         if any(k == NAME or k.startswith(f"{NAME}.") for k in event.keys):
@@ -272,6 +307,8 @@ class SqlClient:
         self.gc()
         if self._key() not in self.connections:
             self.reload_connections()
+        elif self.schema_tree.shown_for not in (None, self.project_key()):
+            self.schema_tree.refresh()  # another project: its connections
         view = event.view
         if view is not None and view.syntax == SYNTAX:
             self.tab(view)
@@ -286,8 +323,41 @@ class SqlClient:
             tab.schema = state.get("schema") or None
             if tab.connection is None:
                 tab.connection = self.default_connection()
+            self.apply_results_default(view, state)
             self.refresh(tab)
         return tab
+
+    def apply_results_default(self, view: api.View, state: dict[str, Any]) -> None:
+        """A tab seen for the first time starts with the results panel as
+        ``sql_client.results_panel`` says; the tab remembers that it did (its layout is the
+        user's afterwards, also after a restart)."""
+        if self.results is None or state.get(RESULTS_KEY) or view.syntax != SYNTAX:
+            return
+        if self.results_default() != "collapsed":
+            return
+        if self.results.hide(view):
+            view.set_state({**view.get_state(), RESULTS_KEY: "collapsed"})
+
+    def results_open(self, view: api.View) -> bool:
+        """The tab shows its results panel (the toolbar's *Results* toggle)."""
+        state = self.results.state(view) if self.results is not None else None
+        return state is not None and state.preview_visible
+
+    def cmd_toggle_results(self, c: api.CommandContext) -> None:
+        """Show or hide the results panel of this SQL tab."""
+        view = self.view_of(c)
+        if view is None or self.results is None:
+            return
+        if self.results.state(view) is None:
+            if c.window is not None:
+                c.window.status_message("SQL: this tab has no results panel")
+            return
+        if self.results_open(view):
+            self.results.hide(view)
+        else:
+            self.results.show(view)
+        if self.toolbar is not None:
+            self.toolbar.update(view)
 
     def default_connection(self) -> str | None:
         """``sql_client.default_connection``, else the only connection there is."""
@@ -394,13 +464,17 @@ class SqlClient:
                 self.refresh(tab)
 
     # == backend =================================================================================
+    def shared_backend(self) -> api.Backend:
+        """The plugin's backend process (the tabs' sessions and the schema cache)."""
+        b = self.ctx.backend("main")
+        if id(b) not in self._watched:
+            self._watched.add(id(b))
+            b.on_state(lambda state, b=b: self.on_backend_state(b, state))
+        return b
+
     def backend(self, tab: Tab) -> api.Backend:
         if tab.backend is None:
-            tab.backend = self.ctx.backend("main")
-            b = tab.backend
-            if id(b) not in self._watched:
-                self._watched.add(id(b))
-                b.on_state(lambda state, b=b: self.on_backend_state(b, state))
+            tab.backend = self.shared_backend()
         return tab.backend
 
     def on_backend_state(self, backend: api.Backend, state: str) -> None:
@@ -516,12 +590,9 @@ class SqlClient:
             tab.page.post(msg)
 
     def show_panel(self, tab: Tab) -> None:
-        """Make sure the results panel is there (it may be collapsed)."""
-        page = tab.page
-        if page is not None and page.showing:
-            return
-        if self.ctx.window is not None and self.ctx.window.active_view() is tab.view:
-            self.ctx.commands.execute("view.toggle_preview_panel")
+        """Expand the results panel when it is collapsed (a statement runs)."""
+        if self.results is not None and tab.view.is_alive and not self.results_open(tab.view):
+            self.results.show(tab.view)
 
     def mark_error(self, tab: Tab, out: dict[str, Any]) -> None:
         view = tab.view
@@ -537,10 +608,26 @@ class SqlClient:
             position=out.get("position") if isinstance(out.get("position"), int) else None,
             line=out.get("line") if isinstance(out.get("line"), int) else None,
         )
-        view.highlight(
-            ERROR_KEY, [api.Region(spot.start, spot.end)], style="squiggle", color="#e05252"
-        )
-        view.annotate(ERROR_KEY, spot.line, f"SQL error: {out.get('message', '')}")
+        message = str(out.get("message", ""))
+        if self.problems_of is not None:  # squiggle, Problems pane, F8; follows edits
+            code = out.get("sqlstate")
+            self.problems_of.set(
+                view,
+                [
+                    api.Diagnostic(
+                        message or "SQL error",
+                        "error",
+                        region=api.Region(spot.start, spot.end),
+                        code=str(code) if code else None,
+                    )
+                ],
+            )
+        view.annotate(ERROR_KEY, spot.line, f"SQL error: {message}")
+
+    def clear_error(self, view: api.View) -> None:
+        view.clear_decorations(ERROR_KEY)
+        if self.problems_of is not None:
+            self.problems_of.clear(view)
 
     # == running =================================================================================
     def view_of(self, c: api.CommandContext) -> api.View | None:
@@ -582,7 +669,7 @@ class SqlClient:
         tab.running, tab.run_text, tab.run_started = True, text, time.monotonic()
         tab.phase = "plan"
         self.remember(tab)  # the tab keeps the connection it ran against
-        view.clear_decorations(ERROR_KEY)
+        self.clear_error(view)
         self.ctx.set_context(RUNNING_KEY, True, view=view)
         self.post(tab, tab.model.reset(conn.name))
         self.refresh(tab)
@@ -686,6 +773,8 @@ class SqlClient:
                     self.note(tab, "info", f"{n} statements done ({took})")
             elif isinstance(summary_, dict) and summary_.get("cancelled"):
                 self.note(tab, "warning", f"Cancelled ({took})")
+            if isinstance(summary_, dict) and summary_.get("schema_changed"):
+                self.schema_tree.refresh(conn.name)  # the backend dropped its cache
             self.finish(tab, token)
 
         self.ctx.run_async(
@@ -791,26 +880,23 @@ class SqlClient:
         )
 
     def export(self, tab: Tab, result_id: int, scope: str, offset: int) -> None:
+        """Ask where (the system's Save dialog), then stream the result (``scope``
+        ``"all"``) or one page to that CSV file."""
         window = self.ctx.window
         if window is None or tab.backend is None:
             return
         backend = tab.backend
-        root = self.project_root()
-        folder = root if root is not None else Path.home()
         stamp = time.strftime("%Y%m%d-%H%M%S")
-        default = folder / f"{file_stem(tab.connection or 'result')}-{stamp}.csv"
-        dialog = window.web_dialog(
-            "web/export.html",
-            title="Export to CSV",
-            size=(560, 260),
-            data={"path": str(default), "scope": scope, "page_size": self.page_size()},
+        what = "page" if scope == "page" else "all"
+        pending = window.save_file_dialog(
+            title="Export this page to CSV" if what == "page" else "Export all rows to CSV",
+            default_path=f"{file_stem(tab.connection or 'result')}-{stamp}.csv",
+            filters=[("CSV files", "*.csv"), ("All files", "*")],
         )
 
-        def chosen(result: Any) -> None:
-            if not isinstance(result, dict) or not result.get("path"):
+        def chosen(path: Path | None) -> None:
+            if path is None:
                 return
-            path = export_path(str(result["path"]), folder)
-            what = "page" if result.get("scope") == "page" else "all"
             self.note(
                 tab, "info", f"Exporting {'this page' if what == 'page' else 'all rows'} to {path}…"
             )
@@ -846,7 +932,7 @@ class SqlClient:
                 ),
             )
 
-        dialog.then(chosen)
+        pending.then(chosen, on_error=lambda e: self.note(tab, "error", f"Export failed: {e}"))
 
     # == connections: commands ===================================================================
     def choose_connection(
@@ -894,8 +980,7 @@ class SqlClient:
             return
 
         def open_for(name: str) -> None:
-            view = window.new_file(title=f"SQL: {name}", syntax=SYNTAX, state={"connection": name})
-            self.tab(view)
+            self.open_console(name)
 
         if connection is not None:
             open_for(connection)
@@ -915,6 +1000,48 @@ class SqlClient:
 
         window.quick_panel(items, picked, placeholder="Console for connection…")
 
+    def open_console(self, name: str, *, schema: str | None = None) -> api.View | None:
+        """A new untitled SQL tab of the connection ``name`` (and ``schema``)."""
+        window = self.ctx.window
+        if window is None:
+            return None
+        state = {"connection": name, **({"schema": schema} if schema else {})}
+        view = window.new_file(title=f"SQL: {name}", syntax=SYNTAX, state=state)
+        self.tab(view)
+        return view
+
+    def run_in_console(self, name: str, sql: str) -> None:
+        """Append ``sql`` to a console of the connection ``name`` — the active tab when it
+        is one, else the newest other console of it (brought to the front), else a new
+        console — select it and run it."""
+        window = self.ctx.window
+        if window is None:
+            return
+
+        def usable(v: api.View) -> bool:
+            if not v.is_alive or v.path is not None or v.syntax != SYNTAX:
+                return False
+            tab = self.tabs.get(v.id)
+            return tab is not None and tab.connection == name and not tab.running
+
+        view = window.active_view()
+        if view is None or not usable(view):
+            view = None
+            for v in reversed(window.views()):
+                if usable(v) and v.activate():  # False: closed or in a project in the back
+                    view = v
+                    break
+        if view is None:
+            view = self.open_console(name)
+        if view is None:
+            return
+        text = view.text()
+        sep = "" if not text.strip() else ("\n" if text.endswith("\n") else "\n\n")
+        start = view.length() + len(sep)
+        view.insert(view.length(), sep + sql)
+        view.set_selections([(start, start + len(sql))])
+        self.run(view, "selection")
+
     def cmd_add_connection(self, c: api.CommandContext) -> None:
         """Add a connection with a form: dialect, server or SQLite file, read-only, and a
         password kept in the system keychain."""
@@ -922,11 +1049,15 @@ class SqlClient:
         tab = self.tab(view) if view is not None and view.syntax == SYNTAX else None
         self.open_form(None, tab)
 
-    def cmd_edit_connection(self, c: api.CommandContext, name: str | None = None) -> None:
+    def cmd_edit_connection(
+        self, c: api.CommandContext, name: str | None = None, item: dict[str, Any] | None = None
+    ) -> None:
         """Edit a connection in the form (this tab's, else one you pick)."""
         window = c.window
         if window is None:
             return
+        if name is None and isinstance(item, dict) and isinstance(item.get("data"), dict):
+            name = item["data"].get("conn")  # the Databases tree's context menu
         view = c.view or window.active_view()
         tab = self.tab(view) if view is not None and view.syntax == SYNTAX else None
         target = name or (tab.connection if tab is not None else None)
@@ -1047,10 +1178,8 @@ class SqlClient:
             return
         password = str(result.get("password") or "") or None
         forget = bool(result.get("forget_password"))
-        user_file = cx.user_settings_file()
-        project = cx.project_file(root) if root is not None else None
 
-        def saved(files: Any) -> None:
+        def saved() -> None:
             if window is not None:
                 window.status_message(f"SQL: saved the connection {conn.name!r} ({layer} settings)")
             self.ctx.run_async(self.store_password(conn, original, password, forget))
@@ -1072,13 +1201,30 @@ class SqlClient:
             if window is not None:
                 window.show_error(f"SQL: could not save the connection: {e}")
 
-        self.ctx.run_async(
-            lambda: cx.save(
-                conn, layer=layer, user_file=user_file, project=project, original=original
-            ),
-            on_done=saved,
-            on_error=failed,
-        )
+        def write(layers: cx.Layers) -> None:
+            # the editor edits the files in place (comments kept), one after another
+            writes = cx.plan_save(conn, layer=layer, layers=layers, original=original)
+
+            def step(i: int) -> None:
+                if i == len(writes):
+                    saved()
+                    return
+                scope, value = writes[i]
+                settings = self.ctx.settings
+                try:
+                    pending = (
+                        settings.unset(cx.KEY, scope=scope)  # type: ignore[arg-type]
+                        if value is None
+                        else settings.set(cx.KEY, value, scope=scope)  # type: ignore[arg-type]
+                    )
+                except (TypeError, ValueError) as e:
+                    failed(e)
+                    return
+                pending.then(lambda _: step(i + 1), on_error=failed)
+
+            step(0)
+
+        write(self.layers())
 
     async def store_password(
         self,
@@ -1105,7 +1251,8 @@ class SqlClient:
     # == hover: the columns of a table ==========================================================
     def hover(self, view: api.View, pos: int) -> Any:
         tab = self.tabs.get(view.id)
-        if tab is None or tab.backend is None or not tab.connected:
+        conn = self.find_connection(tab.connection) if tab is not None else None
+        if tab is None or conn is None:
             return None
         line = view.line_region(view.line_of(pos))
         text = view.substr(line)
@@ -1121,14 +1268,16 @@ class SqlClient:
         name = text[a:b].strip(".")
         if not name or name[0].isdigit():
             return None
-        backend = tab.backend
-        session = tab.session
+        backend = self.shared_backend()
+        params = {
+            "connection": conn.to_backend(self.project_root()),
+            "schema": tab.schema,
+            "table": name,
+        }
         region = api.Region(line.begin + a, line.begin + b)
 
         async def columns() -> api.Hover | None:
-            cols = await backend.request(
-                "columns", {"session": session, "table": name}, timeout=1.5
-            )
+            cols = await backend.request("columns", params, timeout=1.5)
             if not cols:
                 return None
             rows = [
@@ -1142,19 +1291,51 @@ class SqlClient:
 
         return columns()
 
+    # == completion: names from the schema cache ================================================
+    def complete(self, view: api.View, pos: int) -> Any:
+        """Tables, columns (aliases resolved), schemas, functions and keywords at ``pos`` —
+        worked out by the backend from the statement and its schema cache. Never waits: a
+        coroutine on the editor's loop; the editor drops it when the list closes."""
+        tab = self.tabs.get(view.id)
+        conn = self.find_connection(tab.connection) if tab is not None else None
+        if tab is None or conn is None:
+            return None
+        start, end = 0, view.length()
+        if end > 2 * COMPLETE_WINDOW:  # a big file: the part around the caret
+            start = view.line_region(view.line_of(max(0, pos - COMPLETE_WINDOW))).begin
+            end = view.line_region(view.line_of(min(end, pos + COMPLETE_WINDOW))).end
+        params = {
+            "connection": conn.to_backend(self.project_root()),
+            "schema": tab.schema,
+            "text": view.substr(api.Region(start, end)),
+            "caret": pos - start,
+        }
+        backend = self.shared_backend()
+
+        async def ask() -> list[api.CompletionItem]:
+            out = await backend.request("complete", params, timeout=COMPLETE_TIMEOUT_S - 0.2)
+            items = out.get("items", []) if isinstance(out, dict) else []
+            return [completion_item(i) for i in items if isinstance(i, dict) and i.get("label")]
+
+        return ask()
+
+
+def completion_item(item: dict[str, Any]) -> api.CompletionItem:
+    """The backend's ``{label, kind, sort, detail?, documentation?, insert?}`` as an
+    editor completion item."""
+    kind = str(item.get("kind") or "text")
+    return api.CompletionItem(
+        str(item["label"]),
+        kind if kind in api.COMPLETION_KINDS else "text",  # type: ignore[arg-type]
+        detail=item.get("detail") or None,
+        documentation=item.get("documentation") or None,
+        insert_text=item.get("insert") or None,
+        sort_text=item.get("sort") or None,
+    )
+
 
 def _name_char(ch: str) -> bool:
     return ch.isalnum() or ch in '_$."`'
-
-
-def export_path(text: str, folder: Path) -> Path:
-    """The file a CSV export goes to: ``~`` expanded, a relative name taken from ``folder``,
-    ``..`` resolved by the name alone — on Linux and macOS ``out/../x.csv`` would otherwise
-    need an ``out`` folder to exist, as the system resolves ``..`` on the disk."""
-    path = Path(text.strip()).expanduser()
-    if not path.is_absolute():
-        path = folder / path
-    return Path(os.path.normpath(path))
 
 
 def file_stem(name: str) -> str:

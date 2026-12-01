@@ -16,7 +16,13 @@
         <span id="range" class="muted"></span>
         <button id="prev" type="button" title="Previous page">‹</button>
         <button id="next" type="button" title="Next page">›</button>
-        <button id="export" type="button" title="Export to a CSV file">CSV…</button>
+        <span id="export-wrap">
+          <button id="export" type="button" title="Export to a CSV file" aria-haspopup="menu" aria-expanded="false">CSV ▾</button>
+          <span id="export-menu" class="menu" role="menu" hidden>
+            <button type="button" role="menuitem" data-scope="all" title="Every row, streamed from the database to the file">All rows…</button>
+            <button type="button" role="menuitem" data-scope="page" title="The rows of this page">This page…</button>
+          </span>
+        </span>
         <button id="clear" type="button" title="Clear the messages" hidden>Clear</button>
       </div>
     </div>

@@ -1,8 +1,9 @@
 """Fixtures of the SQL client tests: the backend's handlers with a stand-in for the editor's
-backend runner, and the databases — SQLite always, PostgreSQL and MySQL / MariaDB when
-``U3K_TEST_POSTGRES`` / ``U3K_TEST_MYSQL`` name a server
+backend runner, and the databases — SQLite always, PostgreSQL, MySQL and MariaDB when
+``U3K_TEST_POSTGRES`` / ``U3K_TEST_MYSQL`` / ``U3K_TEST_MARIADB`` name a server
 (``postgresql://user:password@host:port/database``, ``mysql://…``; the CI's service
-containers). Each test gets its own tables and drops them afterwards."""
+containers; MariaDB runs as dialect ``mysql``). Each test gets its own tables and drops
+them afterwards."""
 
 from __future__ import annotations
 
@@ -176,22 +177,27 @@ def _from_url(dialect: str, url: str) -> tuple[dict[str, Any], str | None]:
     return cfg, (unquote(u.password) if u.password else None)
 
 
-SERVERS = {"postgresql": "U3K_TEST_POSTGRES", "mysql": "U3K_TEST_MYSQL"}
+SERVERS = {
+    "postgresql": "U3K_TEST_POSTGRES",
+    "mysql": "U3K_TEST_MYSQL",
+    "mariadb": "U3K_TEST_MARIADB",
+}
 
 
-def make_db(dialect: str, tmp_path: Path) -> Db:
-    if dialect == "sqlite":
+def make_db(server: str, tmp_path: Path) -> Db:
+    if server == "sqlite":
         path = tmp_path / "test.db"
         sqlite3.connect(path).close()
         return Db("sqlite", {"path": str(path)}, None)
-    url = os.environ.get(SERVERS[dialect])
+    url = os.environ.get(SERVERS[server])
     if not url:
-        pytest.skip(f"{SERVERS[dialect]} is not set (a {dialect} server for the tests)")
+        pytest.skip(f"{SERVERS[server]} is not set (a {server} server for the tests)")
+    dialect = "mysql" if server == "mariadb" else server
     cfg, password = _from_url(dialect, url)
     return Db(dialect, cfg, password)
 
 
-@pytest.fixture(params=["sqlite", "postgresql", "mysql"])
+@pytest.fixture(params=["sqlite", "postgresql", "mysql", "mariadb"])
 def db(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Db]:
     d = make_db(request.param, tmp_path)
     yield d

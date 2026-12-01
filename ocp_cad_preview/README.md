@@ -4,7 +4,9 @@ A live 3D preview for **CadQuery** and **build123d** scripts in
 [Untitled 3000](https://github.com/mstaniszczak/untitled3000) — the panels of CQ-editor
 (objects, workplane inspector, variables, parameters, console, log) next to a full editor.
 
-**Work in progress** — not released yet. Needs **Untitled 3000 0.5.0** (plugin API 1.3).
+Version 0.2.0 needs **Untitled 3000 0.5.0** (plugin API 1.3: file watching, debug sessions,
+diagnostics, host services, save dialogs). On Untitled 3000 0.4.0 use
+`ocp_cad_preview/v0.1.0`.
 
 The script runs in your **project's** Python environment (`.untitled/project.json`
 `"python"`, else `.venv` / `venv`; also inside WSL or the project's Docker container), with
@@ -13,7 +15,7 @@ CadQuery 2.8 and build123d 0.13 need different OCP versions, so they cannot shar
 environment.
 
 Install: `https://github.com/mstaniszczak/untitled3000-plugins#ocp_cad_preview` with
-**Plugins: Install from URL…** (once released).
+**Plugins: Install from URL…**.
 
 ## Using it
 

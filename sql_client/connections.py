@@ -1,26 +1,20 @@
 """Connections: ``sql_client.connections`` in the user settings and in a project's
-``.untitled/project.json`` (``"settings"``), merged by name (a project entry wins), plus
-where those files are and the key of a connection's password in the editor's secrets.
-Standard library only — this runs inside the editor.
+``.untitled/project.json`` (``"settings"``), merged by name (a project entry wins) — each
+layer as ``ctx.settings.inspect`` gives it, since the form saves into one of them — the
+writes that save a connection (done by the editor, ``ctx.settings.set``) and the key of a
+connection's password in the editor's secrets. Standard library only — this runs inside
+the editor.
 """
 
 from __future__ import annotations
 
-import os
-import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import jsonc_edit
-
 PLUGIN = "sql_client"
 KEY = "connections"
-USER_PATH = (PLUGIN, KEY)
-PROJECT_PATH = ("settings", PLUGIN, KEY)
-PROJECT_FILE = Path(".untitled") / "project.json"
-APP_NAME = "Untitled3000"
 
 DIALECTS = ("postgresql", "mysql", "sqlite")
 ALIASES = {
@@ -232,130 +226,80 @@ def merge(user: Sequence[Connection], project: Sequence[Connection]) -> list[Con
     return out + [c for c in project if c.name in by_name]
 
 
-# -- the files ---------------------------------------------------------------------------------
-def user_config_dir(
-    env: Mapping[str, str] | None = None, platform: str | None = None, home: Path | None = None
-) -> Path:
-    """The editor's user configuration folder — what it computes with ``platformdirs``
-    (``user_config_dir("Untitled3000", roaming=True)``), or ``<U3K_HOME>/config``."""
-    env = os.environ if env is None else env
-    platform = sys.platform if platform is None else platform
-    home = Path.home() if home is None else home
-    if env.get("U3K_HOME"):
-        return Path(env["U3K_HOME"]) / "config"
-    if platform == "win32":
-        base = env.get("APPDATA") or str(home / "AppData" / "Roaming")
-        return Path(base) / APP_NAME
-    if platform == "darwin":
-        return home / "Library" / "Application Support" / APP_NAME
-    base = env.get("XDG_CONFIG_HOME", "").strip() or str(home / ".config")
-    return Path(base) / APP_NAME
-
-
-def user_settings_file(env: Mapping[str, str] | None = None, platform: str | None = None) -> Path:
-    return user_config_dir(env, platform) / "settings.jsonc"
-
-
-def project_file(root: Path) -> Path:
-    return root / PROJECT_FILE
-
-
-def _read(path: Path) -> str | None:
-    try:
-        return path.read_text(encoding="utf-8-sig")
-    except FileNotFoundError:
-        return None
-
-
+# -- the layers (ctx.settings.inspect) ---------------------------------------------------------
 @dataclass
 class Layers:
-    """What the files say: None = the file or the key is not there."""
+    """What the user settings file and the project's ``project.json`` say, each on its own
+    (``ctx.settings.inspect``): the connections (None: the layer does not set the key), the
+    lists as written (unusable entries too), and the problems found."""
 
     user: list[Connection] | None
     project: list[Connection] | None
     problems: list[str]
+    user_raw: list[Any] | None = None
+    project_raw: list[Any] | None = None
 
 
-def read_layers(user_file: Path, project: Path | None) -> Layers:
-    """Read both files (in a worker thread: file I/O)."""
+def layers_of(
+    user: Any, project: Any, *, has_user: bool = True, has_project: bool = True
+) -> Layers:
+    """:class:`Layers` from the two layers' own values (``SettingLayers.user`` /
+    ``.project``)."""
     problems: list[str] = []
-    out: list[list[Connection] | None] = []
-    for path, keys, source in ((user_file, USER_PATH, "user"), (project, PROJECT_PATH, "project")):
-        text = _read(path) if path is not None else None
-        if text is None:
-            out.append(None)
+    conns: list[list[Connection] | None] = []
+    raws: list[list[Any] | None] = []
+    for raw, has, source in ((user, has_user, "user"), (project, has_project, "project")):
+        if not has or raw is None:
+            conns.append(None)
+            raws.append(None)
             continue
-        try:
-            raw = jsonc_edit.get(text, keys)
-        except jsonc_edit.JsoncError as e:
-            problems.append(f"{path}: {e}")
-            out.append(None)
-            continue
-        if raw is None:
-            out.append(None)
-            continue
-        conns, more = parse_list(raw, source=source)
+        parsed, more = parse_list(raw, source=source)
         problems += more
-        out.append(conns)
-    return Layers(out[0], out[1], problems)
+        conns.append(parsed)
+        raws.append(raw if isinstance(raw, list) else None)
+    return Layers(conns[0], conns[1], problems, raws[0], raws[1])
 
 
-def effective(layers: Layers, from_editor: Any) -> list[Connection]:
-    """The connections to offer: both files merged by name. ``from_editor`` (the value the
-    editor's settings give, project over user) is the fallback when the user settings file
-    could not be found where the editor keeps it."""
-    if layers.user is None:
-        fallback, _ = parse_list(from_editor, source="user")
-        if layers.project is None:
-            return fallback
-        if fallback and {c.name for c in fallback} != {c.name for c in layers.project}:
-            return merge(fallback, layers.project)
-        return list(layers.project)
-    return merge(layers.user, layers.project or [])
+def effective(layers: Layers) -> list[Connection]:
+    """The connections to offer: both layers merged by name (a project entry wins)."""
+    return merge(layers.user or [], layers.project or [])
 
 
-# -- writing -----------------------------------------------------------------------------------
-def save(
-    conn: Connection,
-    *,
-    layer: str,
-    user_file: Path,
-    project: Path | None,
-    original: Connection | None = None,
-) -> list[Path]:
-    """Write ``conn`` into the ``layer`` (``"user"`` / ``"project"``) file, keeping its
-    comments; an ``original`` of another layer (or name) is removed from its file. Returns
-    the files written. File I/O: call it in a worker thread."""
-    if layer == "project" and project is None:
-        raise ValueError("there is no project folder to save the connection in")
-    target = user_file if layer == "user" else project
-    assert target is not None
-    path = USER_PATH if layer == "user" else PROJECT_PATH
-    written: list[Path] = []
-    text = _read(target) or ""
+# -- writing (through the editor: ctx.settings.set / unset) -----------------------------------
+def upsert(items: Sequence[Any], entry: Mapping[str, Any], name: str) -> list[Any]:
+    """``items`` with the connection called ``name`` replaced by ``entry`` (in its place),
+    or ``entry`` added at the end. Other entries — also ones the plugin cannot use — stay
+    as they are."""
+    out = list(items)
+    for i, item in enumerate(out):
+        if isinstance(item, Mapping) and item.get("name") == name:
+            out[i] = dict(entry)
+            return out
+    return [*out, dict(entry)]
+
+
+def remove(items: Sequence[Any], name: str) -> list[Any]:
+    """``items`` without the connection called ``name``."""
+    return [i for i in items if not (isinstance(i, Mapping) and i.get("name") == name)]
+
+
+def plan_save(
+    conn: Connection, *, layer: str, layers: Layers, original: Connection | None = None
+) -> list[tuple[str, list[Any] | None]]:
+    """The settings writes that save ``conn`` into ``layer`` (``"user"`` / ``"project"``):
+    ``[(scope, the new list of sql_client.connections or None = unset)]`` — the target
+    layer first; an ``original`` of the other layer is removed from it."""
+    items = (layers.user_raw if layer == "user" else layers.project_raw) or []
     old_name = original.name if original is not None and original.source == layer else conn.name
-    new = jsonc_edit.upsert_item(text, path, conn.to_settings(), name=old_name)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    _write(target, new)
-    written.append(target)
+    writes: list[tuple[str, list[Any] | None]] = [
+        (layer, upsert(items, conn.to_settings(), old_name))
+    ]
     if original is not None and original.source != layer:
-        other = user_file if original.source == "user" else project
-        other_path = USER_PATH if original.source == "user" else PROJECT_PATH
-        if other is not None:
-            text = _read(other)
-            if text is not None:
-                stripped = jsonc_edit.remove_item(text, other_path, original.name)
-                if stripped != text:
-                    _write(other, stripped)
-                    written.append(other)
-    return written
-
-
-def _write(path: Path, text: str) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    with tmp.open("w", encoding="utf-8", newline="") as f:
-        f.write(text)
-    os.replace(tmp, path)
+        other = (layers.user_raw if original.source == "user" else layers.project_raw) or []
+        rest = remove(other, original.name)
+        if rest != other:
+            writes.append((original.source, rest or None))
+    return writes
 
 
 # -- secrets -----------------------------------------------------------------------------------
