@@ -29,6 +29,19 @@ class SqlView(FakeView):
         super().__init__(text, **kwargs)
         self.highlights: dict[str, tuple[list[api.Region], str]] = {}
         self.annotations: dict[str, tuple[int, str | None]] = {}
+        self.activated: list[bool] = []  # View.activate(focus=…) calls
+        self.window_of: SqlWindow | None = None
+
+    def activate(self, *, focus: bool = True) -> bool:
+        """Like the editor: the tab becomes the active one of its window."""
+        if not self.is_alive:
+            return False
+        self.activated.append(focus)
+        w = self.window_of
+        if w is not None and self in w._views:
+            w._views.remove(self)
+            w._views.append(self)
+        return True
 
     def highlight(
         self,
@@ -584,6 +597,7 @@ class SqlWindow(FakeWindow):
         state: dict[str, Any] | None = None,
     ) -> api.View:
         view = SqlView(text, syntax=syntax or "plain")
+        view.window_of = self
         view.state = dict(state or {})
         self.titles = [*getattr(self, "titles", []), title]
         self._views.append(view)
@@ -591,6 +605,8 @@ class SqlWindow(FakeWindow):
 
     def add(self, view: FakeView) -> FakeView:
         self._views.append(view)
+        if isinstance(view, SqlView):
+            view.window_of = self
         return view
 
     def web_dialog(

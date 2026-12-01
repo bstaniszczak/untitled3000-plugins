@@ -16,7 +16,8 @@ Needs Untitled 3000 0.5.0 (plugin API 1.3).
   context menu: **SQL: Select First 100 Rows**, **SQL: Open Console Here**, **SQL: Copy
   Name**, **SQL: Insert Name at Caret**, **SQL: Show DDL**, **SQL: Edit Connection…** and
   **SQL: Refresh Databases**; the tree is read again after a DDL statement. Copy Name
-  uses the editor's clipboard (`ctx.clipboard`).
+  uses the editor's clipboard (`ctx.clipboard`); Select First 100 Rows brings the
+  connection's console to the front (`View.activate`).
 - **Completion while typing** (plugin API 1.3 completion providers): tables and views after
   `FROM` / `JOIN` / `INTO` / `UPDATE` / `TABLE`, a schema's objects after `schema.`, the
   columns of a table after `alias.` (aliases of the statement resolved, also when `FROM`

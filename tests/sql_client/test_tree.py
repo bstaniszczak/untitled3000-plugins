@@ -157,6 +157,31 @@ def test_select_first_rows_runs_in_a_console(ctx: SqlContext) -> None:
     assert "select a table" in window.statuses[-1]
 
 
+def test_select_first_rows_brings_a_console_of_its_connection_forward(
+    ctx: SqlContext,
+) -> None:
+    t = tree(ctx)
+    customers = menu_item(t.find("local", "Tables", "customers"))
+    ctx.run_cmd("sql.select_rows", None, item=customers)
+    ctx.run_all()
+    window = ctx.window
+    assert isinstance(window, SqlWindow)
+    console = window.views()[-1]
+    assert isinstance(console, SqlView)
+    other = window.add(SqlView("select 1", syntax="sql", path=Path("q.sql")))  # a file tab
+    client(ctx).tab(other)
+    ctx.run_cmd("sql.select_rows", None, item=customers)
+    assert console.activated == [True]  # View.activate: shown and focused
+    assert window.active_view() is console and len(window.views()) == 2
+    assert console.text().count("SELECT * FROM customers") == 2
+    ctx.run_all()
+    # a console closed meanwhile: a new one
+    console.close()
+    ctx.run_cmd("sql.select_rows", None, item=customers)
+    assert window.views()[-1] is not console and len(window.views()) == 3
+    ctx.run_all()
+
+
 def test_select_first_rows_from_the_selection(ctx: SqlContext) -> None:
     t = tree(ctx)
     t.selected = t.find("local", "Tables", "orders")

@@ -1012,8 +1012,8 @@ class SqlClient:
 
     def run_in_console(self, name: str, sql: str) -> None:
         """Append ``sql`` to a console of the connection ``name`` — the active tab when it
-        is one, else another console that shows its results panel, else a new console —
-        select it and run it."""
+        is one, else the newest other console of it (brought to the front), else a new
+        console — select it and run it."""
         window = self.ctx.window
         if window is None:
             return
@@ -1028,9 +1028,7 @@ class SqlClient:
         if view is None or not usable(view):
             view = None
             for v in reversed(window.views()):
-                tab = self.tabs.get(v.id)
-                if usable(v) and tab is not None and tab.page is not None:
-                    tab.page.surface.focus()  # shows the tab (the API has no View.focus)
+                if usable(v) and v.activate():  # False: closed or in a project in the back
                     view = v
                     break
         if view is None:

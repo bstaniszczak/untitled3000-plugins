@@ -141,7 +141,7 @@ connection with a password asks for it like a statement does). The right-click m
 
 | Entry | Command | |
 |---|---|---|
-| *Select First 100 Rows* | **SQL: Select First 100 Rows** (`sql.select_rows`) | tables and views: `SELECT * … LIMIT 100`, appended to the active console of that connection (else another console of it, else a new one) and run |
+| *Select First 100 Rows* | **SQL: Select First 100 Rows** (`sql.select_rows`) | tables and views: `SELECT * … LIMIT 100`, appended to the active console of that connection (else its newest other console, brought to the front; else a new one) and run |
 | *Open Console Here* | **SQL: Open Console Here** (`sql.open_console`) | a new console of the connection, set to the item's schema |
 | *Copy Name* | **SQL: Copy Name** (`sql.copy_name`) | the name to the clipboard — schema-qualified for tables, views, functions and sequences, quoted where needed |
 | *Insert Name at Caret* | **SQL: Insert Name at Caret** (`sql.insert_name`) | the same name into the active tab (double-clicking a column does it too) |
