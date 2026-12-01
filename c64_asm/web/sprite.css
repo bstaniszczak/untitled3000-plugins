@@ -8,6 +8,8 @@ body {
 #main {
   flex: 1;
   display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
   gap: 12px;
   padding: 8px;
   overflow: auto;
@@ -16,7 +18,8 @@ body {
   image-rendering: pixelated;
   border: 1px solid var(--u3k-border, #444);
   cursor: crosshair;
-  max-width: 100%;
+  width: min(100%, 480px);
+  height: auto;
 }
 #side {
   display: flex;
