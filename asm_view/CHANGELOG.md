@@ -1,0 +1,36 @@
+# Changelog — Assembly View (`asm_view`)
+
+All notable changes to this plugin are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the plugin uses
+[Semantic Versioning](https://semver.org/). Releases are tagged `asm_view/vX.Y.Z`.
+
+## [Unreleased]
+
+The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
+
+### Added
+
+- An **Assembly** preview for `.c`, `.cc`, `.cpp`, `.cxx`, `.rs` and `.go` tabs (*View:
+  Toggle Side-by-Side Preview*, or **Assembly: Show Side by Side**): the buffer — unsaved
+  text too — compiled in a worker thread after each pause in typing. One compile per tab:
+  a newer one stops the stale one (its processes are killed); the output is read as it
+  streams, up to 8 MB.
+- Instructions know their source line (`.loc` for C / C++ / Rust, Go's `(file:line)`):
+  coloured by line, the caret's line lights up its instructions, hovering an instruction
+  lights up its line in the editor, a click jumps there. Lines from headers are dimmed.
+- Only the code: text sections without directives and the assembler's own labels;
+  functions and basic-block labels stay. C++ and Rust names demangled (c++filt,
+  rustfilt).
+- Per tab: `-O0` … `-Os` and Intel / AT&T syntax (x86).
+- C / C++: the compiler of the user settings (`asm_view.cc` / `cxx`), else the compiler of
+  the nearest `compile_commands.json` entry only when it is a known compiler (gcc, clang,
+  cc … with an optional target prefix and version) that PATH resolves to the same file,
+  else clang, gcc or cc from PATH. The database contributes an allow-list of flags only
+  (include paths, defines, standard, target, `-m…`, codegen `-f…`); plugins, response
+  files, `-B`, `-specs=`, `-wrapper` and flags that write files are dropped. Cross
+  compilers such as ESP-IDF's xtensa-esp32-elf-gcc show their target's assembly. Rust:
+  `rustc --crate-type lib --emit asm` on the file. Go: `go build -gcflags=-S`, without cgo
+  and 1.5 s later after typing than other languages (a save compiles at once).
+- The settings that name programs or flags (`cc`, `cxx`, `cflags`, `rustc`, `go`) are read
+  from the user settings only; a project's values for them are ignored (said once).
+- Compile errors in the pane; for Rust and Go (no language server) also as diagnostics.

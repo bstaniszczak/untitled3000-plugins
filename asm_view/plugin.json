@@ -1,0 +1,63 @@
+{
+  "name": "asm_view",
+  "display_name": "Assembly View",
+  "version": "0.1.0",
+  "description": "The assembly a C, C++, Rust or Go file compiles to, next to the source and updated as you type: instructions coloured by their source line, the caret's line lights up its instructions, hover or click an instruction to find its line; -O0…-Os and Intel / AT&T syntax per tab; include paths, defines and target flags from compile_commands.json.",
+  "author": "Piotr Stankiewicz",
+  "entry": "main:activate",
+  "min_editor_version": "0.5.0",
+  "activation": [
+    "on_startup"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "asm_view.show",
+        "title": "Assembly: Show Side by Side",
+        "description": "Show the assembly of the current C / C++ / Rust / Go tab next to it (also View: Toggle Side-by-Side Preview, then pick Assembly)."
+      }
+    ],
+    "settings": {
+      "default_opt": {
+        "default": "-O2",
+        "description": "The optimisation level a tab starts with: -O0, -O1, -O2, -O3 or -Os (the pane changes it per tab)"
+      },
+      "intel_syntax": {
+        "default": true,
+        "description": "x86: Intel syntax instead of AT&T (the pane changes it per tab)"
+      },
+      "cc": {
+        "default": "",
+        "description": "The C compiler (user settings only, e.g. a cross compiler such as xtensa-esp32-elf-gcc); empty: the compile_commands.json entry's compiler when it is a known compiler found on PATH as that same file, else clang, gcc, cc from PATH"
+      },
+      "cxx": {
+        "default": "",
+        "description": "The C++ compiler (user settings only); empty: the compile_commands.json entry's compiler when it is a known compiler found on PATH as that same file, else clang++, g++, c++ from PATH"
+      },
+      "cflags": {
+        "default": [],
+        "description": "More flags for C / C++ (user settings only), e.g. [\"-std=c++20\", \"-march=native\"]"
+      },
+      "use_compile_commands": {
+        "default": true,
+        "description": "Take flags (include paths, defines, standard, target, -m / codegen -f flags) from the nearest compile_commands.json"
+      },
+      "rustc": {
+        "default": "rustc",
+        "description": "The Rust compiler (a name on PATH or a full path; user settings only)"
+      },
+      "rust_edition": {
+        "default": "2021",
+        "description": "The Rust edition the file is compiled as"
+      },
+      "go": {
+        "default": "go",
+        "description": "The Go tool (a name on PATH or a full path; user settings only)"
+      },
+      "demangle": {
+        "default": true,
+        "description": "Demangle C++ and Rust names (c++filt, rustfilt when installed)"
+      }
+    }
+  }
+}

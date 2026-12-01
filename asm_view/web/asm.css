@@ -1,0 +1,94 @@
+/* The assembly preview: the editor's theme variables (set on <html>). */
+:root {
+  color-scheme: light dark;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--u3k-bg, #1e1e1e);
+  color: var(--u3k-fg, #d4d4d4);
+  font-family: var(--u3k-font, system-ui, sans-serif);
+  font-size: var(--u3k-font-size, 13px);
+}
+body {
+  display: flex;
+  flex-direction: column;
+}
+select,
+input {
+  font: inherit;
+  color: var(--u3k-input-fg, var(--u3k-fg));
+  background: var(--u3k-input-bg, var(--u3k-bg));
+  border: 1px solid var(--u3k-border, #444);
+  border-radius: 3px;
+}
+.bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--u3k-border, #333);
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.muted {
+  opacity: 0.7;
+}
+.busy #time::after {
+  content: " ⟳";
+}
+#error {
+  margin: 0;
+  padding: 6px 8px;
+  color: var(--u3k-error, #f14c4c);
+  white-space: pre-wrap;
+  font-family: var(--u3k-mono-font, ui-monospace, monospace);
+  border-bottom: 1px solid var(--u3k-border, #333);
+  max-height: 40%;
+  overflow: auto;
+}
+#rows {
+  flex: 1;
+  overflow: auto;
+  font-family: var(--u3k-mono-font, ui-monospace, monospace);
+  white-space: pre;
+  padding: 2px 0 12px;
+}
+.row {
+  display: flex;
+  cursor: default;
+  border-left: 3px solid transparent;
+}
+.row .ln {
+  width: 4em;
+  text-align: right;
+  padding-right: 8px;
+  opacity: 0.45;
+  flex: none;
+}
+.row.label {
+  font-weight: 600;
+  margin-top: 4px;
+}
+.row.other {
+  opacity: 0.55;
+}
+.row[data-line]:hover {
+  background: var(--u3k-hover, rgba(128, 128, 128, 0.15));
+  cursor: pointer;
+}
+.row.c0 { border-left-color: #4e79a7; }
+.row.c1 { border-left-color: #f28e2b; }
+.row.c2 { border-left-color: #59a14f; }
+.row.c3 { border-left-color: #b07aa1; }
+.row.c4 { border-left-color: #edc948; }
+.row.c5 { border-left-color: #76b7b2; }
+.row.cur {
+  background: var(--u3k-selection, rgba(38, 79, 120, 0.6));
+}
