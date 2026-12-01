@@ -85,6 +85,8 @@ until you hand them over (see *Ctrl keys* below).
   - The list shows as diagnostics (squiggles, the gutter, **F8**, the Problems pane, which
     `:copen` / `:cwindow` open). `:make` / `:grep` go to the first entry (`!`: they do not).
   - `:cnext :cNext :cprevious :cfirst :crewind :clast :cc [N] :clist` walk and list it.
+
+  ![:grep TODO: the matches in the Problems pane, the first one selected, "(1 of 2)" in the status bar](docs/images/quickfix.png)
 - **Scrolling**: `zt zz zb`, `Ctrl-E Y D U F B`.
 - **Search**: `/ ? n N * # g* g#`, which also work with operators (`d/foo<CR>`).
   - Vim patterns: `\< \> \( \) \| \{n,m} \{-} \v \V \c \C \zs \ze` and classes such as
