@@ -33,6 +33,10 @@ Needs Untitled 3000 0.5.0 (plugin API 1.3).
 
 ### Changed
 
+- CSV export: the results panel's **CSV ▾** offers *All rows…* / *This page…* and the file is
+  picked in the system's **Save dialog** (`Window.save_file_dialog`, plugin API 1.3; it asks
+  before replacing a file) instead of a path typed into the plugin's own export dialog,
+  which is gone.
 - The connection form saves through the editor's settings writer (`ctx.settings.set`,
   plugin API 1.3), which keeps the files' comments and layout; the plugin's own JSONC
   editor is gone (a small reader stays: the form needs to know which file a connection is

@@ -207,6 +207,7 @@ function renderTools() {
   $("prev").hidden = !onGrid;
   $("next").hidden = !onGrid;
   $("export").hidden = !onGrid;
+  if (!onGrid) showExportMenu(false);
   $("clear").hidden = state.active !== "messages" || !state.messages.length;
   $("running").hidden = !state.running;
   $("cancel").hidden = !state.running;
@@ -238,10 +239,32 @@ function page(delta) {
 
 $("prev").onclick = () => page(-1);
 $("next").onclick = () => page(1);
-$("export").onclick = () => {
-  const r = activeResult();
-  if (r) u3k.post({ kind: "export", id: r.id, scope: "all", offset: r.offset });
+// CSV ▾: all rows or this page; the plugin asks where with the system's Save dialog
+const exportMenu = $("export-menu");
+function showExportMenu(open) {
+  exportMenu.hidden = !open;
+  $("export").setAttribute("aria-expanded", String(open));
+  if (open) exportMenu.querySelector("button").focus();
+}
+$("export").onclick = (e) => {
+  e.stopPropagation();
+  showExportMenu(exportMenu.hidden);
 };
+for (const b of exportMenu.querySelectorAll("button")) {
+  b.onclick = () => {
+    showExportMenu(false);
+    const r = activeResult();
+    if (r) u3k.post({ kind: "export", id: r.id, scope: b.dataset.scope, offset: r.offset });
+  };
+}
+document.addEventListener("click", () => showExportMenu(false));
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !exportMenu.hidden) {
+    showExportMenu(false);
+    $("export").focus();
+    e.stopPropagation();
+  }
+});
 $("clear").onclick = () => u3k.post({ kind: "clear_messages" });
 $("cancel").onclick = () => u3k.post({ kind: "cancel" });
 

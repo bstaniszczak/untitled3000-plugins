@@ -183,8 +183,9 @@ its own layout afterwards, also across restarts.
   their size, dates and times in ISO 8601, numbers exactly as the database sent them (right
   aligned), long texts cut at 2000 characters (the export has them whole). Click a cell and
   press Ctrl+C to copy it;
-- **CSV…** — export **all rows** (streamed from the database to the file; never all in
-  memory) or **this page**, to a file you name (relative names start at the project folder).
+- **CSV ▾** — export **all rows…** (streamed from the database to the file; never all in
+  memory) or **this page…**, to a file you pick in the system's Save dialog (it starts in
+  the project folder).
   UTF-8, `,` between fields (`sql_client.csv_delimiter`), quotes where needed, NULL as an
   empty field, binary data as `\x` + hex.
 
@@ -306,7 +307,7 @@ of names (see *Hover* above), more databases.
   process in the plugin's environment, spoken to with JSON-RPC. It splits statements,
   checks them, connects, runs, pages, cancels, exports and reads the schema.
 - `web/` holds the pages: the results panel (a preview provider of the editor, below the
-  editor, always shown) and the dialogs (connection form, confirmation, CSV export).
+  editor, always shown) and the dialogs (connection form, confirmation).
 
 ## Tests
 

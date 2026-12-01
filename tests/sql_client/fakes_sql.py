@@ -491,6 +491,8 @@ class SqlWindow(FakeWindow):
         super().__init__(root)
         self.dialogs: list[FakeDialog] = []
         self.panels: list[tuple[list[api.QuickItem], Callable[[api.QuickItem], None]]] = []
+        self.save_dialogs: list[dict[str, Any]] = []
+        self.save_answer: Path | None = None
 
     def new_file(
         self,
@@ -531,6 +533,17 @@ class SqlWindow(FakeWindow):
         on_cancel: Callable[[], None] | None = None,
     ) -> None:
         self.panels.append((list(items), on_select))
+
+    def save_file_dialog(
+        self,
+        *,
+        title: str = "Save As",
+        default_path: str | Path | None = None,
+        filters: Sequence[api.FileFilter] | None = None,
+    ) -> api.Pending[Path | None]:
+        """The user picks ``save_answer`` (None: cancelled)."""
+        self.save_dialogs.append({"title": title, "default_path": default_path, "filters": filters})
+        return DonePending(self.save_answer)
 
     def pick(self, text: str) -> None:
         items, fn = self.panels[-1]

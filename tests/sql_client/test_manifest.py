@@ -100,7 +100,7 @@ def test_settings_defaults_match_the_code() -> None:
 
 def test_web_pages_exist() -> None:
     web = FOLDER / "web"
-    for page in ("results", "connection", "confirm", "export"):
+    for page in ("results", "connection", "confirm"):
         html = (web / f"{page}.html").read_text(encoding="utf-8")
         assert f'src="{page}.js"' in html and "<script>" not in html  # no inline code (CSP)
         assert (web / f"{page}.js").is_file()

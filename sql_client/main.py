@@ -11,7 +11,8 @@ backend process.
   shown): a tab per result set, a Messages tab, paging, CSV export (``web/results.html``);
 * a tab toolbar: connection, database / schema, read-only flag, Run / Cancel;
 * commands ``sql.*``; the connection form (``web/connection.html``), the confirmation of
-  risky statements (``web/confirm.html``), the export dialog (``web/export.html``);
+  risky statements (``web/confirm.html``); CSV exports go where the system's Save dialog
+  says;
 * passwords in the editor's secrets, one per connection name.
 """
 
@@ -19,7 +20,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import os
 import time
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
@@ -859,26 +859,23 @@ class SqlClient:
         )
 
     def export(self, tab: Tab, result_id: int, scope: str, offset: int) -> None:
+        """Ask where (the system's Save dialog), then stream the result (``scope``
+        ``"all"``) or one page to that CSV file."""
         window = self.ctx.window
         if window is None or tab.backend is None:
             return
         backend = tab.backend
-        root = self.project_root()
-        folder = root if root is not None else Path.home()
         stamp = time.strftime("%Y%m%d-%H%M%S")
-        default = folder / f"{file_stem(tab.connection or 'result')}-{stamp}.csv"
-        dialog = window.web_dialog(
-            "web/export.html",
-            title="Export to CSV",
-            size=(560, 260),
-            data={"path": str(default), "scope": scope, "page_size": self.page_size()},
+        what = "page" if scope == "page" else "all"
+        pending = window.save_file_dialog(
+            title="Export this page to CSV" if what == "page" else "Export all rows to CSV",
+            default_path=f"{file_stem(tab.connection or 'result')}-{stamp}.csv",
+            filters=[("CSV files", "*.csv"), ("All files", "*")],
         )
 
-        def chosen(result: Any) -> None:
-            if not isinstance(result, dict) or not result.get("path"):
+        def chosen(path: Path | None) -> None:
+            if path is None:
                 return
-            path = export_path(str(result["path"]), folder)
-            what = "page" if result.get("scope") == "page" else "all"
             self.note(
                 tab, "info", f"Exporting {'this page' if what == 'page' else 'all rows'} to {path}…"
             )
@@ -914,7 +911,7 @@ class SqlClient:
                 ),
             )
 
-        dialog.then(chosen)
+        pending.then(chosen, on_error=lambda e: self.note(tab, "error", f"Export failed: {e}"))
 
     # == connections: commands ===================================================================
     def choose_connection(
@@ -1328,16 +1325,6 @@ def completion_item(item: dict[str, Any]) -> api.CompletionItem:
 
 def _name_char(ch: str) -> bool:
     return ch.isalnum() or ch in '_$."`'
-
-
-def export_path(text: str, folder: Path) -> Path:
-    """The file a CSV export goes to: ``~`` expanded, a relative name taken from ``folder``,
-    ``..`` resolved by the name alone — on Linux and macOS ``out/../x.csv`` would otherwise
-    need an ``out`` folder to exist, as the system resolves ``..`` on the disk."""
-    path = Path(text.strip()).expanduser()
-    if not path.is_absolute():
-        path = folder / path
-    return Path(os.path.normpath(path))
 
 
 def file_stem(name: str) -> str:

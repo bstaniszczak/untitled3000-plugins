@@ -478,20 +478,33 @@ def test_export_from_the_panel(ctx: SqlContext, tmp_path: Path) -> None:
     ctx.run_cmd("sql.run_statement", view)
     ctx.run_all()
     rid = page.of("result")[0]["result"]["id"]
-    page.send({"kind": "export", "id": rid, "scope": "all", "offset": 0})
     window = ctx.window
     assert isinstance(window, SqlWindow)
-    dialog = window.dialogs[-1]
-    assert dialog.entry == "web/export.html"
-    assert dialog.data["path"].endswith(".csv") and dialog.data["path"].startswith(
-        str(window.project_root)
+    window.save_answer = tmp_path / "items.csv"
+    page.send({"kind": "export", "id": rid, "scope": "all", "offset": 0})
+    (asked,) = window.save_dialogs
+    assert asked["title"] == "Export all rows to CSV"
+    assert str(asked["default_path"]).startswith("local-") and asked["default_path"].endswith(
+        ".csv"
     )
-    dialog.close({"path": "out/../items.csv", "scope": "all"})
+    assert asked["filters"][0] == ("CSV files", "*.csv")
     ctx.run_all()
-    assert window.project_root is not None
-    out = window.project_root / "items.csv"
+    out = tmp_path / "items.csv"
     assert len(out.read_text(encoding="utf-8").splitlines()) == 1001
     assert page.of("message")[-1]["text"].startswith("Exported 1000 rows")
+    # this page only
+    window.save_answer = tmp_path / "page.csv"
+    page.send({"kind": "export", "id": rid, "scope": "page", "offset": 100})
+    ctx.run_all()
+    lines = (tmp_path / "page.csv").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 101 and lines[1].startswith("101,")
+    assert window.save_dialogs[-1]["title"] == "Export this page to CSV"
+    # cancelled: nothing happens
+    window.save_answer = None
+    before = len(page.of("message"))
+    page.send({"kind": "export", "id": rid, "scope": "all", "offset": 0})
+    ctx.run_all()
+    assert len(page.of("message")) == before
 
 
 def test_hover_shows_the_columns_of_a_table(ctx: SqlContext) -> None:
@@ -640,12 +653,3 @@ def test_cancel_before_anything_runs_drops_the_run(ctx: SqlContext) -> None:
     ctx.run_all()  # the plan's answer comes back: ignored
     assert "execute" not in ctx.fake_backend.methods()
     assert ctx.fake_backend.stopped == 0
-
-
-def test_export_path_resolves_dot_dot_by_name(tmp_path: Path) -> None:
-    folder = tmp_path / "proj"
-    assert plugin.export_path("out/../items.csv", folder) == folder / "items.csv"
-    assert plugin.export_path(" a/b.csv ", folder) == folder / "a" / "b.csv"
-    absolute = tmp_path / "x" / ".." / "y.csv"
-    assert plugin.export_path(str(absolute), folder) == tmp_path / "y.csv"
-    assert plugin.export_path("~/r.csv", folder) == Path.home() / "r.csv"
