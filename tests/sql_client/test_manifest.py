@@ -34,7 +34,9 @@ def test_editor_accepts_the_plugin_folder() -> None:
     assert [(b.name, b.module, b.envs) for b in m.backends] == [
         ("main", "backend.server", ("plugin",))
     ]
-    assert m.min_editor_version == "0.4.0"
+    assert m.min_editor_version == "0.5.0"
+    assert [t.id for t in m.tree_views] == ["databases"]
+    assert {e.command for e in m.menus} <= {c.id for c in m.commands}
 
 
 def test_the_editor_side_imports_only_stdlib_and_the_api() -> None:
@@ -90,15 +92,17 @@ def test_settings_defaults_match_the_code() -> None:
         "page_size",
         "max_rows",
         "csv_delimiter",
+        "results_panel",
     }
     assert all(s["description"] for s in settings.values())
     assert settings["page_size"]["default"] == 500
     assert settings["max_rows"]["default"] == 100_000
+    assert settings["results_panel"]["default"] == "shown"
 
 
 def test_web_pages_exist() -> None:
     web = FOLDER / "web"
-    for page in ("results", "connection", "confirm", "export"):
+    for page in ("results", "connection", "confirm"):
         html = (web / f"{page}.html").read_text(encoding="utf-8")
         assert f'src="{page}.js"' in html and "<script>" not in html  # no inline code (CSP)
         assert (web / f"{page}.js").is_file()

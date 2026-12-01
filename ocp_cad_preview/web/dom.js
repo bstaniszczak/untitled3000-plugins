@@ -67,6 +67,9 @@ export const bridge = window.u3k ?? {
     return () => {};
   },
   setState() {},
+  postBlob() {
+    return Promise.reject(new Error("not in the editor"));
+  },
   state: null,
   theme: { dark: false, vars: {} },
   data: null,

@@ -37,7 +37,7 @@ def test_editor_accepts_the_plugin_folder() -> None:
     assert [(b.name, b.module, b.envs) for b in m.backends] == [
         ("main", "backend.server", ("project",))
     ]
-    assert m.min_editor_version == "0.4.0"
+    assert m.min_editor_version == "0.5.0"  # plugin API 1.3
     assert [(p.id, p.entry) for p in m.panes] == [(p, f"web/{p}.html") for p in PANES]
 
 
@@ -71,7 +71,7 @@ def test_settings_defaults_match_the_code() -> None:
 
 
 def test_web_pages_exist_and_follow_the_csp() -> None:
-    pages = ["viewer", "save", *PANES]
+    pages = ["viewer", *PANES]
     for page in pages:
         html = (WEB / f"{page}.html").read_text(encoding="utf-8")
         assert f'src="{page}.js"' in html, page

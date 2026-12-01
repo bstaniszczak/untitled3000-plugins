@@ -25,7 +25,9 @@ three-cad-viewer uses, so a pick (``path`` + ``component``) maps straight back.
   transparency}``. Progress notifications while it runs: ``{"log": LogLine}``.
   ``RunResult`` = ``{run, status: "ok" | "error", library: "cadquery" | "build123d" |
   "mixed" | null, model, objects: [ObjectInfo], variables: [VarInfo], error: ErrorInfo |
-  null, log: [LogLine], duration_ms, timings: {exec_ms, tessellate_ms}}``. ``model`` is
+  null, log: [LogLine], duration_ms, timings: {exec_ms, tessellate_ms}, imports: [path]}``
+  (``imports``: the files of the project's own modules the script imported — the shim
+  watches them to run again when one changes on disk). ``model`` is
   the three-cad-viewer ``shapes`` data of the shown objects (the instanced format
   ``{instances, shapes}``; null when nothing is shown); on an error ``model`` is null and
   ``objects`` are the previous run's, which stay (the shim greys them out; picks and
@@ -63,10 +65,12 @@ three-cad-viewer uses, so a pick (``path`` + ``component``) maps straight back.
 
 Records: ``ObjectInfo`` = ``{path, name, parent, kind (the Python type, e.g.
 "cadquery.Workplane"; for parts "group" or the drawn kind), file, line (of the show_object
-/ show call), color, alpha (opacity), edge_color, debug (shown by debug()), children:
-[path]}``; ``VarInfo`` = ``{name, type, value (a short repr), cad (a CAD object:
-inspectable / showable)}``; ``ErrorInfo`` = ``{type, message, frames: [{file, line, name,
-text}]}`` (frames inside the project or the script only, innermost last); ``LogLine`` =
+/ show call), color, alpha (opacity), edge_color, debug (shown by debug(), or a local of
+a stopped frame), local (a local of a stopped frame: the debugger's snapshot,
+``backend/debughost.py``), children: [path]}``; ``VarInfo`` = ``{name, type, value (a short
+repr), cad (a CAD object: inspectable / showable)}``; ``ErrorInfo`` = ``{type, message,
+frames: [{file, line, name, text}]}`` (frames inside the project or the script only,
+innermost last); ``LogLine`` =
 ``{time, level ("info" | "warning" | "error" | "stdout" | "stderr"), message}``.
 
 A script that never ends is stopped by the shim (``cancel_all`` + backend restart); the
@@ -214,6 +218,7 @@ class Handlers:
                     "exec_ms": round(outcome.exec_ms, 1),
                     "tessellate_ms": round(tess_ms, 1),
                 },
+                "imports": outcome.imports,
             }
 
     def _resolve(self, model: Any, pick: Any) -> Any:

@@ -2,9 +2,11 @@
 
 A live 3D preview for **CadQuery** and **build123d** scripts in
 [Untitled 3000](https://github.com/mstaniszczak/untitled3000) — the panels of CQ-editor
-(objects, workplane inspector, variables, console, log) next to a full editor.
+(objects, workplane inspector, variables, parameters, console, log) next to a full editor.
 
-**Work in progress** — not released yet. Needs **Untitled 3000 0.4.0** (plugin API 1.2).
+Version 0.2.0 needs **Untitled 3000 0.5.0** (plugin API 1.3: file watching, debug sessions,
+diagnostics, host services, save dialogs). On Untitled 3000 0.4.0 use
+`ocp_cad_preview/v0.1.0`.
 
 The script runs in your **project's** Python environment (`.untitled/project.json`
 `"python"`, else `.venv` / `venv`; also inside WSL or the project's Docker container), with
@@ -15,25 +17,29 @@ environment.
 Install: `https://github.com/mstaniszczak/untitled3000-plugins#ocp_cad_preview` with
 **Plugins: Install from URL…**.
 
-Known limitation of 0.1.0 (plugin API 1.2): the 3D preview toggle is offered on every
-Python tab and the CAD panes stay open on tabs that are not CAD scripts (running a plain
-Python file only says it is not a CadQuery / build123d script). 0.2.0 (editor 0.5.0)
-limits both to CAD scripts.
-
 ## Using it
 
 Open a Python file that imports `cadquery` or `build123d` and run **CAD: Show 3D Preview**
 (or **View: Toggle Side-by-Side Preview**, Ctrl+K Ctrl+Shift+V): the 3D view opens next to
-the editor and the script runs. Then it runs again **every time you save** the file, and on
-**CAD: Run** (Ctrl+Alt+R; unsaved changes too). In the script call `show_object(obj,
-name=…)` (CQ-editor style) or `show(…)` (ocp_vscode style); `debug(…)`,
-`log(…)` and `rand_color()` are there too.
+the editor and the script runs. Then it runs again **every time you save** the file, on
+**CAD: Run** (Ctrl+Alt+R; unsaved changes too), and when **another program changes** the
+script or a module of your project that the script imported (*autoreload*, like CQ-editor's
+"watch imported modules": `ocp_cad_preview.autoreload`, `ocp_cad_preview.watch_imports`). In
+the script call `show_object(obj, name=…)` (CQ-editor style) or `show(…)` (ocp_vscode
+style); `debug(…)`, `log(…)` and `rand_color()` are there too. **CAD: Debug Script** runs it
+under the editor's debugger ([below](#debugging-a-script)).
 
-- A Python file that imports neither library is **not run**: its preview says so.
-- A run that fails keeps the previous model on screen, **greyed out**, with the error; the
-  line of the error (the innermost frame in your script) gets a squiggle and the message
-  below it, and the **Problems** tab of the Log pane lists the frames (a click opens the
-  file at the line).
+- The 3D preview is there only for Python files that import `cadquery` or `build123d`: on
+  other Python files *View: Toggle Preview* says there is no preview.
+- A run that fails keeps the previous model on screen, **greyed out**, with the error. The
+  error is a **problem** like a language server's: a squiggle on the line (the innermost
+  frame in your script — and in the module of your project that raised it, when that is
+  another file), the dot in the gutter, the hover, **F8** / Shift+F8 and the editor's
+  **Problems** pane (source `cad`). The **Problems** tab of the Log pane lists all the
+  frames (a click opens the file at the line). Paths of a script that runs in WSL or a
+  Docker container are mapped to the editor's.
+- A script changed on disk by another program while its tab has unsaved changes is not run
+  (the editor asks what to do with the file first).
 - A script that hangs: **CAD: Cancel** (Ctrl+Alt+K) stops it — the CAD backend (a process in
   your project's environment) is restarted, the model stays. After
   `ocp_cad_preview.run_timeout` seconds this happens by itself.
@@ -73,8 +79,23 @@ off: its environment maps come from the internet, which plugin pages never reach
 Each pane can be shown and hidden (the *View* menu, **Plugins: Toggle Pane…**, the `CAD:
 Toggle … Pane` commands), docked, floated or stacked like the editor's own panes; the editor
 keeps their layout. The panes listed in `ocp_cad_preview.auto_open_panes` (Objects and Log)
-open by themselves the first time a CAD preview is shown in an editor session. They show the
-CAD tab you used last.
+open by themselves the first time a CAD preview is ever shown; afterwards they stay as you
+leave them. They show the CAD tab you used last; a hidden pane gets no updates and catches
+up when it is shown.
+
+The panes **follow the active tab** (`ocp_cad_preview.panes_follow_tab`, on by default):
+when a tab that is not a CadQuery / build123d script becomes the active one — another
+language, or Python that imports neither — the CAD panes that are shown are hidden (also
+those stacked behind another pane in a dock), and when a CAD script is the active tab again
+exactly those come back. Only a switch between a CAD script and another tab does that (from
+one CAD script to another, or between two other tabs, nothing moves), so your own choices
+stay: a pane you hide on a CAD script stays hidden, a pane you show on another tab stays
+shown until the next such switch. What was hidden is remembered per project: closed on
+another tab, the editor shows those panes again with the first CAD script after a restart
+(panes you closed yourself stay closed). A Python file that gets its `import cadquery` /
+`build123d` is followed when it runs. Like the preview's bar (*Edit* | *3D*), the panes go
+by the imports in the first 64 KB of the file; `CAD: …` commands on Python that is not a CAD
+script say so in the status bar and run nothing.
 
 - **CAD Objects** — the shown objects as a tree (assembly parts under their assembly). Per
   object: display mode (*default*, *shaded*, *wireframe*, *transparent*, *hidden*), colour,
@@ -88,21 +109,64 @@ CAD tab you used last.
   plane) or a build123d ShapeList / builder. A click on a step or an object highlights it in
   3D.
 - **CAD Variables** — the script's variables after the last run (name, type, value); CAD
-  objects can be **shown** (`show_object` in the console) or **inspected**.
+  objects can be **shown** (`show_object` in the console) or **inspected**. While the
+  debugger is stopped: the stopped frame's locals (CAD ones **select** their object in 3D).
 - **CAD Console** — Python in the namespace of the last run (blocks continue with `...`),
   Up / Down for the history (kept), Tab completes; `show_object(…)` from here updates the
-  preview.
+  preview. While the debugger is stopped it evaluates in the stopped frame.
 - **CAD Log** — the script's output (`print`, `log()`, warnings, stderr) and the plugin's own
   messages, filtered by level, **Clear**; the **Problems** tab: the last run's error with its
   frames.
+- **CAD Parameters** — like CQ-editor's parameters: the script's module-level constants
+  assigned literally (`width = 80.0`, `holes = 4`, `chamfer = True`, `label = "A1"`,
+  `length, width = 80.0, 60.0`, `n: int = 3`; not names starting with `_`, not inside
+  blocks). Change a value and the script **runs with it** — the file stays as it is, the
+  changed names are bold, the Log says `Run part.py (cadquery) with width=100.0`; **reset**
+  (one, or **Reset all**, **CAD: Reset Parameters**) goes back to the script's values.
+  **Write to code** (**CAD: Write Parameters to Code**) puts the changed values into the
+  script, replacing their literals in one undo step. The values are kept per tab until the
+  editor closes; a parameter that is gone from the script, or of another type now, is
+  dropped. The debugger runs the file as saved (the values apply to runs).
 
 ### Export and screenshots
 
 **CAD: Export…** (or **Export…** in the Objects pane) writes the shown objects — or the
 selected ones — as **STEP**, **STL** (binary or text), **3MF**, **BREP**, **glTF** (`.glb`),
-**SVG** (a projection) or **DXF** (a section), through the library's own exporters. A small
-dialog asks for the format and the file; a relative name goes next to the script.
-**CAD: Save Screenshot…** saves a PNG of the view the same way.
+**SVG** (a projection) or **DXF** (a section), through the library's own exporters. The
+system's save dialog asks for the file; its **file type** chooses the format (a name typed
+without a suffix gets the type's). It opens next to the script — later in the folder, and
+with the format, you used last in the project. STL is written binary
+(`ocp_cad_preview.export_stl_binary`: `false` for text STL); `.glb` is binary glTF, `.gltf`
+the text form. **CAD: Save Screenshot…** saves a PNG of the view, of any size, the same way.
+
+## Debugging a script
+
+**CAD: Debug Script** (also in the *CAD* menu) runs the tab's script — as saved — under the
+editor's **debugger** with the project's Python (the editor brings debugpy; nothing is
+installed into the project). Set breakpoints in the gutter as usual; stepping, the call
+stack, the Debug Console and *Debug: Stop* are the editor's own Debug UI. At **every stop**:
+
+- the 3D preview shows what the script showed so far (`show_object`, `show`, `debug`)
+  **plus the CAD objects among the stopped frame's local variables** — tessellated inside
+  the debugged program, marked *debug: local* in CAD Objects (at most 50 of them; a frame
+  whose objects would make a model over 64 MB shows the shown ones only);
+- **CAD Variables** lists the frame's locals (from the debugger); the CAD ones **select**
+  their object in 3D or open in the **Inspector**;
+- picks, selector hints, measurements and export work on what the stop shows, and **CAD
+  Console** evaluates in the stopped frame.
+
+When the session ends (the script finished, failed, or *Debug: Stop* / **CAD: Cancel**), the
+objects the whole run showed stay on screen; an error is a problem as after a normal run.
+While a script is debugged, saving it does not run it in the backend.
+
+Where it works: **local** projects (a Windows / macOS / Linux venv). A project **inside WSL**
+cannot be debugged in place (the editor has no WSL debug transport). In a **Docker**
+container the editor attaches to debugpy inside the container; the plugin's runner module
+(`backend/_debug/u3k_cad_debug.py` and the `backend` folder of the installed plugin) has to
+be mounted into the container and put on its `PYTHONPATH` in the compose file, and the
+debug configuration started by hand (`"module": "u3k_cad_debug", "args": ["<script>"]`) —
+*CAD: Debug Script* itself starts local sessions only. Without a shared folder the stops
+still show the shapes (the answers come back through the debugger).
 
 ## The project's environment
 
@@ -180,7 +244,8 @@ height. A combination the library cannot write fails with its message.
 | Command | Id | Key |
 |---|---|---|
 | CAD: Run | `cad.run` | Ctrl+Alt+R (Python tabs) |
-| CAD: Cancel | `cad.cancel` | Ctrl+Alt+K (while a script runs) |
+| CAD: Debug Script | `cad.debug` | |
+| CAD: Cancel | `cad.cancel` | Ctrl+Alt+K (while a script runs or is debugged) |
 | CAD: Show 3D Preview | `cad.show_preview` | |
 | CAD: Export… | `cad.export` | |
 | CAD: Save Screenshot… | `cad.screenshot` | |
@@ -212,6 +277,9 @@ height. A combination the library cannot write fails with its message.
 | CAD: Toggle Variables Pane | `cad.toggle_variables` | |
 | CAD: Toggle Console Pane | `cad.toggle_console` | |
 | CAD: Toggle Log Pane | `cad.toggle_log` | |
+| CAD: Toggle Parameters Pane | `cad.toggle_parameters` | |
+| CAD: Write Parameters to Code | `cad.write_parameters` | |
+| CAD: Reset Parameters | `cad.reset_parameters` | |
 
 The main ones are in the **CAD** menu too. Bind others in your keymap, e.g.
 `{"keys": ["ctrl+k", "5"], "command": "cad.view_iso"}`.
@@ -224,6 +292,8 @@ In `settings.jsonc` under `"ocp_cad_preview": {…}` (or a project's `.untitled/
 | Setting | Default | |
 |---|---|---|
 | `run_on_save` | `true` | run the script when its tab is saved (while its preview is open) |
+| `autoreload` | `true` | run it again when another program changes it on disk (while its preview is open) |
+| `watch_imports` | `true` | with `autoreload`: also when a project module the last run imported changes |
 | `run_timeout` | `120` | seconds before a run is stopped and the backend restarted (0: no limit) |
 | `clear_before_run` | `true` | each run replaces the objects; `false` keeps earlier ones it does not show again (stale) |
 | `preserve_properties` | `true` | keep the per-object mode / colour / alpha across runs |
@@ -238,7 +308,9 @@ In `settings.jsonc` under `"ocp_cad_preview": {…}` (or a project's `.untitled/
 | `axes` | `false` | the axes in a new preview |
 | `edge_color` | `"#707070"` | colour of the edges |
 | `default_color` | `"#e8b024"` | colour of objects shown without one |
-| `auto_open_panes` | `["objects", "log"]` | panes that open the first time a preview is shown in a session |
+| `auto_open_panes` | `["objects", "log"]` | panes that open the first time a preview is ever shown (once) |
+| `panes_follow_tab` | `true` | the CAD panes hide while a tab that is not a CAD script is active and come back with the next CAD script; `false`: they stay as you leave them |
+| `export_stl_binary` | `true` | *CAD: Export…* writes binary STL (`false`: text STL) |
 
 ## Development
 
@@ -246,14 +318,18 @@ In `settings.jsonc` under `"ocp_cad_preview": {…}` (or a project's `.untitled/
 methods and their contract), `runner.py` (running scripts, no OCP), `tessellate.py`
 (ocp_tessellate → three-cad-viewer data, picks back to the B-rep), `geometry.py` (OCP
 geometry and measurements), `libs/` (CadQuery / build123d inspector and exports),
-`hints*.py` (selector hints), `vendored.py` + `_vendor/` (the vendored packages).
+`hints*.py` (selector hints), `vendored.py` + `_vendor/` (the vendored packages),
+`debughost.py` + `_debug/u3k_cad_debug.py` (inside a debugged program: the runner module
+of *CAD: Debug Script* and the snapshots / calls the shim evaluates at a stop — their
+protocol is the docstring of `debughost.py`).
 `tools/bump_cad_viewer.py --check | --tcv X.Y.Z | --tessellate X.Y.Z` updates the vendored
 three-cad-viewer / ocp_tessellate. Tests: `tests/ocp_cad_preview/` — the pure parts with the
 repository's `uv run pytest`; `tests/ocp_cad_preview/real/` needs a Python with CadQuery or
 build123d (`<venv>/python -m pytest tests/ocp_cad_preview`; CI jobs "CAD backend").
 
 The plugin has three parts: the **shim** (`main.py` + the pure modules `model.py`,
-`scripts.py`, `settings.py`, `exports.py`; standard library and `untitled3000.api` only),
+`scripts.py`, `settings.py`, `exports.py`, `debugging.py`, `panes.py`; standard library and
+`untitled3000.api` only),
 the **backend** (`backend/`, run in the project's environment; its protocol is the docstring
 of `backend/server.py`) and the **pages** (`web/`).
 
@@ -261,19 +337,23 @@ of `backend/server.py`) and the **pages** (`web/`).
   that talks to three-cad-viewer (vendored, exact version and integrity in
   `web/vendor/three-cad-viewer/VERSION.json`), `web/viewer_logic.js` the pure helpers (paths,
   picks, display plans, exact measurements) tested under node.
-- `web/objects|inspector|variables|console|log.html` — the panes; `web/save.html` — the
-  export / screenshot dialog (API 1.2 has no save dialog).
+- `web/objects|inspector|variables|console|log|parameters.html` — the panes (each gets
+  messages only while it is visible, and a snapshot when it is shown); `params.py` finds
+  the parameters (`ast`) and replaces their literals in the text a run gets.
 
 Messages between the shim and the 3D page (`kind`):
 
 | Shim → page | Page → shim |
 |---|---|
-| `config {config}` · `model {run, model, styles, override, removed, fit}` · `styles {styles, override, removed}` · `status {state, summary, has_model}` · `not_cad {on, message}` · `action {action}` · `highlight {paths}` · `overlay {model}` · `pick_info {picks, info \| error \| pending}` · `measure_result {tool, seq, picks, center, result \| error}` · `screenshot {id}` | `hello {webgl2, version, error}` · `rendered {run, ok, error}` · `pick {path, component, object, point}` · `selection {picks}` · `measure {tool, seq, picks, center}` · `insert {code}` · `copied {code}` · `screenshot {id, data_url \| error}` · `run` · `cancel` |
+| `config {config}` · `model {run, model, styles, override, removed, fit}` · `styles {styles, override, removed}` · `status {state, summary, has_model}` · `not_cad {on, message}` · `action {action}` · `highlight {paths}` · `overlay {model}` · `pick_info {picks, info \| error \| pending}` · `measure_result {tool, seq, picks, center, result \| error}` · `screenshot {id, name}` | `hello {webgl2, version, error}` · `rendered {run, ok, error}` · `pick {path, component, object, point}` · `selection {picks}` · `measure {tool, seq, picks, center}` · `insert {code}` · `copied {code}` · `screenshot {id, error}` (the PNG itself: `u3k.postBlob(name, bytes)`) · `run` · `cancel` |
 
 Paths in messages are the backend's (`/plate`, `/plate/faces/faces_6`); the page maps them to
 the viewer's tree under the model's root group. Each pane sends `hello` when it loads and gets
 a full snapshot. Tests: `tests/ocp_cad_preview/` (pure modules, the shim against API fakes,
 the page's logic under node) and `editor_tests/test_ocp_cad_preview_in_editor.py` (the real
 editor and web view: three-cad-viewer under the editor's CSP, WebGL 2, a recorded model,
-picks; with `U3K_TEST_CAD_PYTHON=<a Python with CadQuery>` also the real backend end to
-end), run on CI.
+picks, diagnostics in the Problems pane, the content condition, autoreload on another
+program's write, a screenshot blob; with `U3K_TEST_CAD_PYTHON=<a Python with CadQuery>` also
+the real backend end to end and a *CAD: Debug Script* stop under debugpy), run on CI.
+`status` states: `running`, `ok`, `paused` (stopped in the debugger), `error`,
+`cancelled`; `objects` rows carry `debug` and `local` (a local of the stopped frame).

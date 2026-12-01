@@ -3,12 +3,13 @@ the per-tab run state (no editor API)."""
 
 from __future__ import annotations
 
-import base64
+import json
+import re
 from pathlib import Path
 
 import pytest
 
-from ocp_cad_preview import exports, scripts
+from ocp_cad_preview import debugging, exports, scripts
 from ocp_cad_preview.model import RunState, clean_style, merge
 from ocp_cad_preview.settings import Settings
 
@@ -35,6 +36,16 @@ from .cad_data import error_result, obj, sample_model
 )
 def test_detect_library(text: str, library: str | None) -> None:
     assert scripts.detect_library(text) == library
+    # the preview provider's content condition agrees (API 1.3: re.MULTILINE, first 64 KB)
+    content = re.compile(scripts.CAD_CONTENT, re.MULTILINE)
+    assert bool(content.search(text)) == (library is not None)
+
+
+def test_the_content_condition_is_short_enough_for_the_editor() -> None:
+    assert len(scripts.CAD_CONTENT) <= 1000
+    content = re.compile(scripts.CAD_CONTENT, re.MULTILINE)
+    assert content.search("import os, cadquery.vis\n")
+    assert not content.search("from build123dx import a\n")
 
 
 def test_error_frame_is_the_innermost_in_the_script(tmp_path: Path) -> None:
@@ -42,11 +53,36 @@ def test_error_frame_is_the_innermost_in_the_script(tmp_path: Path) -> None:
     err = error_result(script, 7)["error"]
     frame = scripts.error_frame(err, script)
     assert frame is not None and frame["line"] == 7
-    # spelled differently by the backend (a container): the file name alone
-    assert scripts.error_frame(err, "/work/part.py") is not None
+    # spelled differently by the backend (a container): not the script — map_paths first
+    assert scripts.error_frame(err, "/work/part.py") is None
     assert scripts.error_frame(err, str(tmp_path / "other.py")) is None
     assert scripts.error_frame(None, script) is None
     assert scripts.error_frame({"frames": [{"file": script, "line": 0}]}, script) is None
+
+
+def test_problem_frames_and_mapped_paths(tmp_path: Path) -> None:
+    script = str(tmp_path / "part.py")
+    result = error_result("/work/part.py", 7)
+    result["objects"] = [{"path": "/Group/a", "file": "/work/part.py"}, {"path": "/b"}]
+    result["imports"] = ["/work/jig.py", 3, ""]
+    local = {"/work/part.py": script, "/work/jig.py": str(tmp_path / "jig.py")}
+    scripts.map_paths(result, local.get)
+    frames = result["error"]["frames"]
+    assert [f["file"] for f in frames] == [
+        "/elsewhere/lib.py",
+        script,
+        "/site-packages/cadquery/cq.py",
+    ]
+    assert result["objects"][0]["file"] == script and "file" not in result["objects"][1]
+    assert result["imports"] == [str(tmp_path / "jig.py")]
+    # the script's innermost frame, and the innermost of all (in another file)
+    rows = scripts.problem_frames(result["error"], script)
+    assert [(f["line"], mine) for f, mine in rows] == [(7, True), (99, False)]
+    assert scripts.problem_frames(result["error"], "/nowhere.py")[0][0]["line"] == 99
+    assert scripts.problem_frames(None, script) == []
+    only = {"frames": [{"file": script, "line": 3}]}
+    assert [(f["line"], mine) for f, mine in scripts.problem_frames(only, script)] == [(3, True)]
+    scripts.map_paths(None, local.get)  # nothing to do
 
 
 def test_error_summary() -> None:
@@ -111,6 +147,8 @@ def test_settings_defaults_and_bad_values() -> None:
         "default_mode": "x",
         "grid": "yes",
         "auto_open_panes": ["log", "nope", "objects"],
+        "autoreload": "on",
+        "export_stl_binary": 0,
     }
     s = Settings.read(lambda k, d: bad.get(k, d))
     assert s.run_timeout == 0.0
@@ -119,6 +157,7 @@ def test_settings_defaults_and_bad_values() -> None:
     assert s.projection == "ortho" and s.edge_color == "#707070" and s.default_mode == "shaded"
     assert s.grid is False
     assert s.auto_open_panes == ("objects", "log")
+    assert s.autoreload is True and s.watch_imports is True and s.export_stl_binary is True
     assert Settings.read(lambda k, d: False if k == "auto_open_panes" else d).auto_open_panes == ()
 
 
@@ -149,32 +188,94 @@ def test_default_paths(tmp_path: Path) -> None:
     assert exports.default_path(script, None, "gltf", ["a", "b"]).name == "bracket.glb"
     assert exports.default_path(None, tmp_path, "png") == tmp_path / "model.png"
     assert exports.default_path(None, None, "3mf").parent == Path.home()
+    # the folder used last (absolute only)
+    last = str(tmp_path / "out")
+    assert (
+        exports.default_path(script, tmp_path, "stl", folder=last)
+        == tmp_path / "out" / "bracket.stl"
+    )
+    assert exports.default_path(script, tmp_path, "stl", folder="rel").parent == script.parent
 
 
-def test_resolve_path(tmp_path: Path) -> None:
-    assert exports.resolve_path("out.step", tmp_path) == tmp_path / "out.step"
-    assert exports.resolve_path("sub/../out", tmp_path, "stl") == tmp_path / "out.stl"
-    assert exports.resolve_path(str(tmp_path / "x.png"), Path("/elsewhere")) == tmp_path / "x.png"
-    assert exports.resolve_path("pic", tmp_path, "png") == tmp_path / "pic.png"
+def test_save_dialog_filters_and_formats(tmp_path: Path) -> None:
+    filters = exports.export_filters("stl")
+    assert filters[0] == ("STL (mesh)", "*.stl") and len(filters) == 8
+    assert all(";" not in pattern for _label, pattern in filters)  # one suffix each
+    assert exports.export_filters("nope")[0][1] == "*.step"
     assert exports.format_of("a.STP") == "step" and exports.format_of("a.glb") == "gltf"
+    assert exports.format_of(tmp_path / "a.gltf") == "gltf"
     assert exports.format_of("a.txt", "stl") == "stl"
+    assert exports.with_suffix(tmp_path / "out", "stl") == tmp_path / "out.stl"
+    assert exports.with_suffix(tmp_path / "out.v2", "step") == tmp_path / "out.v2.step"
+    assert exports.with_suffix(tmp_path / "a.stp", "step") == tmp_path / "a.stp"
+    assert exports.with_suffix(tmp_path / "pic", "png") == tmp_path / "pic.png"
     assert exports.safe_stem("my part/v2") == "my_part_v2"
 
 
-def test_png_bytes_and_write(tmp_path: Path) -> None:
+def test_screenshot_blobs_and_write(tmp_path: Path) -> None:
+    assert exports.screenshot_name(12) == "screenshot-12.png"
+    assert exports.screenshot_id("screenshot-12.png") == 12
+    assert exports.screenshot_id("other.png") is None
     png = b"\x89PNG\r\n\x1a\n" + b"\0" * 8
-    url = exports.PNG_PREFIX + base64.b64encode(png).decode()
-    assert exports.png_bytes(url) == png
-    for bad in (
-        "data:image/jpeg;base64,AAAA",
-        exports.PNG_PREFIX + "!!",
-        3,
-        exports.PNG_PREFIX + base64.b64encode(b"GIF89a").decode(),
-    ):
-        with pytest.raises(ValueError):
-            exports.png_bytes(bad)
+    assert exports.check_png(png) == png
+    with pytest.raises(ValueError):
+        exports.check_png(b"GIF89a")
     out = exports.write_file(tmp_path / "a" / "b.png", png)
     assert out.read_bytes() == png
+
+
+# -- debugging -------------------------------------------------------------------------------
+def test_the_debug_configuration(tmp_path: Path) -> None:
+    script = tmp_path / "part.py"
+    plugin_dir = tmp_path / "plugins" / "ocp_cad_preview"
+    config = debugging.launch_config(
+        script, tmp_path, plugin_dir, settings={"deviation": 0.1}, out="C:/tmp/x"
+    )
+    assert config["module"] == "u3k_cad_debug" and config["args"] == [str(script)]
+    assert config["cwd"] == str(tmp_path) and config["name"] == "CAD: part.py"
+    assert config["rules"] == [{"path": str(plugin_dir / "backend"), "include": False}]
+    env = json.loads(config["env"]["U3K_CAD_DEBUG"])
+    assert env == {"settings": {"deviation": 0.1}, "out": "C:/tmp/x", "root": str(tmp_path)}
+    assert debugging.runner_folder(plugin_dir) == plugin_dir / "backend" / "_debug"
+    assert (debugging.runner_folder(Path(exports.__file__).parent) / "u3k_cad_debug.py").is_file()
+
+
+def test_debug_expressions_and_answers(tmp_path: Path) -> None:
+    assert debugging.snapshot_expression(3) == "__u3k_cad__.snapshot(locals(), 3)"
+    expr = debugging.call_expression("pick", {"run": "debug:3", "x": "it's"})
+    assert expr == """__u3k_cad__.call('pick', '{"run": "debug:3", "x": "it\\'s"}')"""
+    assert eval(expr.removeprefix("__u3k_cad__.call"))[1] == '{"run": "debug:3", "x": "it\'s"}'
+    assert debugging.call_expression("inspect", {}, scope=True).endswith(
+        ", {**globals(), **locals()})"
+    )
+    # debugpy shows a str as its repr
+    path = tmp_path / "snapshot-1.json"
+    path.write_text('{"run": "debug:1"}', encoding="utf-8")
+    assert debugging.answer_text(repr(str(path))) == str(path)
+    assert debugging.load_answer(debugging.answer_text(repr(str(path)))) == {"run": "debug:1"}
+    assert debugging.load_answer(' {"inline": true}') == {"inline": True}
+    assert debugging.answer_text("not a literal(") == "not a literal("
+    assert debugging.answer_text("42") == "42"
+
+
+def test_debug_variable_rows_and_places(tmp_path: Path) -> None:
+    api = pytest.importorskip("untitled3000.api")  # not in the CAD backend jobs' Python
+    variables = [
+        api.Variable("special variables", "", None, 5),
+        api.Variable("__name__", "'__main__'", "str"),
+        api.Variable("plate", "<cadquery.Workplane>", "Workplane", 9),
+        api.Variable("n", "3", "int"),
+    ]
+    rows = debugging.variable_rows(variables, ["plate"])
+    assert rows == [
+        {"name": "plate", "type": "Workplane", "value": "<cadquery.Workplane>", "cad": True},
+        {"name": "n", "type": "int", "value": "3", "cad": False},
+    ]
+    snap = {"variables": [{"name": "plate", "cad": True}, {"name": "n", "cad": False}, 3]}
+    assert debugging.cad_names(snap) == ["plate"] and debugging.cad_names(None) == []
+    frame = api.StackFrame(7, "<module>", tmp_path / "part.py", 11)
+    assert debugging.stop_place(api.StoppedEvent("breakpoint", 1, 7, [frame])) == "part.py:12"
+    assert debugging.stop_place(api.StoppedEvent("pause", 1, None, [])) == ""
 
 
 # -- the run state ---------------------------------------------------------------------------

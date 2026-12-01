@@ -1,10 +1,11 @@
-"""The CAD preview's shim (main.py) inside a fake editor (API 1.2 stand-ins) with a scripted
+"""The CAD preview's shim (main.py) inside a fake editor (API 1.3 stand-ins) with a scripted
 backend: runs (save, command, errors, cancel, timeouts), the 3D page's messages (picks,
-selections, measurements, hints, screenshots), the panes, the commands and settings."""
+selections, measurements, hints, screenshots), the panes, the commands and settings.
+tests/ocp_cad_preview/test_plugin_13.py: what API 1.3 brought (debugger, autoreload,
+diagnostics, pane visibility)."""
 
 from __future__ import annotations
 
-import base64
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from .fakes_cad import (
     CadContext,
     CadView,
     CadWindow,
+    FakePreviewProvider,
     FakeSurface,
     ScriptedBackend,
 )
@@ -35,6 +37,18 @@ show_object(pin, name="pin")
 
 @pytest.fixture
 def ctx(tmp_path: Path) -> Iterator[CadContext]:
+    """A fake editor whose CAD panes are shown (they get messages only then)."""
+    c = CadContext(CadWindow(tmp_path))
+    plugin.activate(c)
+    for pane in c.panes.values():
+        pane.shown = True
+    yield c
+    c.discard()
+
+
+@pytest.fixture
+def hidden(tmp_path: Path) -> Iterator[CadContext]:
+    """A fake editor whose CAD panes are hidden, as at the first start."""
     c = CadContext(CadWindow(tmp_path))
     plugin.activate(c)
     yield c
@@ -74,7 +88,7 @@ def test_activate_registers_the_preview_panes_and_commands(ctx: CadContext) -> N
     assert provider["entry"] == "web/viewer.html"
     assert provider["syntaxes"] == ["python"]
     assert (provider["placement"], provider["mode"]) == ("side", "toggle")
-    assert set(ctx.panes) == {"objects", "inspector", "variables", "console", "log"}
+    assert set(ctx.panes) == {"objects", "inspector", "variables", "console", "log", "parameters"}
     assert ctx.pane_args["log"]["entry"] == "web/log.html"
     assert "cad.run" in ctx.commands.registered and "cad.toggle_console" in ctx.commands.registered
     assert ctx.commands.registered["cad.view_iso"].fn.__doc__
@@ -105,14 +119,23 @@ def test_the_first_preview_runs_the_script(ctx: CadContext) -> None:
     assert "part.py" in window.statuses[-1]
 
 
-def test_the_panes_open_once_per_session(ctx: CadContext) -> None:
-    shown(ctx)
-    toggles = [a for c, a in ctx.executed if c == "plugins.toggle_pane"]
+def test_the_panes_open_once_ever(hidden: CadContext, tmp_path: Path) -> None:
+    shown(hidden)
+    toggles = [a for c, a in hidden.executed if c == "plugins.toggle_pane"]
     assert toggles == [{"pane": "ocp_cad_preview.objects"}, {"pane": "ocp_cad_preview.log"}]
-    view2 = script(ctx, name="second.py")
-    ctx.open_preview(view2)
-    ctx.run_all()
-    assert len([c for c, _ in ctx.executed if c == "plugins.toggle_pane"]) == 2
+    assert hidden.panes["objects"].visible and not hidden.panes["variables"].visible
+    view2 = script(hidden, name="second.py")
+    hidden.open_preview(view2)
+    hidden.run_all()
+    assert len([c for c, _ in hidden.executed if c == "plugins.toggle_pane"]) == 2
+    assert hidden.storage.get(plugin.PANES_OPENED) is True
+    # the next editor session (the same storage): they stay as the user left them
+    again = CadContext(CadWindow(tmp_path))
+    again._storage = hidden.storage
+    plugin.activate(again)
+    shown(again)
+    assert not [c for c, _ in again.executed if c == "plugins.toggle_pane"]
+    again.discard()
 
 
 def test_no_auto_open_when_the_setting_says_so(tmp_path: Path) -> None:
@@ -166,7 +189,9 @@ def test_a_script_without_cad_imports_is_not_run(ctx: CadContext) -> None:
 def test_run_command_shows_the_preview(ctx: CadContext) -> None:
     view = script(ctx)
     ctx.run_cmd("cad.run", view)
-    assert ("view.toggle_preview_layout", None) in ctx.executed
+    provider = cad(ctx).provider
+    assert isinstance(provider, FakePreviewProvider) and provider.shown == [view.id]
+    assert provider.layouts == ["split"]  # side by side
     ctx.run_all()
     assert backend(ctx).runs == 1
     window = ctx.window
@@ -175,7 +200,7 @@ def test_run_command_shows_the_preview(ctx: CadContext) -> None:
     assert "not a CadQuery" in window.statuses[-1]
 
 
-def test_an_error_greys_out_and_marks_the_line(ctx: CadContext) -> None:
+def test_an_error_greys_out_and_becomes_a_diagnostic(ctx: CadContext) -> None:
     view, surface, _tab = shown(ctx)
     assert view.path is not None
     backend(ctx).answer("run", lambda p: error_result(p["file"], 4, "No pending wires"))
@@ -184,26 +209,18 @@ def test_an_error_greys_out_and_marks_the_line(ctx: CadContext) -> None:
     status = surface.last("status")
     assert status["state"] == "error" and status["has_model"] is True
     assert status["summary"] == "ValueError: No pending wires"
-    regions, style = view.highlights[plugin.ERROR_KEY]
-    assert style == "squiggle"
-    assert view.substr(regions[0]) == 'pin = cq.Workplane("XY").cylinder(8, 1.5)'
-    assert view.annotations[plugin.ERROR_KEY] == (3, "ValueError: No pending wires")
-    problems = ctx.panes["log"].last("problems")["problems"]
-    assert problems[1]["line"] == 4 and problems[1]["file"] == str(view.path)
+    problems = ctx.collections["cad"]
+    (diag,) = problems.items[str(view.path)]
+    assert (diag.line, diag.severity, diag.code) == (3, "error", "ValueError")
+    assert diag.message == "ValueError: No pending wires"
+    assert view.highlights == {} and view.annotations == {}  # no decorations any more
+    rows = ctx.panes["log"].last("problems")["problems"]
+    assert rows[1]["line"] == 4 and rows[1]["file"] == str(view.path)
     assert surface.last("model")["run"] == 1  # the old model was not replaced
-    # the next good run clears the mark
+    # the next good run clears it
     ctx.run_cmd("cad.run", view)
     ctx.run_all()
-    assert plugin.ERROR_KEY not in view.highlights
-
-
-def test_no_mark_when_the_text_changed_meanwhile(ctx: CadContext) -> None:
-    view, _surface, _tab = shown(ctx)
-    backend(ctx).answer("run", lambda p: error_result(p["file"], 4))
-    ctx.run_cmd("cad.run", view)
-    view.type_text(0, "# edited\n")
-    ctx.run_all()
-    assert plugin.ERROR_KEY not in view.highlights
+    assert problems.items == {}
 
 
 def test_a_save_while_running_runs_again_after(ctx: CadContext) -> None:
@@ -366,84 +383,110 @@ def test_a_reloaded_page_gets_the_last_result(ctx: CadContext) -> None:
 
 def test_screenshot(ctx: CadContext, tmp_path: Path) -> None:
     view, surface, _tab = shown(ctx)
-    ctx.run_cmd("cad.screenshot", view)
     window = ctx.window
     assert isinstance(window, CadWindow)
-    dialog = window.dialogs[-1]
-    assert dialog.entry == "web/save.html" and dialog.data["mode"] == "screenshot"
-    assert dialog.data["path"] == str(tmp_path / "part.png")
-    dialog.close({"path": "shots/pic"})
+    window.save_answers = [tmp_path / "shots" / "pic"]
+    ctx.run_cmd("cad.screenshot", view)
+    dialog = window.save_dialogs[-1]
+    assert dialog["filters"] == [("PNG image", "*.png")]
+    assert dialog["default_path"] == tmp_path / "part.png"
     request = surface.last("screenshot")
-    png = b"\x89PNG\r\n\x1a\n1234"
-    surface.send(
-        {
-            "kind": "screenshot",
-            "id": request["id"],
-            "data_url": "data:image/png;base64," + base64.b64encode(png).decode(),
-        }
-    )
+    assert request["name"] == f"screenshot-{request['id']}.png"
+    png = b"\x89PNG\r\n\x1a\n" + b"x" * (5 * 1024 * 1024)  # over a message's 4 MB
+    surface.send_blob(request["name"], png)
     ctx.run_all()
     assert (tmp_path / "shots" / "pic.png").read_bytes() == png
-    # a bad answer is logged, an unknown id ignored
+    # the folder is remembered for the next one
+    storage = ctx.project_storage
+    assert storage is not None
+    assert storage.get(plugin.SCREENSHOT_FOLDER) == str(tmp_path / "shots")
+    window.save_answers = [tmp_path / "x.png"]
     ctx.run_cmd("cad.screenshot", view)
-    window.dialogs[-1].close({"path": "x.png"})
+    assert window.save_dialogs[-1]["default_path"] == tmp_path / "shots" / "part.png"
+    # an error is logged, a blob that is no PNG too, an unknown one ignored
     surface.send({"kind": "screenshot", "id": surface.last("screenshot")["id"], "error": "lost"})
-    surface.send({"kind": "screenshot", "id": 999, "data_url": "x"})
+    window.save_answers = [tmp_path / "y.png"]
+    ctx.run_cmd("cad.screenshot", view)
+    surface.send_blob(surface.last("screenshot")["name"], b"GIF89a")
+    surface.send_blob("screenshot-999.png", png)
     tab = cad(ctx).tabs[view.id]
-    assert any("Screenshot failed: lost" in line["message"] for line in tab.state.log)
+    messages = [line["message"] for line in tab.state.log]
+    assert "Screenshot failed: lost" in messages
+    assert "Screenshot failed: not a PNG image" in messages
+    # cancelled: nothing asked of the page
+    count = len(surface.of("screenshot"))
+    window.save_answers = [None]
+    ctx.run_cmd("cad.screenshot", view)
+    assert len(surface.of("screenshot")) == count
 
 
 def test_screenshot_needs_a_shown_model(ctx: CadContext) -> None:
     view = script(ctx)
     ctx.run_cmd("cad.screenshot", view)
     window = ctx.window
-    assert isinstance(window, CadWindow) and not window.dialogs
+    assert isinstance(window, CadWindow) and not window.save_dialogs
     assert "nothing to take a picture of" in window.statuses[-1]
 
 
 # -- export ------------------------------------------------------------------------------------
 def test_export_from_the_command_and_the_objects_pane(ctx: CadContext, tmp_path: Path) -> None:
     view, _surface, _tab = shown(ctx)
-    ctx.run_cmd("cad.export", view)
     window = ctx.window
     assert isinstance(window, CadWindow)
-    dialog = window.dialogs[-1]
-    assert dialog.data["mode"] == "export" and dialog.data["names"] == ["plate", "pin"]
-    assert [f["id"] for f in dialog.data["formats"]] == [
-        "step",
-        "stl",
-        "3mf",
-        "brep",
-        "gltf",
-        "svg",
-        "dxf",
+    window.save_answers = [tmp_path / "out" / "model.stl"]
+    ctx.run_cmd("cad.export", view)
+    dialog = window.save_dialogs[-1]
+    assert dialog["title"] == "Export plate, pin"
+    assert [pattern for _label, pattern in dialog["filters"]] == [
+        "*.step",
+        "*.stl",
+        "*.3mf",
+        "*.brep",
+        "*.glb",
+        "*.svg",
+        "*.dxf",
+        "*.gltf",
     ]
-    assert dialog.data["path"] == str(tmp_path / "part.step")
-    dialog.close({"path": "out/model", "format": "stl", "options": {"binary": True}})
+    assert dialog["default_path"] == tmp_path / "part.step"
     ctx.run_all()
     params = backend(ctx).params("export")
     assert params == {
         "run": 1,
         "paths": ["/Group/plate", "/Group/pin"],
-        "format": "stl",
+        "format": "stl",  # the chosen file's suffix
         "file": str(tmp_path / "out" / "model.stl"),
-        "options": {"binary": True},
+        "options": {"binary": True},  # ocp_cad_preview.export_stl_binary
     }
     assert backend(ctx).requests[-1][2] is None  # no timeout
+    # the folder and the format are remembered: STL first, in out/
+    ctx.settings.own["export_stl_binary"] = False
+    window.save_answers = [tmp_path / "out" / "pin"]  # no suffix: the format's
     ctx.panes["objects"].send({"kind": "export", "paths": ["/Group/pin", "/nope"]})
-    dialog = window.dialogs[-1]
-    assert dialog.data["names"] == ["pin"] and dialog.data["path"].endswith("part-pin.step")
-    backend(ctx).answer("export", api.BackendError(plugin.EXPORT_FAILED, "no 3mf writer"))
-    dialog.close({"path": "x.3mf", "format": "3mf"})
+    dialog = window.save_dialogs[-1]
+    assert dialog["title"] == "Export pin" and dialog["filters"][0][1] == "*.stl"
+    assert dialog["default_path"] == tmp_path / "out" / "part-pin.stl"
     ctx.run_all()
+    params = backend(ctx).params("export")
+    assert params["file"] == str(tmp_path / "out" / "pin.stl")
+    assert params["options"] == {"binary": False}
+    backend(ctx).answer("export", api.BackendError(plugin.EXPORT_FAILED, "no 3mf writer"))
+    window.save_answers = [tmp_path / "x.3mf"]
+    ctx.run_cmd("cad.export", view)
+    ctx.run_all()
+    assert backend(ctx).params("export")["format"] == "3mf"
     assert "export failed — no 3mf writer" in window.statuses[-1]
+    window.save_answers = [None]  # cancelled
+    count = backend(ctx).methods().count("export")
+    ctx.run_cmd("cad.export", view)
+    ctx.run_all()
+    assert backend(ctx).methods().count("export") == count
 
 
 def test_export_needs_a_run(ctx: CadContext) -> None:
     view = script(ctx)
     ctx.run_cmd("cad.export", view)
     window = ctx.window
-    assert isinstance(window, CadWindow) and not window.dialogs
+    assert isinstance(window, CadWindow) and not window.save_dialogs
 
 
 # -- panes -------------------------------------------------------------------------------------
@@ -560,7 +603,6 @@ def test_variables_pane_shows_and_inspects(ctx: CadContext) -> None:
     variables.send({"kind": "inspect", "name": "plate"})
     ctx.run_all()
     assert ctx.panes["inspector"].last("frames")["frames"][0]["label"] == "box"
-    assert ("plugins.toggle_pane", {"pane": "ocp_cad_preview.inspector"}) in ctx.executed
 
 
 def test_inspector(ctx: CadContext) -> None:

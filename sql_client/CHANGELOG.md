@@ -6,6 +6,52 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+Needs Untitled 3000 0.5.0 (plugin API 1.3).
+
+### Added
+
+- The **Databases tree** (plugin API 1.3 tree views; *View → Databases*): connection →
+  schema / database → Tables, Views, Materialized Views, Functions / Procedures, Sequences →
+  a table's Columns, Indexes and Foreign Keys, read lazily from the schema cache. Its
+  context menu: **SQL: Select First 100 Rows**, **SQL: Open Console Here**, **SQL: Copy
+  Name**, **SQL: Insert Name at Caret**, **SQL: Show DDL**, **SQL: Edit Connection…** and
+  **SQL: Refresh Databases**; the tree is read again after a DDL statement. Copy Name
+  uses the editor's clipboard (`ctx.clipboard`); Select First 100 Rows brings the
+  connection's console to the front (`View.activate`).
+- **Completion while typing** (plugin API 1.3 completion providers): tables and views after
+  `FROM` / `JOIN` / `INTO` / `UPDATE` / `TABLE`, a schema's objects after `schema.`, the
+  columns of a table after `alias.` (aliases of the statement resolved, also when `FROM`
+  comes after the caret), the columns of `INSERT INTO t (`, columns, functions and
+  keywords per database where an expression goes. Never asks for a password and never
+  waits for the database.
+- A **schema cache** per connection in the backend (its own read-only connection) that feeds
+  the completion and the hover; it is read again after a statement that creates, drops,
+  alters or renames something.
+- A **Results** toggle in the SQL tab toolbar and **SQL: Toggle Results**
+  (`sql.toggle_results`): shows / hides the results panel, pressed while it is open (kept in
+  sync with the editor's own keys and bar). Setting `sql_client.results_panel` (`"shown"` /
+  `"collapsed"`) for tabs opened for the first time.
+
+### Changed
+
+- An SQL error is a diagnostic (plugin API 1.3): listed in the Problems pane, reached with
+  F8, its squiggle follows edits; the error text below the line stays.
+- CSV export: the results panel's **CSV ▾** offers *All rows…* / *This page…* and the file is
+  picked in the system's **Save dialog** (`Window.save_file_dialog`, plugin API 1.3; it asks
+  before replacing a file) instead of a path typed into the plugin's own export dialog,
+  which is gone.
+- Connections are read layer by layer through the editor (`ctx.settings.inspect`, plugin
+  API 1.3) and the connection form saves through its settings writer
+  (`ctx.settings.set` / `unset`), which keeps the files' comments and layout. The plugin no
+  longer reads or edits the settings files itself (its JSONC editor and its copy of the
+  editor's configuration folder rules are gone). A file that is not valid JSONC is left
+  alone and the form says so.
+- Running a statement expands a collapsed results panel through the plugin API
+  (`PreviewProvider.show`) — also in a tab that is not the active one, and never collapses
+  an open one.
+- The hover over a table name reads the schema cache: it works for SQLite before anything
+  ran and understands `schema.table`.
+
 ## [0.1.0] - 2026-11-30
 
 The first release. Needs Untitled 3000 0.4.0 (plugin API 1.2).

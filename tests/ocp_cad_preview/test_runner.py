@@ -204,6 +204,26 @@ def test_project_modules_are_purged_environment_modules_kept(root: Path) -> None
         sys.modules.pop("jig", None)
 
 
+def test_a_run_reports_the_project_modules_it_imported(root: Path) -> None:
+    script(root, "VALUE = 1\n", name="jigs/holes.py")
+    script(root, "", name="jigs/__init__.py")
+    script(root, "VALUE = 'env'\n", name=".venv/Lib/site-packages/envmod2.py")
+    path = script(root, "import jigs.holes, envmod2, json\nvalue = jigs.holes.VALUE\n")
+    sys.path.insert(0, str(root / ".venv" / "Lib" / "site-packages"))
+    try:
+        out = run(Runner(), path, root)
+        assert out.status == "ok"
+        names = [Path(p).relative_to(root).as_posix() for p in out.imports]
+        assert names == ["jigs/__init__.py", "jigs/holes.py"]  # not the script, nor the env
+        # a script that imports nothing of the project: nothing (the purge forgot the jigs)
+        other = script(root, "import json\n", name="other.py")
+        assert run(Runner(), other, root).imports == []
+    finally:
+        sys.path.remove(str(root / ".venv" / "Lib" / "site-packages"))
+        for name in ("envmod2", "jigs", "jigs.holes"):
+            sys.modules.pop(name, None)
+
+
 def test_places() -> None:
     places = runner.Places("/p/root", "/elsewhere/s.py", ["/p/root/plugin"])
     assert places.in_project("/p/root/a.py") and places.in_project("/elsewhere/s.py")

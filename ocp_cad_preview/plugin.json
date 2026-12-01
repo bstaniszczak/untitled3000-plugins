@@ -1,11 +1,11 @@
 {
   "name": "ocp_cad_preview",
   "display_name": "OCP CAD Preview",
-  "version": "0.1.0",
-  "description": "A live 3D preview for CadQuery and build123d scripts next to the editor: objects, workplane inspector, variables, console, log, selector hints for picked faces and edges, exact measurements, sections and export (STEP, STL, 3MF …). Runs in the project's Python environment.",
+  "version": "0.2.0",
+  "description": "A live 3D preview for CadQuery and build123d scripts next to the editor: objects, workplane inspector, variables, console, log, selector hints for picked faces and edges, exact measurements, sections, export (STEP, STL, 3MF …), a graphical debugger and autoreload. Runs in the project's Python environment.",
   "author": "Marcin Staniszczak",
   "entry": "main:activate",
-  "min_editor_version": "0.4.0",
+  "min_editor_version": "0.5.0",
   "activation": ["on_syntax:python"],
   "env": "plugin",
   "backends": {
@@ -16,12 +16,17 @@
       {
         "id": "cad.run",
         "title": "CAD: Run",
-        "description": "Run this tab's CadQuery / build123d script in the project's Python environment (unsaved changes too) and show what it shows in the 3D preview. A script also runs when it is saved (ocp_cad_preview.run_on_save)."
+        "description": "Run this tab's CadQuery / build123d script in the project's Python environment (unsaved changes too) and show what it shows in the 3D preview. A script also runs when it is saved (ocp_cad_preview.run_on_save) and when another program changes it or a project module it imported (ocp_cad_preview.autoreload)."
+      },
+      {
+        "id": "cad.debug",
+        "title": "CAD: Debug Script",
+        "description": "Run this tab's script (as saved) under the editor's debugger: at every stop the 3D preview shows what the script showed so far plus the CAD objects among the stopped frame's locals (marked debug), the CAD Variables pane the frame's locals; breakpoints and stepping are the editor's Debug UI. Local projects (not WSL; Docker: see the README)."
       },
       {
         "id": "cad.cancel",
         "title": "CAD: Cancel",
-        "description": "Stop the script running in this tab: the request is cancelled and the CAD backend restarted (the next run starts fresh, the shown model stays)."
+        "description": "Stop the script running in this tab: the request is cancelled and the CAD backend restarted (the next run starts fresh, the shown model stays); under the debugger the debug session ends."
       },
       {
         "id": "cad.show_preview",
@@ -31,12 +36,12 @@
       {
         "id": "cad.export",
         "title": "CAD: Export…",
-        "description": "Export the shown objects (or those selected in the Objects pane) to STEP, STL, 3MF, BREP, glTF, SVG or DXF; a dialog asks for the format and the file (next to the script by default)."
+        "description": "Export the shown objects (or those selected in the Objects pane) to STEP, STL, 3MF, BREP, glTF, SVG or DXF; the save dialog's file type chooses the format (it opens next to the script, or in the folder and with the format used last in the project)."
       },
       {
         "id": "cad.screenshot",
         "title": "CAD: Save Screenshot…",
-        "description": "Save a PNG of the 3D preview as it is shown; a dialog asks for the file (next to the script by default)."
+        "description": "Save a PNG of the 3D preview as it is shown, any size; the save dialog opens next to the script (or in the folder used last in the project)."
       },
       {
         "id": "cad.inspect_at_caret",
@@ -121,7 +126,18 @@
       { "id": "cad.toggle_inspector", "title": "CAD: Toggle Inspector Pane", "description": "Show or hide the Inspector pane (a Workplane's stack or a ShapeList, highlighted in 3D)." },
       { "id": "cad.toggle_variables", "title": "CAD: Toggle Variables Pane", "description": "Show or hide the Variables pane (the script's variables after the last run)." },
       { "id": "cad.toggle_console", "title": "CAD: Toggle Console Pane", "description": "Show or hide the Console pane (Python in the namespace of the last run)." },
-      { "id": "cad.toggle_log", "title": "CAD: Toggle Log Pane", "description": "Show or hide the Log pane (the script's output and log, and the Problems of the last run)." }
+      { "id": "cad.toggle_log", "title": "CAD: Toggle Log Pane", "description": "Show or hide the Log pane (the script's output and log, and the Problems of the last run)." },
+      { "id": "cad.toggle_parameters", "title": "CAD: Toggle Parameters Pane", "description": "Show or hide the Parameters pane (the script's module-level constants: change one to run with it, without editing the file)." },
+      {
+        "id": "cad.write_parameters",
+        "title": "CAD: Write Parameters to Code",
+        "description": "Put the values changed in the Parameters pane into the script, replacing their literals (one undo step)."
+      },
+      {
+        "id": "cad.reset_parameters",
+        "title": "CAD: Reset Parameters",
+        "description": "Forget the values changed in the Parameters pane and run with the script's own."
+      }
     ],
     "keymap": [
       { "keys": ["ctrl+alt+r"], "command": "cad.run", "when": "syntax == 'python'" },
@@ -129,6 +145,7 @@
     ],
     "menu": [
       { "menu": "CAD", "command": "cad.run" },
+      { "menu": "CAD", "command": "cad.debug" },
       { "menu": "CAD", "command": "cad.cancel" },
       { "menu": "CAD", "command": "cad.show_preview" },
       { "menu": "CAD", "command": "cad.new_script" },
@@ -145,19 +162,30 @@
       { "menu": "CAD", "command": "cad.toggle_inspector" },
       { "menu": "CAD", "command": "cad.toggle_variables" },
       { "menu": "CAD", "command": "cad.toggle_console" },
-      { "menu": "CAD", "command": "cad.toggle_log" }
+      { "menu": "CAD", "command": "cad.toggle_log" },
+      { "menu": "CAD", "command": "cad.toggle_parameters" },
+      { "menu": "CAD", "command": "cad.write_parameters" }
     ],
     "panes": [
       { "id": "objects", "title": "CAD Objects", "entry": "web/objects.html", "placement": "right" },
       { "id": "inspector", "title": "CAD Inspector", "entry": "web/inspector.html", "placement": "right" },
       { "id": "variables", "title": "CAD Variables", "entry": "web/variables.html", "placement": "right" },
       { "id": "console", "title": "CAD Console", "entry": "web/console.html", "placement": "bottom" },
-      { "id": "log", "title": "CAD Log", "entry": "web/log.html", "placement": "bottom" }
+      { "id": "log", "title": "CAD Log", "entry": "web/log.html", "placement": "bottom" },
+      { "id": "parameters", "title": "CAD Parameters", "entry": "web/parameters.html", "placement": "right" }
     ],
     "settings": {
       "run_on_save": {
         "default": true,
         "description": "Run the script each time its tab is saved while its 3D preview is open (CAD: Run runs it any time)"
+      },
+      "autoreload": {
+        "default": true,
+        "description": "Run the script again when another program changes it on disk while its 3D preview is open (the editor's own saves: run_on_save)"
+      },
+      "watch_imports": {
+        "default": true,
+        "description": "With autoreload: also run it again when a module of the project that the last run imported changes on disk (like CQ-editor's \"watch imported modules\")"
       },
       "run_timeout": {
         "default": 120,
@@ -217,7 +245,15 @@
       },
       "auto_open_panes": {
         "default": ["objects", "log"],
-        "description": "Panes that open by themselves the first time a CAD preview is shown in an editor session (any of \"objects\", \"inspector\", \"variables\", \"console\", \"log\"; [] for none)"
+        "description": "Panes that open by themselves the first time a CAD preview is ever shown (once: afterwards they stay as you leave them; any of \"objects\", \"inspector\", \"variables\", \"console\", \"log\", \"parameters\"; [] for none)"
+      },
+      "panes_follow_tab": {
+        "default": true,
+        "description": "The CAD panes follow the active tab: a tab that is not a CadQuery / build123d script (another language, or Python that imports neither) hides the CAD panes that are shown, and the next CAD script shows exactly those again (also after a restart, per project); a pane you show or hide by hand stays so until the next switch between a CAD script and another tab. false: the panes stay as you leave them"
+      },
+      "export_stl_binary": {
+        "default": true,
+        "description": "CAD: Export… writes STL files binary (false: text STL)"
       }
     }
   }

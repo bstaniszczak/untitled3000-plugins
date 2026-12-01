@@ -50,7 +50,7 @@ class RunState:
     """One tab's runs."""
 
     run: Any = None
-    status: str = "idle"  # idle | running | ok | error | cancelled
+    status: str = "idle"  # idle | running | ok | error | cancelled | paused (the debugger)
     library: str | None = None
     model: dict[str, Any] | None = None
     objects: list[dict[str, Any]] = field(default_factory=list)
@@ -136,6 +136,32 @@ class RunState:
             if isinstance(result.get("variables"), list):
                 self.variables = [v for v in result["variables"] if isinstance(v, dict)]
         return new_lines
+
+    def apply_snapshot(self, snap: Any, *, preserve: bool = True, final: bool = False) -> None:
+        """A snapshot of the debugger (``backend/debughost.py``): its objects (the shown
+        ones and the stopped frame's CAD locals) replace what is shown; ``status`` is
+        ``paused`` — or, for ``final.json`` (the whole run), ``ok`` / ``error``."""
+        if not isinstance(snap, dict):
+            return
+        self.run = snap.get("run", self.run)
+        model = snap.get("model")
+        self.model = model if isinstance(model, dict) else None
+        self.objects = [o for o in snap.get("objects") or [] if isinstance(o, dict)]
+        self.removed.clear()
+        self.message = ""
+        paths = {o.get("path") for o in self.objects}
+        self.styles = {p: s for p, s in self.styles.items() if p in paths} if preserve else {}
+        if self.selected not in paths:
+            self.selected = None
+        if final:
+            error = snap.get("error")
+            self.error = error if isinstance(error, dict) else None
+            self.status = "error" if self.error is not None else "ok"
+            self.variables = []
+        else:
+            self.status = "paused"
+            self.error = None
+        self.runs += 1
 
     def failed(self, message: str, *, cancelled: bool = False) -> None:
         """The run did not finish (the backend could not start, it was cancelled …): the

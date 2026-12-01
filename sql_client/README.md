@@ -1,12 +1,15 @@
 # SQL Client (`sql_client`)
 
 Run SQL against **PostgreSQL**, **MySQL / MariaDB** and **SQLite** from `.sql` files and SQL
-consoles in [Untitled 3000](https://github.com/mstaniszczak/untitled3000). Results appear in
-a panel below the editor; a toolbar above it picks the connection; risky statements ask
-before they run; passwords stay in the system keychain.
+consoles in [Untitled 3000](https://github.com/mstaniszczak/untitled3000). A **Databases
+tree** shows what each connection holds; table and column names **complete as you type**;
+results appear in a panel below the editor; a toolbar above it picks the connection; risky
+statements ask before they run; passwords stay in the system keychain.
 
-Needs **Untitled 3000 0.4.0** (plugin API 1.2: plugin backends, web views, secrets, preview
-providers, tab toolbars, per-tab state).
+Version 0.2.0 needs **Untitled 3000 0.5.0** (plugin API 1.3: tree views, completion
+providers, the preview layout, settings writes, file dialogs, diagnostics — on top of 1.2's
+plugin backends, web views, secrets, preview providers, tab toolbars and per-tab state). On
+Untitled 3000 0.4.0 use `sql_client/v0.1.0`.
 
 ## Install
 
@@ -73,9 +76,11 @@ statements*, driver options as JSON, and where to save it — **your user settin
 project** (`.untitled/project.json`). **Test connection** connects with what the form says
 (through the plugin's backend) and shows the server's version or the error.
 
-Saving edits the settings file in place: its comments, its layout and everything else in it
-stay as they are (comments *inside* the connection you edit are replaced with it). Moving a
-connection between user and project settings removes it from the other file. The password
+Saving writes `sql_client.connections` through the editor, which edits the settings file in
+place: its comments, its layout and everything else in it stay as they are (other entries of
+the list too, also ones the plugin cannot use). Moving a connection between user and project
+settings removes it from the other file. A settings file that is not valid JSON right now is
+left alone (fix it first: the form says so). The password
 goes to the system keychain, never into a file; leave the field empty to keep a saved one
 (or tick *forget the saved password*). Renaming a connection moves its saved password.
 
@@ -118,6 +123,38 @@ The keys work while the editor has the focus in a tab with SQL syntax. Every tab
 with another tab. Statements run in autocommit mode — a transaction is yours to begin and
 end. A tab's session closes with the tab.
 
+### The Databases tree
+
+**View → Databases** (or `plugins.toggle_pane` with `{"pane": "sql_client.databases"}`)
+shows a tree of every connection in a pane on the left — the editor's own tree control:
+arrow keys, a filter box, the expanded rows kept across restarts:
+
+- **connection** → **schema** (PostgreSQL schemas, MySQL databases; SQLite has none — its
+  folders come right under the connection) →
+- **Tables**, **Views**, **Materialized Views** (PostgreSQL), **Functions / Procedures**,
+  **Sequences** (PostgreSQL, MariaDB) →
+- a table's **Columns** (type, `PK`, `NOT NULL`, default), **Indexes** and **Foreign Keys**;
+  a view's columns.
+
+Each level is read when you first open it, from the [schema cache](#the-schema-cache) (a
+connection with a password asks for it like a statement does). The right-click menu:
+
+| Entry | Command | |
+|---|---|---|
+| *Select First 100 Rows* | **SQL: Select First 100 Rows** (`sql.select_rows`) | tables and views: `SELECT * … LIMIT 100`, appended to the active console of that connection (else its newest other console, brought to the front; else a new one) and run |
+| *Open Console Here* | **SQL: Open Console Here** (`sql.open_console`) | a new console of the connection, set to the item's schema |
+| *Copy Name* | **SQL: Copy Name** (`sql.copy_name`) | the name to the clipboard — schema-qualified for tables, views, functions and sequences, quoted where needed |
+| *Insert Name at Caret* | **SQL: Insert Name at Caret** (`sql.insert_name`) | the same name into the active tab (double-clicking a column does it too) |
+| *Show DDL* | **SQL: Show DDL** (`sql.show_ddl`) | the `CREATE` statement of a table, view, function, sequence or index in a new SQL tab: MySQL `SHOW CREATE …`, SQLite's own text, PostgreSQL's definitions — a PostgreSQL table's is put together from the catalog (columns, constraints, indexes, comment) |
+| *Edit Connection…* | **SQL: Edit Connection…** | the connection form |
+| *Refresh* | **SQL: Refresh Databases** (`sql.refresh_databases`) | read the connection's schema again (from the palette: every connection's) |
+
+The commands also work from the palette on the tree's selected item. The tree is read again
+after a statement that creates, drops, alters or renames something. The schema of a SQLite
+`:memory:` connection is not shown (every connection has its own in-memory database). The
+system databases of MySQL (`mysql`, `sys`, `information_schema`, `performance_schema`) are
+left out unless the connection's own database is one of them.
+
 ### The toolbar
 
 Above the editor of every SQL tab:
@@ -130,10 +167,16 @@ Above the editor of every SQL tab:
   connected.
 - **read-only** when the connection is read-only.
 - **Run** / **Cancel**, and the connection's state (the server once connected, *running…*).
+- **Results** — shows / hides the results panel (below).
 
 ### The results panel
 
-Below the editor (*View: Toggle Preview Panel*, Ctrl+K Ctrl+Alt+V, hides / shows it):
+Below the editor. The toolbar's **Results** toggle — or **SQL: Toggle Results**
+(`sql.toggle_results`), or the editor's *View: Toggle Preview Panel* (Ctrl+K Ctrl+Alt+V) —
+hides and shows it; the toggle is pressed while the panel is open. Running a statement opens
+a hidden panel by itself. A tab opened for the first time starts with the panel as
+`sql_client.results_panel` says (`"shown"`, the default, or `"collapsed"`); each tab keeps
+its own layout afterwards, also across restarts.
 
 - **one tab per result set** of the run, and **Messages**: each statement with rows
   returned or affected (and PostgreSQL's status, e.g. `UPDATE 3`), how long it took, and the
@@ -143,8 +186,9 @@ Below the editor (*View: Toggle Preview Panel*, Ctrl+K Ctrl+Alt+V, hides / shows
   their size, dates and times in ISO 8601, numbers exactly as the database sent them (right
   aligned), long texts cut at 2000 characters (the export has them whole). Click a cell and
   press Ctrl+C to copy it;
-- **CSV…** — export **all rows** (streamed from the database to the file; never all in
-  memory) or **this page**, to a file you name (relative names start at the project folder).
+- **CSV ▾** — export **all rows…** (streamed from the database to the file; never all in
+  memory) or **this page…**, to a file you pick in the system's Save dialog (it starts in
+  the project folder).
   UTF-8, `,` between fields (`sql_client.csv_delimiter`), quotes where needed, NULL as an
   empty field, binary data as `\x` + hex.
 
@@ -156,17 +200,47 @@ stay visible after that (a CSV export of such a result runs the query again).
 
 ### Errors
 
-An error stops the run, appears in Messages and is marked in the editor: a squiggle and the
-error text below the line. PostgreSQL says where in the statement it went wrong (the word
+An error stops the run, appears in Messages and is marked in the editor: a squiggle (a
+diagnostic, like a language server's: in the **Problems** pane, F8 goes to it, it follows your
+edits) and the error text below the line. PostgreSQL says where in the statement it went wrong (the word
 there is marked); MySQL's `… at line N` marks that line; otherwise the statement's first
 line. (Edits made while the statement ran leave the marks out — the positions no longer
 fit.) The next run clears them.
 
+### Completion while typing
+
+The editor's completion list (as you type, or Ctrl+Space) offers names of the tab's
+database:
+
+- after `FROM`, `JOIN`, `INTO`, `UPDATE`, `TABLE` (and a `,` in a `FROM` list): the tables
+  and views of the tab's schema (PostgreSQL: then `public`), and the schemas;
+- `schema.` → its tables and views (and functions where an expression goes);
+- `alias.` → the columns of that table of the statement — `select i.| from items i`
+  works, the `FROM` may come after the caret; `table.` and `schema.table.` too;
+- `INSERT INTO t (` → the columns of `t`;
+- where an expression goes (`SELECT`, `WHERE`, `ON`, `SET`, `ORDER BY` …): the columns of
+  the statement's tables, their aliases, functions (built-in per database and the
+  schema's own) and keywords; at the start of a statement, keywords.
+
+Names that need quotes are inserted quoted (`"Invoices"` on PostgreSQL, `` `my table` `` on
+MySQL). The names come from the [schema cache](#the-schema-cache), so typing never waits for
+the database; nothing is offered inside strings and comments. A connection with a password
+completes names once a tab of it is connected (completion never asks for a password); a
+SQLite file at once.
+
 ### Hover: the columns of a table
 
-With the tab connected, resting the mouse on a table name shows its columns and types.
-(Completion of table and column names needs a completion provider in the editor's plugin API,
-which it does not have yet.)
+Resting the mouse on a table name (`items`, `public.items`) shows its columns and types,
+from the same cache.
+
+### The schema cache
+
+The tree, the completion and the hover read the database's catalog through **one cache per
+connection** in the plugin's backend, with a read-only connection of its own (never a tab's
+session, so a running statement never blocks them). It is filled as needed — a schema's
+objects when first shown or completed, a table's columns when first needed — and read again
+after **SQL: Refresh Databases** and after a statement that creates, drops, alters or
+renames something.
 
 ## Safety
 
@@ -216,33 +290,37 @@ editor. The backend starts again with the next statement; every SQL tab reconnec
 | `sql_client.page_size` | `500` | rows per page of the grid (10 to 10 000) |
 | `sql_client.max_rows` | `100000` | rows kept for paging when the database reads forward only (MySQL, SQLite) |
 | `sql_client.csv_delimiter` | `","` | the field separator of CSV exports |
+| `sql_client.results_panel` | `"shown"` | the results panel of a SQL tab opened for the first time: `"shown"` or `"collapsed"` |
 
 ## Context keys
 
 `sql_client.running` — true in a tab while its statement runs (the toolbar's Run / Cancel
 use it; your key bindings may too).
 
-## Not in 0.1.0
+## Not in 0.2.0
 
-A query builder, ER diagrams, a transaction manager, editing results in the grid, completion
-of names (see *Hover* above), more databases.
+A query builder, ER diagrams, a transaction manager, editing results in the grid, more
+databases.
 
 ## How it works
 
-- `main.py` (+ `connections.py`, `jsonc_edit.py`, `positions.py`, `results.py`) runs in the
-  editor and imports only the Python standard library and `untitled3000.api`.
+- `main.py` (+ `connections.py`, `positions.py`, `results.py`, `schema_tree.py`) runs in
+  the editor and imports only the Python standard library and `untitled3000.api`.
 - `backend/` is the plugin's **backend** (`plugin.json` `backends`): a separate Python
   process in the plugin's environment, spoken to with JSON-RPC. It splits statements,
   checks them, connects, runs, pages, cancels, exports and reads the schema.
 - `web/` holds the pages: the results panel (a preview provider of the editor, below the
-  editor, always shown) and the dialogs (connection form, confirmation, CSV export).
+  editor, always shown) and the dialogs (connection form, confirmation).
 
 ## Tests
 
 `tests/sql_client/` in the repository: the pure parts (splitting, the caret, the risk
-table per dialect, error positions, settings merge, JSONC edits, CSV streaming, paging) and
-the backend against SQLite always, against PostgreSQL and MySQL when
-`U3K_TEST_POSTGRES=postgresql://user:password@host:port/db` /
-`U3K_TEST_MYSQL=mysql://user:password@host:port/db` name a server (the CI's *Tests*
-workflow starts both as service containers). `editor_tests/test_sql_client_in_editor.py`
-runs the plugin in the real editor (CI).
+table per dialect, error positions, settings layers and merge, CSV streaming, paging,
+completion contexts), the plugin against fakes of the editor's API, and the backend — the
+statements and the schema cache — against SQLite always, against PostgreSQL, MySQL and
+MariaDB when `U3K_TEST_POSTGRES=postgresql://user:password@host:port/db` /
+`U3K_TEST_MYSQL=mysql://user:password@host:port/db` / `U3K_TEST_MARIADB=mysql://…` name a
+server (the CI's *Tests* workflow starts all three as service containers).
+`editor_tests/test_sql_client_in_editor.py` runs the plugin in the real editor (CI: editor
+0.5.0) — running, cancel, consoles, the tree
+loading lazily, completion after `alias.`, the Results toggle.
