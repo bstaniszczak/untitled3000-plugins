@@ -1,0 +1,32 @@
+"""The plugin folder passes the editor's install checks; the docs cover commands and settings."""
+
+from __future__ import annotations
+
+import json
+import re
+from importlib.metadata import version
+from pathlib import Path
+
+from untitled3000.core.plugin_imports import scan_plugin
+from untitled3000.core.plugin_manifest import validate_plugin_dir
+
+FOLDER = Path(__file__).resolve().parents[2] / "asm_view"
+
+
+def test_editor_accepts_the_plugin_folder() -> None:
+    m = validate_plugin_dir(
+        FOLDER, editor_version=version("untitled3000"), expected_name="asm_view"
+    )
+    assert m.warnings == () and m.activates_on_startup() and m.min_editor_version == "0.5.0"
+    assert [str(f) for f in scan_plugin(FOLDER)] == []
+
+
+def test_docs_and_version() -> None:
+    data = json.loads((FOLDER / "plugin.json").read_text(encoding="utf-8"))
+    changelog = (FOLDER / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert "## [Unreleased]" in changelog and not re.findall(r"^## \[\d", changelog, re.M)
+    readme = (FOLDER / "README.md").read_text(encoding="utf-8")
+    for cmd in data["contributes"]["commands"]:
+        assert cmd["title"] in readme and f"`{cmd['id']}`" in readme
+    for key in data["contributes"]["settings"]:
+        assert f"`asm_view.{key}`" in readme

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Assembly</title>
+    <link rel="stylesheet" href="asm.css" />
+    <script type="module" src="asm.js"></script>
+  </head>
+  <body>
+    <div class="bar">
+      <select id="opt" title="Optimisation level">
+        <option>-O0</option>
+        <option>-O1</option>
+        <option>-O2</option>
+        <option>-O3</option>
+        <option>-Os</option>
+      </select>
+      <label id="intel-box" title="x86: Intel instead of AT&amp;T syntax"
+        ><input id="intel" type="checkbox" /> Intel</label
+      >
+      <span id="label" class="grow muted"></span>
+      <span id="time" class="muted"></span>
+    </div>
+    <pre id="error" hidden></pre>
+    <div id="rows" tabindex="0"></div>
+  </body>
+</html>
