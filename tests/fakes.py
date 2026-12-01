@@ -211,6 +211,9 @@ class FakeView(api.View):
 
     def clear_region_markers(self, key: str | None = None) -> None: ...
 
+    def activate(self, *, focus: bool = True) -> bool:
+        return self._alive
+
 
 class LegacyView(FakeView):
     """A view of an editor before API 1.1: no ``set_text``."""
@@ -408,6 +411,9 @@ class FakeSettings(api.Settings):
         raise NotImplementedError
 
     def unset(self, key: str, *, scope: api.SettingScope = "user") -> api.Pending[None]:
+        raise NotImplementedError
+
+    def inspect(self, key: str) -> api.SettingLayers:
         raise NotImplementedError
 
 
@@ -612,6 +618,10 @@ class FakeContext(api.PluginContext):
 
     @property
     def debug(self) -> api.Debug:
+        raise NotImplementedError
+
+    @property
+    def clipboard(self) -> api.Clipboard:
         raise NotImplementedError
 
     def watch(self, *args: Any, **kwargs: Any) -> api.Disposable:

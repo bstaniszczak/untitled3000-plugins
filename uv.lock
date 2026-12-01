@@ -379,7 +379,7 @@ wheels = [
 [[package]]
 name = "untitled3000"
 version = "0.5.0.dev0"
-source = { git = "https://github.com/mstaniszczak/untitled3000?branch=api13#082822e27a5020c7fae7f02f851ed3b327fd4a0b" }
+source = { git = "https://github.com/mstaniszczak/untitled3000?branch=api13#049b8b8aee069cd16ff608f99ef7f77d3416c302" }
 dependencies = [
     { name = "debugpy", marker = "sys_platform == 'never'" },
     { name = "linkify-it-py", marker = "sys_platform == 'never'" },
