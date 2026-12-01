@@ -65,8 +65,11 @@ def test_preview_compiles_and_follows_edits(frame: Any, tmp_path: Path) -> None:
     plugin = sys.modules[MODULE].PLUGIN
     assert pump(lambda: len(plugin.sessions) == 1, timeout=TIMEOUT)
     (session,) = plugin.sessions.values()
-    assert pump(lambda: 2 in session.lines, timeout=TIMEOUT), session.lines
+    # which of lines 1-3 the instructions get depends on the compiler (gcc, clang, MSVC target)
+    assert pump(lambda: bool(session.lines) and session.lines <= {1, 2, 3}, timeout=TIMEOUT), (
+        session.lines
+    )
     view.SetText(
         "int add(int a, int b) {\n  return a + b;\n}\n\nint twice(int x) {\n  return 2 * x;\n}\n"
     )
-    assert pump(lambda: 6 in session.lines, timeout=TIMEOUT), session.lines
+    assert pump(lambda: any(n >= 5 for n in session.lines), timeout=TIMEOUT), session.lines
