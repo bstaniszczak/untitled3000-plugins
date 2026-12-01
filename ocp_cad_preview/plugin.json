@@ -225,7 +225,7 @@
       },
       "auto_open_panes": {
         "default": ["objects", "log"],
-        "description": "Panes that open by themselves the first time a CAD preview is shown in an editor session (any of \"objects\", \"inspector\", \"variables\", \"console\", \"log\"; [] for none)"
+        "description": "Panes that open by themselves the first time a CAD preview is ever shown (once: afterwards they stay as you leave them; any of \"objects\", \"inspector\", \"variables\", \"console\", \"log\"; [] for none)"
       }
     }
   }

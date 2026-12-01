@@ -65,6 +65,8 @@ RUNNING_KEY = f"{NAME}.running"
 OBJECT_KEY = "cad_object"
 DIAGNOSTICS = "cad"
 AUTORELOAD_DEBOUNCE_MS = 300
+# ctx.storage / ctx.project_storage keys
+PANES_OPENED = "panes_opened"  # the panes of auto_open_panes were opened once (ever)
 PANE_TITLES = {
     "objects": "CAD Objects",
     "inspector": "CAD Inspector",
@@ -195,6 +197,7 @@ class CadPreview:
         self.screenshots: dict[int, tuple[Tab, Path]] = {}
         self.provider: api.PreviewProvider | None = None
         self.problems: api.DiagnosticCollection | None = None
+        self.inspected: tuple[Tab, dict[str, Any]] | None = None  # the Inspector's last frames
         self._ids = itertools.count(1)
         self._watched: set[int] = set()
 
@@ -234,6 +237,7 @@ class CadPreview:
         for pane, title in PANE_TITLES.items():
             surface = ctx.web_pane(pane, title=title, entry=f"web/{pane}.html")
             surface.on_message(lambda msg, pane=pane: self.pane_message(pane, msg))
+            surface.on_visible(lambda visible, pane=pane: self.pane_visible(pane, visible))
             self.panes[pane] = surface
         ctx.events.on("view_activated", self.on_view_activated)
         ctx.events.on("settings_changed", self.on_settings_changed)
@@ -289,15 +293,27 @@ class CadPreview:
 
     def page_created(self, tab: Tab) -> None:
         self.current = tab
-        if not self.auto_opened:
-            self.auto_opened = True
-            for pane in self.settings().auto_open_panes:
-                surface = self.panes.get(pane)
-                if surface is not None and not surface.visible:
-                    self.ctx.commands.execute("plugins.toggle_pane", {"pane": f"{NAME}.{pane}"})
+        self.auto_open_panes()
         for pane in PANES:
             self.snapshot(pane)
         self.update_watch(tab)
+
+    def auto_open_panes(self) -> None:
+        """The panes of ``auto_open_panes`` open the first time a CAD preview is ever shown
+        (remembered in ``ctx.storage``: closed panes stay closed afterwards)."""
+        if self.auto_opened:
+            return
+        self.auto_opened = True
+        storage = self.ctx.storage
+        if storage.get(PANES_OPENED, False):
+            return
+        panes = self.settings().auto_open_panes
+        for pane in panes:
+            surface = self.panes.get(pane)
+            if surface is not None and not surface.visible:
+                self.ctx.commands.execute("plugins.toggle_pane", {"pane": f"{NAME}.{pane}"})
+        if panes:
+            storage.set(PANES_OPENED, True)
 
     def view_of(self, c: api.CommandContext, *, quiet: bool = False) -> api.View | None:
         view = c.view or (c.window.active_view() if c.window is not None else None)
@@ -328,13 +344,19 @@ class CadPreview:
         return tab.page.post(msg) if tab.page is not None else False
 
     def post_pane(self, pane: str, msg: dict[str, Any]) -> None:
+        """A message to a pane — only while it is visible: a hidden pane gets a fresh
+        snapshot when it is shown (``pane_visible``)."""
         surface = self.panes.get(pane)
-        if surface is None:
+        if surface is None or not surface.visible:
             return
         try:
             surface.post(msg)
         except (TypeError, ValueError) as e:
             self.ctx.log.warning(f"CAD {pane}: message not sent ({e})")
+
+    def pane_visible(self, pane: str, visible: bool) -> None:
+        if visible:
+            self.snapshot(pane)
 
     def snapshot(self, pane: str) -> None:
         """Everything ``pane`` shows, for the current tab."""
@@ -360,6 +382,9 @@ class CadPreview:
                     "ready": state.run is not None,
                 },
             )
+            last = self.inspected
+            if pane == "inspector" and last is not None and last[0] is tab:
+                self.post_pane(pane, last[1])  # what it showed before it was hidden
 
     def log(self, tab: Tab, level: str, message: str) -> None:
         line = log_line(level, message)
@@ -1228,35 +1253,24 @@ class CadPreview:
         surface = self.panes.get("inspector")
         if surface is not None and not surface.visible:
             self.ctx.commands.execute("plugins.toggle_pane", {"pane": f"{NAME}.inspector"})
+
+        def frames(**fields: Any) -> None:
+            msg = {"kind": "frames", "variable": variable, **fields}
+            self.inspected = (tab, msg)  # shown again when the pane is (shown) again
+            self.post_pane("inspector", msg)
+
         if tab.state.run is None:
-            self.post_pane(
-                "inspector",
-                {
-                    "kind": "frames",
-                    "variable": variable,
-                    "frames": [],
-                    "error": "Run the script first (CAD: Run).",
-                },
-            )
+            frames(frames=[], error="Run the script first (CAD: Run).")
             return
-        self.post_pane("inspector", {"kind": "frames", "variable": variable, "pending": True})
+        frames(pending=True)
 
         def done(out: Any) -> None:
             out = out if isinstance(out, dict) else {}
-            frames = out.get("frames") if isinstance(out.get("frames"), list) else []
-            self.post_pane("inspector", {"kind": "frames", "variable": variable, "frames": frames})
+            frames(frames=out.get("frames") if isinstance(out.get("frames"), list) else [])
             self.post_page(tab, {"kind": "overlay", "model": out.get("model")})
 
         def failed(e: BaseException) -> None:
-            self.post_pane(
-                "inspector",
-                {
-                    "kind": "frames",
-                    "variable": variable,
-                    "frames": [],
-                    "error": self.describe_error(e),
-                },
-            )
+            frames(frames=[], error=self.describe_error(e))
 
         self.request(tab, "inspect", {"run": tab.state.run, "variable": variable}, done, failed)
 

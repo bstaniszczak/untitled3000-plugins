@@ -222,3 +222,42 @@ def test_too_many_watches_is_a_warning(ctx: CadContext) -> None:
     _view, _surface, tab = shown(ctx)
     assert "Autoreload is off for part.py: 64 watches already" in lines(tab)
     assert tab.watch is None
+
+
+# -- panes only while visible ------------------------------------------------------------------
+def test_hidden_panes_get_nothing_and_a_snapshot_when_shown(tmp_path: Path) -> None:
+    c = CadContext(CadWindow(tmp_path), {"auto_open_panes": []})
+    plugin.activate(c)
+    try:
+        shown(c)
+        variables = c.panes["variables"]
+        assert variables.posted == []
+        variables.set_visible(True)
+        assert variables.last("variables")["variables"][0]["name"] == "plate"
+        assert len(variables.posted) == 1
+        variables.set_visible(False)
+        cad(c).on_saved(next(iter(cad(c).tabs.values())))
+        c.run_all()
+        assert len(variables.posted) == 1
+    finally:
+        c.discard()
+
+
+def test_the_inspector_shows_its_last_frames_again(tmp_path: Path) -> None:
+    c = CadContext(CadWindow(tmp_path), {"auto_open_panes": []})
+    plugin.activate(c)
+    try:
+        _view, _surface, tab = shown(c)
+        c.fake_backend.answer("inspect", {"frames": [{"label": "box", "objects": []}]})
+        cad(c).inspect(tab, "plate")  # opens the pane: it is shown after the answer
+        c.run_all()
+        inspector = c.panes["inspector"]
+        assert inspector.visible
+        inspector.posted.clear()
+        inspector.set_visible(False)
+        inspector.set_visible(True)
+        kinds = [m["kind"] for m in inspector.posted]
+        assert kinds == ["context", "frames"]
+        assert inspector.last("frames")["frames"][0]["label"] == "box"
+    finally:
+        c.discard()

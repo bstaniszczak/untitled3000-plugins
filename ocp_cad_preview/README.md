@@ -76,8 +76,9 @@ off: its environment maps come from the internet, which plugin pages never reach
 Each pane can be shown and hidden (the *View* menu, **Plugins: Toggle Pane…**, the `CAD:
 Toggle … Pane` commands), docked, floated or stacked like the editor's own panes; the editor
 keeps their layout. The panes listed in `ocp_cad_preview.auto_open_panes` (Objects and Log)
-open by themselves the first time a CAD preview is shown in an editor session. They show the
-CAD tab you used last.
+open by themselves the first time a CAD preview is ever shown; afterwards they stay as you
+leave them. They show the CAD tab you used last; a hidden pane gets no updates and catches
+up when it is shown.
 
 - **CAD Objects** — the shown objects as a tree (assembly parts under their assembly). Per
   object: display mode (*default*, *shaded*, *wireframe*, *transparent*, *hidden*), colour,
@@ -243,7 +244,7 @@ In `settings.jsonc` under `"ocp_cad_preview": {…}` (or a project's `.untitled/
 | `axes` | `false` | the axes in a new preview |
 | `edge_color` | `"#707070"` | colour of the edges |
 | `default_color` | `"#e8b024"` | colour of objects shown without one |
-| `auto_open_panes` | `["objects", "log"]` | panes that open the first time a preview is shown in a session |
+| `auto_open_panes` | `["objects", "log"]` | panes that open the first time a preview is ever shown (once) |
 
 ## Development
 

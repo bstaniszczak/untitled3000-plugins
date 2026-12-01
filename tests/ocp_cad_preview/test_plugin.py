@@ -38,6 +38,18 @@ show_object(pin, name="pin")
 
 @pytest.fixture
 def ctx(tmp_path: Path) -> Iterator[CadContext]:
+    """A fake editor whose CAD panes are shown (they get messages only then)."""
+    c = CadContext(CadWindow(tmp_path))
+    plugin.activate(c)
+    for pane in c.panes.values():
+        pane.shown = True
+    yield c
+    c.discard()
+
+
+@pytest.fixture
+def hidden(tmp_path: Path) -> Iterator[CadContext]:
+    """A fake editor whose CAD panes are hidden, as at the first start."""
     c = CadContext(CadWindow(tmp_path))
     plugin.activate(c)
     yield c
@@ -108,14 +120,23 @@ def test_the_first_preview_runs_the_script(ctx: CadContext) -> None:
     assert "part.py" in window.statuses[-1]
 
 
-def test_the_panes_open_once_per_session(ctx: CadContext) -> None:
-    shown(ctx)
-    toggles = [a for c, a in ctx.executed if c == "plugins.toggle_pane"]
+def test_the_panes_open_once_ever(hidden: CadContext, tmp_path: Path) -> None:
+    shown(hidden)
+    toggles = [a for c, a in hidden.executed if c == "plugins.toggle_pane"]
     assert toggles == [{"pane": "ocp_cad_preview.objects"}, {"pane": "ocp_cad_preview.log"}]
-    view2 = script(ctx, name="second.py")
-    ctx.open_preview(view2)
-    ctx.run_all()
-    assert len([c for c, _ in ctx.executed if c == "plugins.toggle_pane"]) == 2
+    assert hidden.panes["objects"].visible and not hidden.panes["variables"].visible
+    view2 = script(hidden, name="second.py")
+    hidden.open_preview(view2)
+    hidden.run_all()
+    assert len([c for c, _ in hidden.executed if c == "plugins.toggle_pane"]) == 2
+    assert hidden.storage.get(plugin.PANES_OPENED) is True
+    # the next editor session (the same storage): they stay as the user left them
+    again = CadContext(CadWindow(tmp_path))
+    again._storage = hidden.storage
+    plugin.activate(again)
+    shown(again)
+    assert not [c for c, _ in again.executed if c == "plugins.toggle_pane"]
+    again.discard()
 
 
 def test_no_auto_open_when_the_setting_says_so(tmp_path: Path) -> None:
@@ -557,7 +578,6 @@ def test_variables_pane_shows_and_inspects(ctx: CadContext) -> None:
     variables.send({"kind": "inspect", "name": "plate"})
     ctx.run_all()
     assert ctx.panes["inspector"].last("frames")["frames"][0]["label"] == "box"
-    assert ("plugins.toggle_pane", {"pane": "ocp_cad_preview.inspector"}) in ctx.executed
 
 
 def test_inspector(ctx: CadContext) -> None:
