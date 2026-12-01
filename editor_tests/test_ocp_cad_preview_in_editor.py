@@ -1,15 +1,20 @@
-"""OCP CAD Preview inside the real editor (plugin API 1.2), with a real web view: the 3D page
+"""OCP CAD Preview inside the real editor (plugin API 1.3), with a real web view: the 3D page
 loads three-cad-viewer under the editor's Content Security Policy, gets a WebGL 2 context (or
 shows why not), renders a recorded model (``tests/ocp_cad_preview/data/sample_model.json``,
 a plate and a pin), and picks round-trip — an object (its show_object line) and a face (the
 backend's ``pick``, the info panel with the selector hints). An error greys the model out
-and marks the line; a Python tab without cadquery / build123d is not run.
+and becomes a diagnostic (Problems pane); a Python tab without cadquery / build123d gets no
+3D preview (the content condition); a write by another program to a module the script
+imported runs it again; a screenshot comes as a blob.
 
 The backend is an in-process stand-in that answers like ``backend/server.py`` (no CadQuery
-needed). Run from an editor checkout with API 1.2 (editor 0.4.0); older editors skip it."""
+needed). With ``U3K_TEST_CAD_PYTHON`` (a Python with CadQuery) also the real backend and
+*CAD: Debug Script* under the editor's debugger (debugpy): a stop shows the shapes. Run from
+an editor checkout with API 1.3 (editor 0.5.0); older editors skip it."""
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import shutil
@@ -24,8 +29,8 @@ from conftest import pump
 from untitled3000 import api
 
 pytestmark = pytest.mark.skipif(
-    not hasattr(api.PluginContext, "preview_provider"),
-    reason="ocp_cad_preview needs plugin API 1.2 (editor 0.4.0)",
+    not hasattr(api.PluginContext, "watch"),
+    reason="ocp_cad_preview 0.2 needs plugin API 1.3 (editor 0.5.0)",
 )
 
 REPO = Path(__file__).resolve().parent.parent
@@ -53,6 +58,13 @@ class StandInBackend:
         self.runs = 0
         self.state = "ready"
         self.name = "main"
+        self.imports: list[str] = []  # the "project modules" a run reports
+
+    def local_path(self, remote: str) -> Path | None:
+        return Path(remote)
+
+    def remote_path(self, local: str | Path) -> str | None:
+        return str(local)
 
     def objects(self) -> list[dict[str, Any]]:
         return [
@@ -127,6 +139,7 @@ class StandInBackend:
                 "error": None,
                 "log": [{"time": time.time(), "level": "stdout", "message": "hi"}],
                 "duration_ms": 12,
+                "imports": list(self.imports),
             }
         if method == "pick":
             return {
@@ -281,7 +294,7 @@ def test_picks_round_trip(frame: Any, tmp_path: Path) -> None:
     assert "PLANE" in text and "fragile" in text and ".faces()[6]" in text
 
 
-def test_an_error_greys_the_model_and_marks_the_line(frame: Any, tmp_path: Path) -> None:
+def test_an_error_greys_the_model_and_is_a_problem(frame: Any, tmp_path: Path) -> None:
     view, backend = open_script(frame, tmp_path / "err.py", SCRIPT)
     tab = show_preview(frame, view)
     if tab.page_info.get("webgl2") is False:
@@ -295,23 +308,86 @@ def test_an_error_greys_the_model_and_marks_the_line(frame: Any, tmp_path: Path)
     assert page["stale"] is True  # the plate and the pin stay, greyed out
     assert page["viewer"]["leaves"] == 2
     assert "boom" in (page["notice"] or "")
-    assert "boom" in view.AnnotationGetText(2)
+    # the Problems pane lists it (source "cad"), F8 goes to the line
+    pane = frame.problems
+    pane.ensure_built()
+    assert pump(lambda: any("boom" in r.message for r in pane.rows), timeout=TIMEOUT)
+    row = next(r for r in pane.rows if "boom" in r.message)
+    assert (row.source, row.code) == ("cad", "ValueError")
+    view.GotoPos(0)
+    frame.lsp.features.next_problem(view)
+    assert view.LineFromPosition(view.GetCurrentPos()) == 2
+    # a good run clears it
+    view.SetText(SCRIPT)
+    assert frame.run_command("cad.run")
+    assert pump(lambda: not any("boom" in r.message for r in pane.rows), timeout=TIMEOUT)
 
 
-def test_a_python_tab_without_cad_imports_is_not_run(frame: Any, tmp_path: Path) -> None:
+def test_a_python_tab_without_cad_imports_gets_no_preview(frame: Any, tmp_path: Path) -> None:
     view, backend = open_script(frame, tmp_path / "plain.py", "print('hello')\n")
-    tab = show_preview(frame, view)
-    page = probe(tab)
-    assert "not a CadQuery / build123d script" in (page.get("notice") or "")
+    assert frame.run_command("cad.show_preview")
+    pump(lambda: False, timeout=1.0)
+    tab = plugin().tabs.get(view.buffer.id)
+    assert tab is None or tab.page is None  # the provider does not apply here
+    assert tab is None or plugin().provider.state(tab.view) is None
     assert backend.methods() == []
+    # once it imports cadquery the preview applies (500 ms after the edit)
+    view.SetText(SCRIPT)
+    assert pump(
+        lambda: (
+            plugin().tabs.get(view.buffer.id) is None
+            or plugin().provider.state(plugin().tabs[view.buffer.id].view) is not None
+        ),
+        timeout=TIMEOUT,
+    )
+    tab = show_preview(frame, view)
+    assert pump(lambda: backend.runs == 1, timeout=TIMEOUT)
+
+
+def test_an_outside_write_to_an_imported_module_runs_again(frame: Any, tmp_path: Path) -> None:
+    jig = tmp_path / "jig.py"
+    jig.write_text("WIDTH = 20\n", encoding="utf-8")
+    view, backend = open_script(frame, tmp_path / "auto.py", "import jig\n" + SCRIPT)
+    backend.imports = [str(jig)]
+    tab = show_preview(frame, view)
+    assert pump(lambda: backend.runs == 1 and not tab.running, timeout=TIMEOUT)
+    assert pump(lambda: tab.watch is not None, timeout=TIMEOUT)
+    assert {Path(p).name for p in tab.watched} == {"auto.py", "jig.py"}
+    pump(lambda: False, timeout=1.5)  # the watch starts a moment after the call
+    jig.write_text("WIDTH = 30\n", encoding="utf-8")  # another program
+    assert pump(lambda: backend.runs == 2, timeout=TIMEOUT), list(tab.state.log)[-3:]
+    # the script itself, written by another program while its tab has no changes
+    (tmp_path / "auto.py").write_text("import jig\n" + SCRIPT + "# v2\n", encoding="utf-8")
+    assert pump(lambda: backend.runs == 3, timeout=TIMEOUT), list(tab.state.log)[-3:]
+    assert backend.requests[-1][1]["text"].endswith("# v2\n")
+    # the editor's own save runs it once (run_on_save), not twice
+    assert pump(lambda: not tab.running, timeout=TIMEOUT)
+    view.AppendText("# v3\n")
+    assert frame.run_command("file.save")
+    assert pump(lambda: backend.runs == 4, timeout=TIMEOUT)
+    pump(lambda: False, timeout=1.5)
+    assert backend.runs == 4
+
+
+def test_a_screenshot_comes_as_a_blob(frame: Any, tmp_path: Path) -> None:
+    view, _backend = open_script(frame, tmp_path / "shot.py", SCRIPT)
+    tab = show_preview(frame, view)
+    if tab.page_info.get("webgl2") is False:
+        pytest.skip("no WebGL 2 in this web view")
+    assert pump(lambda: tab.rendered.get("ok") is True, timeout=TIMEOUT)
+    target = tmp_path / "shots" / "view.png"
+    cad = plugin()
+    cad.screenshots[77] = (tab, target)  # what the save dialog's answer does
+    tab.page.post({"kind": "screenshot", "id": 77, "name": "screenshot-77.png"})
+    assert pump(target.is_file, timeout=TIMEOUT), list(tab.state.log)[-3:]
+    assert target.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
 
 
 # -- the real backend (optional): U3K_TEST_CAD_PYTHON = a Python with CadQuery -------------------
 CAD_PYTHON = os.environ.get("U3K_TEST_CAD_PYTHON")
 
 
-@pytest.mark.skipif(not CAD_PYTHON, reason="U3K_TEST_CAD_PYTHON names no Python with CadQuery")
-def test_the_real_backend_end_to_end(frame: Any, tmp_path: Path) -> None:
+def cad_project(frame: Any, tmp_path: Path) -> Path:
     from tests.ui.conftest import wait_project
 
     root = tmp_path / "proj"
@@ -319,6 +395,12 @@ def test_the_real_backend_end_to_end(frame: Any, tmp_path: Path) -> None:
     (root / ".untitled" / "project.json").write_text(json.dumps({"python": CAD_PYTHON}))
     frame.workspace.load(root)
     wait_project(frame)
+    return root
+
+
+@pytest.mark.skipif(not CAD_PYTHON, reason="U3K_TEST_CAD_PYTHON names no Python with CadQuery")
+def test_the_real_backend_end_to_end(frame: Any, tmp_path: Path) -> None:
+    root = cad_project(frame, tmp_path)
     path = root / "real.py"
     path.write_text(SCRIPT, encoding="utf-8")
     frame.open_file(path)
@@ -352,6 +434,66 @@ def test_the_real_backend_end_to_end(frame: Any, tmp_path: Path) -> None:
     plugin().inspect(tab, "plate")
     assert pump(lambda: probe(tab)["viewer"]["leaves"] > 2, timeout=TIMEOUT), probe(tab)
     assert errors == []
+
+
+DEBUG_SCRIPT = """import cadquery as cq
+
+plate = cq.Workplane("XY").box(20, 10, 4)
+show_object(plate, name="plate")
+
+
+def make_pin(height):
+    pin = cq.Workplane("XY").cylinder(height, 1.5)
+    moved = pin.translate((7, 0, 6))
+    return moved
+
+
+result = make_pin(8)
+show_object(result, name="pin")
+"""
+
+
+@pytest.mark.skipif(not CAD_PYTHON, reason="U3K_TEST_CAD_PYTHON names no Python with CadQuery")
+@pytest.mark.skipif(
+    importlib.util.find_spec("debugpy") is None, reason="the editor's debugpy is missing"
+)
+def test_a_debug_stop_shows_the_shapes(frame: Any, tmp_path: Path) -> None:
+    root = cad_project(frame, tmp_path)
+    path = root / "dbg.py"
+    path.write_text(DEBUG_SCRIPT, encoding="utf-8")
+    frame.open_file(path)
+    assert pump(lambda: frame.find_view(path.resolve()) is not None, timeout=TIMEOUT)
+    view = frame.find_view(path.resolve())
+    assert pump(lambda: plugin() is not None, timeout=TIMEOUT)
+    tab = show_preview(frame, view)
+    if tab.page_info.get("webgl2") is False:
+        pytest.skip("no WebGL 2 in this web view")
+    assert pump(lambda: tab.rendered.get("ok") is True, timeout=180), list(tab.state.log)[-5:]
+    frame.debug.store.add(str(path.resolve()), 9)  # "return moved" (0-based line 9)
+    assert frame.run_command("cad.debug")
+    # the stop: the shown plate + the frame's CAD locals pin and moved, tessellated in the
+    # debuggee; the Variables pane shows the frame's locals
+    assert pump(lambda: str(tab.state.run).startswith("debug:"), timeout=180), (
+        tab.state.status,
+        list(tab.state.log)[-5:],
+    )
+    names = {(o["name"], bool(o.get("local"))) for o in tab.state.objects if not o["parent"]}
+    assert names == {("plate", False), ("pin", True), ("moved", True)}
+    assert tab.debug is not None and tab.debug.place == "dbg.py:10"
+    assert pump(lambda: probe(tab)["viewer"]["leaves"] == 3, timeout=TIMEOUT), probe(tab)
+    rows = {r["name"]: r for r in tab.state.variables}
+    assert {"height", "pin", "moved"} <= set(rows)
+    assert rows["pin"]["cad"] is True and rows["height"]["cad"] is False
+    # a pick at the stop is answered by the debugged program
+    tab.page.post(
+        {"kind": "probe_pick", "path": "/Group/moved", "component": "/Group/moved/faces/faces_0"}
+    )
+    assert pump(lambda: "fragile" in (probe(tab).get("info") or ""), timeout=TIMEOUT), probe(tab)
+    # go on: the session ends, the whole run's objects stay
+    assert frame.run_command("debug.continue")
+    assert pump(lambda: tab.debug is None, timeout=120)
+    assert pump(lambda: tab.state.status == "ok", timeout=TIMEOUT), tab.state.status
+    assert [o["name"] for o in tab.state.objects] == ["plate", "pin"]
 
 
 def _spy(fn: Callable[..., Any], errors: list[str]) -> Callable[..., Any]:
