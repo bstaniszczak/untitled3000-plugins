@@ -257,3 +257,27 @@ def test_edit_connection_from_the_tree(ctx: SqlContext) -> None:
     window = ctx.window
     assert isinstance(window, SqlWindow)
     assert window.dialogs[-1].data["connection"]["name"] == "local"
+
+
+def test_another_project_shows_its_connections(ctx: SqlContext, tmp_path: Path) -> None:
+    t = tree(ctx)
+    assert [i.label for i in t.children()] == ["local"]
+    window = ctx.window
+    assert isinstance(window, SqlWindow)
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / ".untitled").mkdir()
+    (other / ".untitled" / "project.json").write_text(
+        '{"settings": {"sql_client": {"connections": [{"name": "o", "dialect": "sqlite",'
+        ' "path": "o.db"}]}}}',
+        encoding="utf-8",
+    )
+    window._root = other
+    client(ctx).on_view_activated(api.Event("view_activated"))
+    ctx.run_all()
+    assert [i.label for i in t.children()] == ["local", "o"]
+    window._root = tmp_path / "proj"
+    refreshed = len(t.refreshed)
+    client(ctx).on_view_activated(api.Event("view_activated"))  # known: no reading
+    assert len(t.refreshed) == refreshed + 1
+    assert [i.label for i in t.children()] == ["local"]

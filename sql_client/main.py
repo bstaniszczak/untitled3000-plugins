@@ -269,6 +269,10 @@ class SqlClient:
     def connections_loaded(self) -> bool:
         return self._key() in self.connections
 
+    def project_key(self) -> str:
+        """The active window's project (``""``: none) — whose connections are known."""
+        return self._key()
+
     def find_connection(self, name: str | None) -> cx.Connection | None:
         return next((c for c in self.known_connections() if c.name == name), None)
 
@@ -306,6 +310,8 @@ class SqlClient:
         self.gc()
         if self._key() not in self.connections:
             self.reload_connections()
+        elif self.schema_tree.shown_for not in (None, self.project_key()):
+            self.schema_tree.refresh()  # another project: its connections
         view = event.view
         if view is not None and view.syntax == SYNTAX:
             self.tab(view)

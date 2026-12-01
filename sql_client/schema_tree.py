@@ -137,6 +137,7 @@ class SchemaTree:
         self.client = client
         self.view: api.TreeView | None = None
         self.answers: dict[str, Any] = {}  # node id → the backend's answer for its children
+        self.shown_for: str | None = None  # the project whose connections the tree shows
 
     def create(self, ctx: api.PluginContext) -> None:
         self.view = ctx.tree_view(VIEW_ID, provider=Databases(self), show_filter=True)
@@ -144,6 +145,7 @@ class SchemaTree:
     # == items ===================================================================================
     def connection_items(self) -> list[api.TreeItem]:
         conns = self.client.known_connections()
+        self.shown_for = self.client.project_key()
         if self.view is not None:
             loaded = self.client.connections_loaded()
             self.view.set_message(
