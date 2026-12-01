@@ -6,6 +6,21 @@ compiler-explorer idea, with your compilers and your project's flags.
 
 Needs Untitled 3000 **0.5.0** or later (plugin API 1.3).
 
+## Getting set up
+
+- **Editor**: Untitled 3000 0.5.0 or later (plugin API 1.3), on Windows, macOS or Linux.
+- **A compiler for the language**, on PATH or named in the settings below:
+  - C / C++: clang or gcc — macOS: `xcode-select --install`; Windows: LLVM
+    (`winget install LLVM.LLVM`, the same install the editor's clangd uses) or MinGW;
+    Linux: `clang` or `gcc` from the distribution.
+  - Rust: `rustc` from [rustup](https://rustup.rs/).
+  - Go: the [Go toolchain](https://go.dev/dl/).
+  - Demangling (optional): `c++filt` (comes with the compilers), `rustfilt`
+    (`cargo install rustfilt`).
+- **First steps**: open a `.c`, `.cpp`, `.rs` or `.go` file and run **Assembly: Show Side by
+  Side**; move the caret to see its instructions light up. The plugin binds no keys of its
+  own (*View: Toggle Side-by-Side Preview*, Ctrl+K Ctrl+Shift+V, works too).
+
 ## Using it
 
 Open a `.c` / `.cc` / `.cpp` / `.cxx`, `.rs` or `.go` file and run **Assembly: Show Side by
