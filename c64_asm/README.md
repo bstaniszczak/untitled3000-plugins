@@ -233,7 +233,7 @@ to your own value or `build`. Only your user settings may name a folder elsewher
 (`"c64_asm.output_dir": "/home/me/c64-builds"`). A `.prg`, `.vs`, `.lst` or `.d64` there
 that is a symbolic link is not written through: the build stops and names it. ACME also
 writes a symbol list, `<name>.sym` next to the `.prg`: the plugin always names that file
-(`--symbollist`), so a source's `!sl "../elsewhere"` / `!symbollist` writes nothing outside
+(`-l`, ACME's `--symbollist` / `--labeldump`), so a source's `!sl "../elsewhere"` / `!symbollist` writes nothing outside
 the build folder (ACME warns that the file is already chosen; the plugin hides that
 warning). 64tass has no directive that writes a file (its outputs come only from the command
 line the plugin builds), and KickAssembler's `.file` / `.disk` / `.plugin` need a trusted

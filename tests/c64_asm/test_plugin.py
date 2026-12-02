@@ -626,7 +626,7 @@ def test_the_build_passes_its_own_symbol_list_despite_the_source(
     view.set_text('!sl "../../escape.txt"\n' + SRC)  # type: ignore[attr-defined]
     build(ctx, window, view)
     (argv,) = ran
-    assert argv[argv.index("--symbollist") + 1] == str(tmp_path / "build" / "game.sym")
+    assert argv[argv.index("-l") + 1] == str(tmp_path / "build" / "game.sym")
 
 
 def test_a_project_monitor_port_is_ignored(tmp_path: Path) -> None:

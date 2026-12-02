@@ -164,8 +164,9 @@ def plan(
         if not exe:
             return f"ACME not found (setting c64_asm.acme): {settings.acme}"
         argv = [exe, "--format", "cbm", "--outfile", str(prg), "--vicelabels", str(labels)]
-        # --symbollist too: a source's !sl "../x" would write its list wherever it says
-        argv += ["--symbollist", str(symbols)]
+        # -l too (ACME 0.97 --symbollist, older --labeldump): a source's !sl "../x"
+        # would write its list wherever it says
+        argv += ["-l", str(symbols)]
         argv += ["--report", str(listing), *settings.extra, str(source)]
     elif kind == "64tass":
         exe = which.get(settings.tass)
