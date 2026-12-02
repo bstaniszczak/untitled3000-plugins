@@ -6,6 +6,13 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The first completion after the editor starts (or after the backend restarts) is no longer
+  lost: opening a SQL tab now starts the backend and connects its schema cache in the
+  background, so the first `.` or Ctrl+Space already lists tables and columns instead of
+  nothing.
+
 ## [0.2.0] - 2026-12-01
 
 Needs Untitled 3000 0.5.0 (plugin API 1.3).
