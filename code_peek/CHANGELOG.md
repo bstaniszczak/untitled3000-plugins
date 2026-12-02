@@ -6,6 +6,8 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-02
+
 ### Security
 - The index no longer follows a symlink that leads out of the project folder (a repository
   could link to files elsewhere on the machine and have their symbols shown).
@@ -51,4 +53,5 @@ The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
   failing every request.
 - The hover's code fence is longer than any run of backticks in the skeleton.
 
+[0.1.1]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/code_peek/v0.1.1
 [0.1.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/code_peek/v0.1.0

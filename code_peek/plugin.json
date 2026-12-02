@@ -1,7 +1,7 @@
 {
   "name": "code_peek",
   "display_name": "Code Peek",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A quick look at classes, structs, enums, traits and interfaces in Python, Go, Rust, C and C++ without a language server: a pane that follows the caret with the type's skeleton (method bodies folded, highlighted), its bases, subtypes and methods defined elsewhere; a hover with the skeleton and Go to Definition for type names. A tree-sitter index of the project in the plugin's own environment.",
   "author": "Piotr Stankiewicz",
   "entry": "main:activate",
