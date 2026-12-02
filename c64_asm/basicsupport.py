@@ -48,6 +48,18 @@ COLORS = {
     "variable": "#0f766e",
     "label": "#c026d3",
 }
+# The editor has 8 highlight slots for all plugins together (taken per key, kept until the
+# plugin stops): BASIC paints with the assembly colour keys (their colour is set per view),
+# so a BASIC debug session needs no more than the 6 colours and the 2 debugger marks.
+# Line numbers share the numbers' colour, DATA text the strings'.
+KEY_OF = {
+    "keyword": "mnemonic", "lineno": "number", "number": "number", "string": "string",
+    "data": "string", "control": "label", "label": "label", "comment": "comment",
+    "variable": "directive",
+}  # fmt: skip
+KEY_COLOR = {"mnemonic": COLORS["keyword"], "number": COLORS["number"],
+             "string": COLORS["string"], "label": COLORS["control"],
+             "comment": COLORS["comment"], "directive": COLORS["variable"]}  # fmt: skip
 ANALYSE_DELAY = 0.25
 MAX_LIVE_CHARS = 400_000
 MAX_PRG = 0x10000 + 2  # a .prg opened as a listing
@@ -253,8 +265,8 @@ class BasicSupport:
                 self.schedule(view)
 
     def clear(self, view: api.View) -> None:
-        for cls in COLORS:
-            view.clear_decorations(f"{NAME}.bas_{cls}")
+        for key in KEY_COLOR:
+            view.clear_decorations(f"{NAME}.{key}")
         self.results.pop(view.id, None)
         if view.path is not None:
             self.diagnostics.set(str(view.path.resolve()), [])
@@ -298,13 +310,16 @@ class BasicSupport:
             return starts[line]
 
         if self.c64.get("colors", True):
-            by: dict[str, list[api.Region]] = {c: [] for c in COLORS}
+            by: dict[str, list[api.Region]] = {k: [] for k in KEY_COLOR}
             for line, a, b, kind in result.pieces:
                 if line < count:
                     s = start(line)
-                    by[kind].append(api.Region(s + a, s + b))
-            for cls, regions in by.items():
-                view.highlight(f"{NAME}.bas_{cls}", regions, style="text", color=COLORS[cls])
+                    by[KEY_OF[kind]].append(api.Region(s + a, s + b))
+            for key, regions in by.items():
+                view.highlight(f"{NAME}.{key}", regions, style="text", color=KEY_COLOR[key])
+        else:
+            for key in KEY_COLOR:
+                view.clear_decorations(f"{NAME}.{key}")
         items = []
         for p in result.problems[:500]:
             if p.line >= count:

@@ -92,7 +92,9 @@ def markdown_of(c64: plugin.C64) -> Any:
 
 
 def lit(view: View, cls: str) -> list[str]:
-    return [view.substr(r) for r in view.lit.get(f"c64_asm.bas_{cls}", ([], None))[0]]
+    return [
+        view.substr(r) for r in view.lit.get(f"c64_asm.{basicsupport.KEY_OF[cls]}", ([], None))[0]
+    ]
 
 
 def test_which_bas_files_are_c64_basic(tmp_path: Path) -> None:
@@ -121,7 +123,8 @@ def test_which_bas_files_are_c64_basic(tmp_path: Path) -> None:
 def test_colours_and_problems(tmp_path: Path) -> None:
     ctx, _, view, _ = open_file(tmp_path, "game.bas", BAS)
     assert lit(view, "control") == ["{clr}", "{red}"]
-    assert lit(view, "lineno") == ["10", "20", "30", "40"]
+    assert {"10", "40", "53280"} <= set(lit(view, "lineno"))  # numbers and line numbers
+    assert view.lit["c64_asm.mnemonic"][1] == basicsupport.COLORS["keyword"]
     assert "53280" in lit(view, "number")
     problems = ctx.diag.items[str(view.path.resolve())]  # type: ignore[union-attr]
     assert [(p.message, p.severity) for p in problems] == [("there is no line 99", "warning")]

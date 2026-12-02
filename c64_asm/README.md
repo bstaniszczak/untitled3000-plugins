@@ -304,8 +304,9 @@ characters. No tool is needed: tokenizing, listing and renumbering are the plugi
    30 if peek(197)=64 then 20
    40 sys 49152
    ```
-2. **Write it with help.** Keywords, line numbers, strings, control codes, numbers,
-   variables, `REM` and `DATA` get their own colours. Hover a keyword for what it does and
+2. **Write it with help.** Keywords, numbers (line numbers too), strings (and `DATA`
+   text), control codes, variables and `REM` get colours — the assembly colours, since the
+   editor has only 8 highlight slots for all plugins. Hover a keyword for what it does and
    its token (`POKE` · `$97`), a control code for its byte, a number after `POKE`, `PEEK`,
    `SYS` or `WAIT` for the C64 memory map (`53280` is the border colour), and an address
    after `SYS` for the **assembly label** there when the build folder has a VICE label
