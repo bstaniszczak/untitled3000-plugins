@@ -76,7 +76,18 @@ The pane compiles as soon as a file is shown, and a project folder can come from
   `-mllvm …`, `-B`, `-specs=`, `-wrapper`, response files (`@file`), `-Xpreprocessor` /
   `-Xassembler` (with their argument), and flags that write files (`-save-temps`,
   `-fdump-*`, `-o`, `-MF`).
-- The database is read again only when it changes, and one over 256 MB is not read.
+- **Only in a trusted folder.** The database is used only when the editor trusts the file's
+  folder (*Project: Trust This Folder*, Untitled 3000 0.6.0 and later); in an untrusted
+  folder, or on an editor without folder trust, only your own `asm_view.cflags` apply and
+  the pane says so. The search for the file stops at the project folder (without a project:
+  the file's own folder and its `build/`).
+- A value after `-D` / `-U` / `-target` or a path starting with `@` is dropped (GCC and clang
+  would read it as a response file), the `-ftemplate-depth=` / `-fconstexpr-depth=` /
+  `-fconstexpr-steps=` flags are not passed on, and a compile whose arguments still hold
+  one starting with `@` is refused.
+- The database is read again only when it changes, and one over 16 MB is not read.
+- The C / C++ compiler is capped at 4 GB of memory (a Job Object on Windows, `RLIMIT_AS` on
+  Linux; not on macOS, where only the 60 s timeout bounds it).
 - **Cross compilers** (ESP-IDF's `xtensa-esp32-elf-gcc`, `arm-none-eabi-gcc`): put the
   toolchain on PATH (ESP-IDF's `export` script does) and the database's compiler is used,
   or name it in your user settings:
@@ -130,7 +141,7 @@ Go files they are also diagnostics (squiggles, Problems pane).
 | `asm_view.cc` | `""` | The C compiler, user settings only (empty: compile_commands.json's when it passes the check above, else clang, gcc, cc) |
 | `asm_view.cxx` | `""` | The C++ compiler, user settings only (empty: as for `cc`, else clang++, g++, c++) |
 | `asm_view.cflags` | `[]` | More C / C++ flags, user settings only, e.g. `["-std=c++20", "-march=native"]` |
-| `asm_view.use_compile_commands` | `true` | Take the flags of the nearest `compile_commands.json` (its folder, the folders above up to the project, and their `build/`) |
+| `asm_view.use_compile_commands` | `true` | Take the flags of the nearest `compile_commands.json` (its folder, the folders above up to the project, and their `build/`), in a trusted folder only |
 | `asm_view.rustc` | `"rustc"` | The Rust compiler, user settings only |
 | `asm_view.rust_edition` | `"2021"` | The Rust edition |
 | `asm_view.go` | `"go"` | The Go tool, user settings only |

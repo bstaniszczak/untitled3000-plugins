@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from . import limits
 from . import toolchains as tc
 
 TIMEOUT = 60.0  # seconds
@@ -51,7 +52,13 @@ class Job:
             _kill(proc)
 
     def _start(
-        self, argv: list[str], *, stdin: int, cwd: str | None, env: dict[str, str] | None
+        self,
+        argv: list[str],
+        *,
+        stdin: int,
+        cwd: str | None,
+        env: dict[str, str] | None,
+        memory: int | None = None,
     ) -> subprocess.Popen[bytes] | None:
         with self._lock:  # a cancel either comes first (nothing starts) or sees the process
             if self.cancelled:
@@ -67,6 +74,8 @@ class Job:
                     argv, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd,
                     env=env, start_new_session=True,
                 )  # fmt: skip
+            if memory:
+                limits.limit_memory(proc, memory)  # best effort: not on every platform
             self._procs.append(proc)
             return proc
 
@@ -117,13 +126,14 @@ class _Run:
 def _run(
     job: Job, argv: list[str], data: bytes | None, *, cwd: str | None = None,
     env: dict[str, str] | None = None, timeout: float | None = None, cap: int | None = None,
+    memory: int | None = None,
 ) -> _Run:  # fmt: skip
     """Run ``argv`` with ``data`` on stdin, keeping at most ``cap`` bytes of stdout and of
     stderr: a process that writes more is killed (what it wrote first is kept)."""
     timeout = TIMEOUT if timeout is None else timeout
     cap = MAX_OUTPUT if cap is None else cap
     stdin = subprocess.PIPE if data is not None else subprocess.DEVNULL
-    proc = job._start(argv, stdin=stdin, cwd=cwd, env=env)
+    proc = job._start(argv, stdin=stdin, cwd=cwd, env=env, memory=memory)
     if proc is None:
         return _Run(cancelled=True)
     run = _Run()
@@ -209,7 +219,13 @@ def compile_text(
             env["CGO_ENABLED"] = "0"  # cgo would run a C compiler on the buffer's import "C"
             env["GOWORK"] = "off"  # a go.work above the temporary folder is not the file's
         try:
-            run = _run(job, argv, text.encode("utf-8") if plan.stdin else None, cwd=cwd, env=env)
+            memory = (
+                limits.MEMORY_LIMIT if plan.lang in ("c", "cpp") else None
+            )  # Go / rustc reserve more
+            run = _run(
+                job, argv, text.encode("utf-8") if plan.stdin else None, cwd=cwd, env=env,
+                memory=memory,
+            )  # fmt: skip
         except FileNotFoundError:
             return Result(error=f"{argv[0]}: not found", seconds=time.monotonic() - started)
         except OSError as e:

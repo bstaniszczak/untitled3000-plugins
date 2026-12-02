@@ -73,6 +73,20 @@ class AsmView:
             edition=str(get("rust_edition", "2021") or "2021"),
         )
 
+    def trusted(self, path: Any) -> bool | None:
+        """Whether the editor trusts the folder of ``path`` (0.6.0, ``ctx.is_trusted``): the
+        compilation database next to it is used only then. None: an older editor, which has
+        no trust (no database either)."""
+        is_trusted = getattr(self.ctx, "is_trusted", None)
+        if is_trusted is None:
+            return None
+        if path is None:
+            return False
+        try:
+            return bool(is_trusted(path))
+        except Exception:
+            return False
+
     def stop_all(self) -> None:
         """The plugin stops: kill every running compile."""
         for session in list(self.sessions.values()):
@@ -154,6 +168,15 @@ class AsmSession(api.PreviewSession):
         root = view.project_root
         opts = self.plugin.options(self.state)
         use_db = bool(self.ctx.settings.get_own("use_compile_commands", True))
+        trusted = self.plugin.trusted(path)  # None: the editor has no trust
+        no_db_note = ""
+        if use_db and lang in ("c", "cpp") and path is not None and trusted is not True:
+            no_db_note = (
+                "compile_commands.json not used: the folder is not trusted"
+                if trusted is False
+                else "compile_commands.json not used: this editor has no folder trust (0.6.0)"
+            )
+            use_db = False
         demangle_on = bool(self.ctx.settings.get_own("demangle", True))
 
         def work() -> tuple[str, bool, runner.Result]:
@@ -179,6 +202,8 @@ class AsmSession(api.PreviewSession):
                 demangle = which.get("rustfilt") if lang == "rust" else None
                 demangle = demangle or which.get("c++filt")
             label = plan.label + (" · compile_commands.json flags" if entry else "")
+            if no_db_note:
+                label += " · " + no_db_note
             result = runner.compile_text(plan, text, demangle=demangle, job=job)
             if result.truncated:
                 label += f" · first {runner.MAX_OUTPUT // (1024 * 1024)} MB of the output"

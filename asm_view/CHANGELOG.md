@@ -6,6 +6,21 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+- `compile_commands.json` is used only when the editor trusts the file's folder
+  (`ctx.is_trusted`, Untitled 3000 0.6.0); otherwise (or on an editor without trust) only
+  `asm_view.cflags` apply and the pane says so.
+- A separate value after `-D` / `-U` / `-target` and any path starting with `@` are dropped
+  (GCC / clang expand `@file` response files anywhere in the arguments, relative to the
+  source's folder, which a repository could use to inject `-fplugin=` / `-wrapper` / `-B`);
+  the values are passed joined (`-DX`, `-UX`, `--target=X`, `-I<absolute>`) and a compile
+  with any argument starting with `@` is refused.
+- `-ftemplate-depth=`, `-fconstexpr-depth=` and `-fconstexpr-steps=` are no longer taken
+  from the database; it is read up to 16 MB (was 256 MB).
+- The C / C++ compiler process is capped at 4 GB (Windows Job Object, Linux `RLIMIT_AS`).
+- The database is searched up to the project folder only; without a project, in the
+  file's own folder (and its `build/`), no longer up to the drive root.
+
 ## [0.1.1] - 2026-12-02
 
 ### Security
