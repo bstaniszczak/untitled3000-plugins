@@ -33,6 +33,12 @@ pytestmark = pytest.mark.skipif(
     reason="ocp_cad_preview 0.2 needs plugin API 1.3 (editor 0.5.0)",
 )
 
+# Editors before 0.6.0 (plugin API 1.4) cannot tell whether a folder is trusted: the plugin
+# runs nothing on its own there. The editor 0.6.0 fixtures trust the tests' tmp_path.
+TRUST = hasattr(api.PluginContext, "is_trusted")
+# the tests that hold on an editor without trust; the others need the automatic run
+WITHOUT_TRUST = {"test_without_editor_trust_nothing_runs_on_its_own"}
+
 REPO = Path(__file__).resolve().parent.parent
 PLUGIN_SRC = REPO / "ocp_cad_preview"
 SAMPLE = REPO / "tests" / "ocp_cad_preview" / "data" / "sample_model.json"
@@ -176,6 +182,16 @@ class StandInBackend:
         return [m for m, _ in self.requests]
 
 
+@pytest.fixture(autouse=True)
+def _needs_trust(request: pytest.FixtureRequest) -> None:
+    if (request.node.originalname in WITHOUT_TRUST) == TRUST:
+        pytest.skip(
+            "runs only on an editor with trust (0.6.0): the file runs on its own"
+            if not TRUST
+            else "the editor has trust (0.6.0): tested by the other tests"
+        )
+
+
 @pytest.fixture
 def cad_home(tmp_path: Path) -> Path:
     home = tmp_path / "home"
@@ -265,6 +281,17 @@ def test_the_page_loads_three_cad_viewer_and_renders_a_model(frame: Any, tmp_pat
     assert page["viewer"]["canvas"] and page["viewer"]["canvas"][0] > 0
     assert page["notice"] is None and page["stale"] is False
     assert [o["name"] for o in tab.state.objects] == ["plate", "pin"]
+
+
+def test_without_editor_trust_nothing_runs_on_its_own(frame: Any, tmp_path: Path) -> None:
+    view, backend = open_script(frame, tmp_path / "part.py", SCRIPT)
+    tab = show_preview(frame, view)
+    assert pump(
+        lambda: any("outside a trusted folder" in str(e) for e in tab.state.log), timeout=TIMEOUT
+    ), list(tab.state.log)
+    assert backend.methods() == []
+    assert frame.run_command("cad.run")  # CAD: Run runs the file once
+    assert pump(lambda: backend.methods() == ["run"], timeout=TIMEOUT), backend.methods()
 
 
 def test_picks_round_trip(frame: Any, tmp_path: Path) -> None:

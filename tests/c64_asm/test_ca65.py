@@ -76,6 +76,48 @@ def test_ca65_syntax(text: str, want: bool) -> None:
     assert asm.looks_like_ca65(text) is want
 
 
+def test_the_entry_file_is_linked_first(tmp_path: Path) -> None:
+    """Without a main.s the edited file comes first (it names the program too)."""
+    for name in ("a.s", "b.s", "c.s"):
+        (tmp_path / name).write_text("rts\n")
+    sources = cc65.asm_sources_for(tmp_path / "b.s")
+    assert not isinstance(sources, str)
+    out = tmp_path / "build"
+    b = cc65.asm_plan(tmp_path / "b.s", sources, suite(tmp_path), cc65.CSettings(), out)
+    objects = [a for a in b.steps[-1] if a.endswith(".s.o")]
+    assert [Path(o).name for o in objects] == ["b.s.o", "a.s.o", "c.s.o"]
+    assert b.prg == out / "b.prg"
+
+
+KICK = """\
+// a KickAssembler file with a label in the root scope
+BasicUpstart2(start)
+start:
+        jsr init
+        rts
+init: {
+@done:  rts
+}
+"""
+
+
+def test_a_cheap_local_label_alone_does_not_pick_ca65() -> None:
+    """``@name:`` at a line start is ca65's cheap local label, but other assemblers' sources
+    may have one: in an .asm file KickAssembler's own syntax wins, and ``@x:`` alone
+    does not pick ca65 (whose builds take .s files only)."""
+    s = asm.Settings()
+    assert asm.detect(KICK, s, {}, suffix=".asm") == "kickass"
+    assert asm.detect("@loop:  dex\n  bne @loop\n", s, {}, suffix=".asm") is None
+    assert asm.detect("@loop:  dex\n", s, {"acme": "/bin/acme"}, suffix=".asm") == "acme"
+    assert asm.detect("@loop:  dex\n", s, {}, suffix=".s") == "ca65"
+    # with ca65's own directives it is ca65's, @ labels or not
+    assert asm.detect('.segment "CODE"\n@loop: dex\n', s, {}, suffix=".asm") == "ca65"
+    assert asm.looks_like_ca65("@loop:  dex\n") and not asm.ca65_directives("@loop:  dex\n")
+    # a .s file: still 6502 code, unless the GNU assembler's directives say otherwise
+    assert asm.s_file_is_6502("@loop:  dex\n", "auto", False)
+    assert not asm.s_file_is_6502("\t.text\n@note: x\n\tbx lr\n", "auto", True)
+
+
 def test_detect() -> None:
     s = asm.Settings()
     assert asm.detect(CA65, s, {}) == "ca65"
@@ -163,13 +205,16 @@ def test_asm_plan(tmp_path: Path) -> None:
     b = cc65.asm_plan(tmp_path / "irq.s", sources, suite(tmp_path), cc65.CSettings(), out)
     assert b.kind == "ca65" and b.prg == out / "main.prg" and b.labels == out / "main.lbl"
     home = tmp_path / "home"
-    assert b.steps[0] == ["/x/ca65", "-t", "c64", "-g", "--include-dir", str(home / "asminc"),
-                          "-o", str(out / "obj" / "irq.s.o"), str(tmp_path / "irq.s")]  # fmt: skip
+    # main.s first: SYS 2061 enters the first object's CODE
+    assert b.steps[0] == [
+        "/x/ca65", "-t", "c64", "-g", "--include-dir", str(home / "asminc"),
+        "-o", str(out / "obj" / "main.s.o"), str(tmp_path / "main.s"),
+    ]  # fmt: skip
     assert b.steps[-1] == [
         "/x/ld65", "-C", str(home / "cfg" / "c64-asm.cfg"), "-u", "__EXEHDR__", "--lib-path",
         str(home / "lib"), "--cfg-path", str(home / "cfg"), "-o", str(out / "main.prg"),
         "--dbgfile", str(out / "main.dbg"), "-Ln", str(out / "main.lbl"), "-m",
-        str(out / "main.map"), str(out / "obj" / "irq.s.o"), str(out / "obj" / "main.s.o"),
+        str(out / "main.map"), str(out / "obj" / "main.s.o"), str(out / "obj" / "irq.s.o"),
         str(home / "lib" / "c64.lib"),
     ]  # fmt: skip
     own = cc65.CSettings(ld65_args=["-C", "/cfg/my.cfg"])

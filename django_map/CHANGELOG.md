@@ -6,6 +6,21 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-02
+
+### Security
+
+- Live mode ran `django.setup()` -- importing the project's settings, apps and models --
+  automatically as soon as a Python or template file was opened, and only the editor's own
+  check (0.6.0) kept an untrusted folder out; editors 0.4 and 0.5 ran it for any folder.
+  Now the plugin starts live mode only when `ctx.is_trusted` says the folder is trusted;
+  without it (an older editor) or in an untrusted folder it reads the project statically
+  (`ast`, nothing of the project runs) and says why. Trusting the folder switches to live
+  mode.
+- `django_map.settings_module`, `django_map.manage_dir` and `django_map.allow_database` are
+  now `"scope": "machine"`: a folder's `.untitled/project.json` cannot choose them while it
+  is untrusted (it could switch the database block of live mode off).
+
 ## [0.1.0] - 2026-12-01
 
 The first version. Needs Untitled 3000 0.4.0 (plugin API 1.2).
@@ -56,4 +71,5 @@ The first version. Needs Untitled 3000 0.4.0 (plugin API 1.2).
 - Paths of a backend in WSL map through the distribution's share; in Docker, files in the
   project folder map by themselves, others through `django_map.path_mappings`.
 
+[0.2.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/django_map/v0.2.0
 [0.1.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/django_map/v0.1.0

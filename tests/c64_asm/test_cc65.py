@@ -305,3 +305,13 @@ def test_compile_flags(tmp_path: Path) -> None:
 
 def test_the_starter_program_is_cc65_code() -> None:
     assert cc65.looks_like_cc65(cc65.STARTER) and "int main(void)" in cc65.STARTER
+
+
+def test_dbg_file_takes_raw_and_escaped_names(tmp_path: Path) -> None:
+    """cc65 writes a ``.dbg line`` file name as it was given (a Windows path's backslashes
+    single); an escaped form is read too: the one that names a file there wins."""
+    (tmp_path / "main.c").write_text("")
+    assert cc65.dbg_file("main.c", tmp_path) == "main.c"
+    assert cc65.dbg_file(str(tmp_path / "main.c"), tmp_path) == str(tmp_path / "main.c")
+    assert cc65.dbg_file("ma\\in.c", tmp_path) == "main.c"  # unescaped names the file
+    assert cc65.dbg_file("C:\\x\\gone.c", tmp_path) == "C:\\x\\gone.c"  # neither: raw

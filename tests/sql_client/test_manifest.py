@@ -34,7 +34,7 @@ def test_editor_accepts_the_plugin_folder() -> None:
     assert [(b.name, b.module, b.envs) for b in m.backends] == [
         ("main", "backend.server", ("plugin",))
     ]
-    assert m.min_editor_version == "0.5.0"
+    assert m.min_editor_version == "0.6.0"  # plugin API 1.4: is_trusted, trust_changed
     assert [t.id for t in m.tree_views] == ["databases"]
     assert {e.command for e in m.menus} <= {c.id for c in m.commands}
 
@@ -98,6 +98,16 @@ def test_settings_defaults_match_the_code() -> None:
     assert settings["page_size"]["default"] == 500
     assert settings["max_rows"]["default"] == 100_000
     assert settings["results_panel"]["default"] == "shown"
+    # a project's connections are held back by the editor in an untrusted folder
+    assert {k for k, s in settings.items() if s.get("scope") == "machine"} == {
+        "connections",
+        "default_connection",
+    }
+    m = validate_plugin_dir(FOLDER, editor_version=EDITOR_VERSION, expected_name="sql_client")
+    assert set(m.machine_setting_keys()) == {
+        "sql_client.connections",
+        "sql_client.default_connection",
+    }
 
 
 def test_web_pages_exist() -> None:

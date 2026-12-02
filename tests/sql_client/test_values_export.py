@@ -126,3 +126,30 @@ def test_failed_export_keeps_an_older_file(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError):
         write_csv(out, ["a"], broken())
     assert out.read_text(encoding="utf-8") == "old"
+
+
+@pytest.mark.parametrize(
+    ("value", "written"),
+    [
+        ('=HYPERLINK("http://x")', '\'=HYPERLINK("http://x")'),
+        ("+1", "'+1"),
+        ("-1+2", "'-1+2"),
+        ("@SUM(A1)", "'@SUM(A1)"),
+        ("\tx", "'\tx"),
+        ("\rx", "'\rx"),
+        ("a=b", "a=b"),
+        ("", ""),
+        (-5, "-5"),  # a number stays a number
+        (decimal.Decimal("-1.5"), "-1.5"),
+        (b"=x", r"\x3d78"),  # binary data: \x + hex, never a formula
+    ],
+)
+def test_csv_neutralises_formulas_in_texts(value: Any, written: str) -> None:
+    assert values.csv_value(value) == written
+
+
+def test_write_csv_neutralises_cells_and_column_names(tmp_path: Path) -> None:
+    target = tmp_path / "out.csv"
+    write_csv(target, ["=cmd", "ok"], [[("=1+1", -3)]])
+    with target.open(encoding="utf-8", newline="") as f:
+        assert list(csv.reader(f)) == [["'=cmd", "ok"], ["'=1+1", "-3"]]

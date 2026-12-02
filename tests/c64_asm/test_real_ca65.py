@@ -160,3 +160,54 @@ def test_a_breakpoint_in_the_s_file_of_a_c_program(tmp_path: Path) -> None:
     assert code == 0 and not isinstance(build, str), output
     assert build.kind == "cc65" and build.prg.name == "main.prg"  # the folder's C program
     debug(build, src, "helper.s", 3)  # "    rts"
+
+
+IRQ = """\
+; an interrupt routine, linked with main.s: not where the program starts
+.export irq
+.segment "CODE"
+.proc irq
+        inc $d019
+        jmp $ea31
+.endproc
+"""
+MAIN_S = """\
+.import irq
+.segment "CODE"
+.proc main
+        lda #2
+        sta $d020
+        lda #<irq
+        rts
+.endproc
+"""
+
+
+@pytest.mark.parametrize("edited", ["irq.s", "main.s"])
+def test_a_multi_file_program_starts_in_main_s(tmp_path: Path, edited: str) -> None:
+    """ld65 puts the first object's CODE right after the BASIC header (SYS 2061 = $080D):
+    main.s is linked first whichever file is edited, so the program starts in it."""
+    (tmp_path / "irq.s").write_text(IRQ)
+    (tmp_path / "main.s").write_text(MAIN_S)
+    found = csupport.run_asm_build(tmp_path / edited, cc65.CSettings(), tmp_path / "build")
+    build, code, output, _ = found
+    assert code == 0 and not isinstance(build, str), output
+    assert build.prg.name == "main.prg"
+    prg = build.prg.read_bytes()
+    assert b"\x9e2061" in prg[:16]
+    at = 0x080D - 0x0801 + 2  # the load address takes 2 bytes
+    assert prg[at : at + 5] == bytes([0xA9, 0x02, 0x8D, 0x20, 0xD0])  # lda #2 / sta $d020
+    assert build.debug_info is not None
+    info = dbgfile.read(build.debug_info, tmp_path, skip=build.prg.parent / "obj")
+    assert info.source_map().address[(dbgfile.norm(tmp_path, "main.s"), 4)] == 0x080D
+
+
+def test_without_main_s_the_edited_file_comes_first(tmp_path: Path) -> None:
+    (tmp_path / "a.s").write_text(IRQ.replace("irq", "first"))
+    (tmp_path / "b.s").write_text(MAIN_S.replace("irq", "first"))
+    build, code, output, _ = csupport.run_asm_build(tmp_path / "b.s", cc65.CSettings(),
+                                                    tmp_path / "build")  # fmt: skip
+    assert code == 0 and not isinstance(build, str), output
+    assert build.prg.name == "b.prg"
+    prg = build.prg.read_bytes()
+    assert prg[0x080D - 0x0801 + 2 :][:2] == bytes([0xA9, 0x02])
