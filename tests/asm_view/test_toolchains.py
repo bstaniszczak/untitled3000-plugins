@@ -260,11 +260,11 @@ def test_compile_commands_read_once_and_capped(
     assert reads == [db]  # unchanged: parsed once
     db.write_text(json.dumps([{"directory": str(tmp_path), "file": "a.c",
                                "arguments": ["cc", "-DTWO=2", "a.c"]}]))  # fmt: skip
-    os.utime(db, ns=(1, 1))
+    os.utime(db, ns=(1_000_000_000, 1_000_000_000))  # NTFS: 100 ns steps
     entry = tc.entry_for(db, src)
     assert entry is not None and entry.flags == ["-DTWO=2"] and len(reads) == 2
     monkeypatch.setattr(tc, "MAX_DB", 10)
-    os.utime(db, ns=(2, 2))
+    os.utime(db, ns=(2_000_000_000, 2_000_000_000))
     assert tc.entry_for(db, src) is None  # too large: not read
 
 

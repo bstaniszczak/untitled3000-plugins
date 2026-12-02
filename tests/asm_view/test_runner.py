@@ -49,9 +49,10 @@ def test_copy_and_asm_file() -> None:
     assert result.error is None and result.rows[-1] == tc.Row("ret", 2)
 
 
-def test_missing_compiler() -> None:
-    result = runner.compile_text(tc.Plan("c", ["/no/such/cc", "-"]), "")
-    assert result.error == "/no/such/cc: not found"
+def test_missing_compiler(tmp_path: Path) -> None:
+    cc = str(tmp_path / "no" / "cc")  # absolute on Windows too
+    result = runner.compile_text(tc.Plan("c", [cc, "-"]), "")
+    assert result.error == f"{cc}: not found"
 
 
 def test_output_is_capped_while_it_streams(monkeypatch: Any) -> None:

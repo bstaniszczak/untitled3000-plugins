@@ -360,7 +360,8 @@ def find_program(name: str, *, path: str | None = None, windows: bool | None = N
             return False
         return windows or os.access(f, os.X_OK)
 
-    if re.search(r"[\\/]", name) if windows else "/" in name:
+    # a folder in the name: the host's separators, and on Windows also "\" and a drive ("C:x")
+    if "/" in name or os.sep in name or (windows and re.search(r"[\\:]", name)):
         if not os.path.isabs(name):
             return None
         return next((f for f in candidates(name) if runnable(f)), None)
