@@ -55,14 +55,19 @@ class Settings:
 
 # Directives and label forms only ca65 has (64tass has .proc / .segment too, without the
 # quotes; KickAssembler's .import names a kind of file): a source with one is ca65's.
+# A cheap local label (``@x:``) alone is not enough outside a .s file (_CA65_LOCAL).
 _CA65 = re.compile(
     r"^[ \t]*(?:[A-Za-z_@][\w@]*:[ \t]*)?\.(?:segment[ \t]*\"|endproc\b|importzp\b|exportzp\b|"
     r"globalzp\b|export\b|import[ \t]+(?!(?:source|binary|c64|text)\b)[A-Za-z_@]|res\b|"
     r"setcpu\b|autoimport\b|macpack\b|feature\b|asciiz\b|lobytes\b|hibytes\b|"
     r"zeropage\b|rodata\b|code\b|endscope\b|endrepeat\b|endrep\b)"
-    r"|^[ \t]*@\w+:|^:(?:\s|$)|\s(?:jmp|b[a-z]{2})[ \t]+:[+-]+",
+    r"|^:(?:\s|$)|\s(?:jmp|b[a-z]{2})[ \t]+:[+-]+",
     re.M | re.I,
 )
+# ca65's cheap local label at a line start. ``@name:`` is not proof of ca65 (another
+# assembler's source may have such a label), so in an .asm file this alone does not pick
+# ca65 ahead of KickAssembler's or 64tass's own syntax.
+_CA65_LOCAL = re.compile(r"^[ \t]*@\w+:", re.M)
 # The GNU assembler's (a .s file of another CPU next to C code: not 6502 assembly)
 _GNU = re.compile(
     r"^[ \t]*\.(?:globl|section|text|type|size|cfi_\w+|thumb|arm|syntax|intel_syntax|"
@@ -91,6 +96,13 @@ HEAD = 20000  # the characters of a source looked at
 def looks_like_ca65(text: str) -> bool:
     """Whether a source uses ca65-only syntax (``.segment "CODE"``, ``.proc`` … ``.endproc``,
     ``.import`` / ``.export``, ``.res``, cheap local labels ``@x:``, unnamed labels ``:``)."""
+    head = text[:HEAD]
+    return bool(_CA65.search(head) or _CA65_LOCAL.search(head))
+
+
+def ca65_directives(text: str) -> bool:
+    """Whether a source uses ca65's own directives or unnamed labels: :func:`looks_like_ca65`
+    without the cheap local labels (``@x:``), which other assemblers' sources may have."""
     return bool(_CA65.search(text[:HEAD]))
 
 
@@ -99,10 +111,12 @@ def s_file_is_6502(text: str, assembler: str, c_folder: bool) -> bool:
     syntax, another C64 assembler's own syntax, ``c64_asm.assembler`` set to ca65, or 6502
     instructions without GNU directives in a folder with C files (a cc65 project)."""
     head = text[:HEAD]
-    if assembler == "ca65" or looks_like_ca65(head):
+    if assembler == "ca65" or ca65_directives(head):
         return True
     if _GNU.search(head):
         return False
+    if _CA65_LOCAL.search(head):
+        return True
     if detect(head, Settings(), {}) is not None:
         return True
     return c_folder and bool(_MNEMONIC_LINE.search(head))
@@ -120,7 +134,8 @@ def detect(
     ca65's own directives → ca65, ``.cpu`` / ``.text`` with ``*=`` → 64tass,
     ``BasicUpstart2`` / ``.pc`` / ``//`` comments → KickAssembler), else the first one
     installed. A ``.s`` file (``suffix``) in a folder with C files (``c_folder``) is always
-    ca65's (cc65 assembles it with the C), else ca65's unless its syntax says otherwise."""
+    ca65's (cc65 assembles it with the C), else ca65's unless its syntax says otherwise. A
+    cheap local label (``@x:``) alone picks ca65 only for a ``.s`` file."""
     if suffix == ".s" and c_folder:
         return "ca65"
     if settings.assembler in KINDS:
@@ -128,7 +143,7 @@ def detect(
     head = text[:HEAD]
     if _ACME_SYNTAX.search(head):
         return "acme"
-    if looks_like_ca65(head):
+    if ca65_directives(head):
         return "ca65"
     if _KICK_SYNTAX.search(head):
         return "kickass"
@@ -270,6 +285,7 @@ ACME_NOISE = {
     "Output file already chosen.",
     "Label dump file already chosen.",
     "Symbol list file already chosen.",
+    "Symbol list file name already chosen.",  # ACME 0.97's wording
 }
 _TASS = re.compile(
     r"^(?P<file>.+?):(?P<line>\d+):(?P<col>\d+): (?P<sev>error|warning|fatal): (?P<text>.*)$"

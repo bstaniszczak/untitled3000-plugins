@@ -22,17 +22,23 @@ All notable changes to this plugin are documented here. The format follows
   from `c64_asm.cl65` / `c64_asm.cc65_args` (user settings only); cc65's errors show in the
   pane. Like the check on save, with Untitled 3000 0.6.0 (`ctx.is_trusted`) the pane
   compiles only in a trusted folder (it says how to trust it, and compiles on
-  `trust_changed`); nothing is compiled without cc65's library folder.
+  `trust_changed`); on an older editor, which has no trust, it compiles only when asked
+  (the command, its **Compile** button, another optimisation), not as you type or save.
+  A hidden pane does not compile on save (it does when shown), and opening the pane
+  starts one cc65, not two. Rows map to C lines whether cc65 writes the file name of
+  `.dbg line` with single (a raw Windows path) or doubled backslashes. Nothing is
+  compiled without cc65's library folder.
 - **ca65** as an assembler (`c64_asm.assembler` = `ca65`, or picked from the syntax:
   `.segment "CODE"`, `.proc` … `.endproc`, `.import` / `.export`, `.res`, `@local:` and
-  unnamed `:` labels …). `.s` files get the features when they are 6502 code: ca65's
+  unnamed `:` labels …; a cheap local label alone only in a `.s` file, so an `.asm` file
+  with an `@name:` line still goes to KickAssembler or 64tass by their syntax). `.s` files get the features when they are 6502 code: ca65's
   syntax, or 6502 instructions in a folder with `.c` files (the GNU assembler's `.s` files
   stay plain). Colours, cycles (zero page symbols from `.importzp` / `.zeropage`, the `z:` /
   `a:` prefixes), hover, completion of ca65's directives, `.lobyte()` / `.hibyte()`.
 - A pure ca65 program (no `.c` in the folder) builds from the folder's `.s` files with
   `ca65 -t c64 -g` and `ld65 -C c64-asm.cfg -u __EXEHDR__` (cc65's stock configuration with
   its BASIC header, `10 SYS 2061`) into `build/<main>.prg` with the debug file, labels and
-  map; a `-C` (or `-t`) in `c64_asm.ld65_args` replaces the configuration. The
+  map; `main.s` (else the edited file) is linked first, so `SYS 2061` enters its `CODE`; a `-C` (or `-t`) in `c64_asm.ld65_args` replaces the configuration. The
   configuration and `c64.lib` come from cc65's library folder by their full paths (not
   built without it). A `.s` file in a folder with `.c` files builds the folder's C program. ca65's errors become diagnostics.
 - Debugging ca65: breakpoints in `.s` files from ld65's debug file, in pure ca65 programs
@@ -72,6 +78,9 @@ All notable changes to this plugin are documented here. The format follows
   assembles `.s` files only (before, nothing was assembled).
 - `trust_changed` compiles only the 6502 Code panes on screen; a hidden one compiles when
   it is shown.
+- ACME 0.97's "Symbol list file name already chosen." warning (the plugin's own
+  `--symbollist` next to a `!sl` in the source) is hidden like the other "already chosen"
+  ones; 0.2.1 hid only the wording without "name".
 
 ## [0.2.1] - 2026-12-02
 

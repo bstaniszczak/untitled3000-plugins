@@ -17,7 +17,9 @@ written outside a temporary folder.
 The pane compiles as you type, without a command, like the check on save: on an editor
 that knows trust (0.6.0, ``ctx.is_trusted``) only in a trusted folder — elsewhere the pane
 says how to trust it and compiles once the folder is trusted (``trust_changed``). Older
-editors have no trust; there the pane compiles once you open it.
+editors have no trust, which counts as not trusted for anything that runs by itself (as for
+the check on save): there the pane compiles only when asked — **C64: Show 6502 Code**, its
+**Compile** button, or another optimisation.
 """
 
 from __future__ import annotations
@@ -39,6 +41,10 @@ BAND_COLOR = "#3b82f6"
 DEBOUNCE_MS = 600
 TRUST_COMMAND = "Project: Trust This Folder"
 MAX_SOURCE_TEXT = 160  # characters of a C line shown above its code
+MANUAL_NOTICE = (
+    "This editor has no trusted folders (Untitled 3000 before 0.6.0), so the pane does not "
+    "run cc65 by itself: click Compile (or run C64: Show 6502 Code) to compile the file."
+)
 
 
 class CodeView:
@@ -53,7 +59,7 @@ class CodeView:
             PROVIDER, title="6502", entry="web/cview.html", globs=["*.c"], placement="side",
             mode="toggle", factory=self.factory, debounce_ms=DEBOUNCE_MS, applies=self.applies,
         )  # fmt: skip
-        if hasattr(self.ctx, "is_trusted"):  # editor 0.6.0: compile once a folder is trusted
+        if getattr(self.ctx, "is_trusted", None) is not None:  # 0.6.0: compile once trusted
             self.ctx.events.on("trust_changed", self.on_trust_changed)
 
     def on_trust_changed(self, _e: Any = None) -> None:
@@ -85,8 +91,14 @@ class CodeView:
                 )
             return
         shown = self.provider is not None and self.provider.show(view, layout="split")
-        if not shown and window is not None:
-            window.status_message("C64: the 6502 code cannot be shown in this tab", 6.0)
+        if not shown:
+            if window is not None:
+                window.status_message("C64: the 6502 code cannot be shown in this tab", 6.0)
+            return
+        session = self.sessions.get(view.id)
+        path = view.path
+        if session is not None and path is not None and self.c64.trusted(path) is None:
+            session.compile(manual=True)  # an editor without trust: the command is the ask
 
     def settings(self, opt: str | None) -> tuple[str, str, list[str]]:
         """cl65 (the suite), the optimisation (the pane's choice, else the setting) and
@@ -119,18 +131,18 @@ class CodeSession(api.PreviewSession):
             self.job = None
 
     # -- compiling ----------------------------------------------------------------------------
-    def compile(self) -> None:
+    def compile(self, *, manual: bool = False) -> None:
+        """Compile the buffer in a worker. ``manual``: the user asked (the command, the
+        Compile button, another optimisation) — on an editor without trust only that
+        compiles; typing, saving and showing the pane do not."""
         view = self.view
         if not view.is_alive or view.path is None:
             return
-        self.stop()
-        seq = self.seq
-        job = self.job = cgen.Job()
-        text = view.text()
         path = view.path
         cl65, opt, extra = self.owner.settings(self.state.get("opt"))
-        if self.owner.c64.trusted(path) is False:
-            self.job = None
+        trusted = self.owner.c64.trusted(path)
+        if trusted is False:
+            self.stop()
             self.last = {
                 "kind": "result", "label": f"cc65 · {path.name}", "rows": [], "opt": opt,
                 "error": f"This folder is not trusted: the 6502 code pane runs cc65 on the file "
@@ -138,6 +150,24 @@ class CodeSession(api.PreviewSession):
             }  # fmt: skip
             self.surface.post(self.last)
             return
+        if trusted is None and not manual:
+            # an editor before 0.6.0 has no trust: nothing says the folder is safe, so cc65
+            # runs only when asked (as the check on save does not run there)
+            if self.last is not None and self.last.get("rows"):
+                self.surface.post({"kind": "stale", "notice": MANUAL_NOTICE})
+                return
+            self.stop()
+            self.last = {
+                "kind": "result", "label": f"cc65 · {path.name}", "rows": [], "opt": opt,
+                "notice": MANUAL_NOTICE, "manual": True,
+            }  # fmt: skip
+            self.surface.post(self.last)
+            return
+        self.stop()
+        seq = self.seq
+        job = self.job = cgen.Job()
+        text = view.text()
+        manual_only = trusted is None
 
         def work() -> tuple[str, cgen.Result]:
             suite = cc65.find_suite(cl65)
@@ -153,17 +183,19 @@ class CodeSession(api.PreviewSession):
                 return  # a newer compile started (or the pane closed): stale
             self.job = None
             if view.is_alive and not answer[1].cancelled:
-                self.show(answer[0], opt, answer[1])
+                self.show(answer[0], opt, answer[1], manual=manual_only)
 
         def failed(exc: BaseException) -> None:
             if seq == self.seq:
                 self.job = None
-                self.surface.post({"kind": "result", "error": f"{exc}", "rows": [], "opt": opt})
+                self.last = {"kind": "result", "error": f"{exc}", "rows": [], "opt": opt,
+                             "manual": manual_only}  # fmt: skip
+                self.surface.post(self.last)
 
         self.surface.post({"kind": "busy"})
         self.ctx.run_async(work, on_done=done, on_error=failed)
 
-    def show(self, label: str, opt: str, result: cgen.Result) -> None:
+    def show(self, label: str, opt: str, result: cgen.Result, *, manual: bool = False) -> None:
         listing = result.listing
         rows: list[list[Any]] = []
         lines: dict[str, str] = {}
@@ -179,7 +211,7 @@ class CodeSession(api.PreviewSession):
             "kind": "result", "label": label.replace("  ", " "), "error": result.error,
             "warnings": result.messages, "seconds": round(result.seconds, 2), "rows": rows,
             "lines": lines, "opt": opt, "choices": choices, "cursor": self.caret_line(),
-            "truncated": bool(listing and listing.truncated),
+            "truncated": bool(listing and listing.truncated), "manual": manual,
         }  # fmt: skip
         self.surface.post(self.last)
 
@@ -211,10 +243,12 @@ class CodeSession(api.PreviewSession):
 
     # -- PreviewSession -------------------------------------------------------------------------
     def text_changed(self, view: api.View) -> None:
-        self.compile()
+        if self.visible:  # a hidden pane compiles when it is shown
+            self.compile()
 
     def saved(self, view: api.View) -> None:
-        self.compile()
+        if self.visible:
+            self.compile()
 
     def caret_moved(self, view: api.View, pos: int) -> None:
         self.surface.post({"kind": "cursor", "line": view.line_of(pos) + 1})
@@ -241,13 +275,22 @@ class CodeSession(api.PreviewSession):
         kind = msg.get("kind")
         view = self.view
         if kind == "ready":
-            self.compile()
+            # the page (re)loaded: shown() has compiled already, so give it what is there
+            # rather than start a second cc65 (which would kill the first)
+            if self.last is not None:
+                self.surface.post(self.last)
+            elif self.job is not None:
+                self.surface.post({"kind": "busy"})
+            else:
+                self.compile()
+        elif kind == "compile":
+            self.compile(manual=True)
         elif kind == "options":
             opt = msg.get("opt")
             if isinstance(opt, str) and cgen.optimize_args(opt) is not None:
                 self.state["opt"] = opt
                 self.surface.set_state(dict(self.state))
-                self.compile()
+                self.compile(manual=True)
         elif kind == "hover" and view.is_alive:
             line = msg.get("line")
             if isinstance(line, int) and 1 <= line <= view.line_count():

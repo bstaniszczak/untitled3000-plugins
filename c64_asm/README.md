@@ -131,7 +131,8 @@ other assemblers, and F12 (*Go to Definition*) on a label goes to it — a cheap
 1. **Write a `.s` file.** A file is ca65's when it uses ca65's own syntax: `.segment
    "CODE"`, `.proc main` … `.endproc`, `.import` / `.export` / `.importzp`, `.res`,
    `.setcpu`, `.macpack`, cheap local labels (`@loop:`) or unnamed labels (`:` with `bne
-   :-`). A `.s` file next to `.c` files is always ca65's (cc65 assembles it with the C) once
+   :-`); a cheap local label alone picks ca65 only in a `.s` file (in an `.asm` file
+   another assembler's syntax wins). A `.s` file next to `.c` files is always ca65's (cc65 assembles it with the C) once
    it has 6502 instructions; a `.s` file with GNU assembler directives (`.globl`,
    `.section`, `%eax` …) never is (a `.c` file created or deleted outside the editor is
    noticed within a few seconds). `c64_asm.assembler` = `ca65` forces it. Zero page
@@ -143,7 +144,9 @@ other assemblers, and F12 (*Go to Definition*) on a label goes to it — a cheap
    built, as for C):
    cc65's stock configuration for an assembly program, with its BASIC header (`10 SYS
    2061`), so the `.prg` autostarts and your `CODE` segment starts at `$080D`. The program
-   is called after `main.s` when there is one, else after the file you are in; the outputs
+   is called after `main.s` when there is one, else after the file you are in, and that
+   file is linked first: `SYS 2061` enters the start of its `CODE` (with `irq.s` and
+   `main.s`, the program starts at the first instruction of `main.s`'s `CODE`); the outputs
    go to `build/` as for C (`.prg`, `.dbg`, `.lbl`, `.map`, `build/obj/`). Put files that
    others `.include` in `.inc` files (every `.s` file is assembled). With a `-C` of your own
    in `c64_asm.ld65_args` that configuration is used instead (and no BASIC header is asked
@@ -222,7 +225,10 @@ instruction, C line and function:
    pane opens on the right; *View: Toggle Side-by-Side Preview* hides it again. The pane
    runs cc65 as you type, so with Untitled 3000 0.6.0 or later it compiles only in a
    folder you trusted: elsewhere it says so, and after *Project: Trust This Folder* it
-   compiles. Older editors have no trusted folders; there it compiles once you open it.
+   compiles. Older editors have no trusted folders, so there (as for the check on save)
+   nothing runs by itself: the pane compiles when you run *C64: Show 6502 Code*, click its
+   **Compile** button or pick another optimisation, and dims the code once you edit the
+   file. A hidden pane compiles when it is shown again, not on every save.
 2. **Read it.** For each C function: its name and total (`Σ 95-102 cycles · 62 bytes`);
    for each C line: its text and the sum of all its instructions (a line whose code comes
    in pieces, like a `for`, shows the same sum at each piece); for each instruction: its

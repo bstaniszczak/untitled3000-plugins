@@ -10,6 +10,7 @@
   <body>
     <div class="bar">
       <select id="opt" title="cc65's optimisation for this pane (c64_asm.cc65_optimize is the build's)"></select>
+      <button id="compile" hidden title="Run cc65 on the file now">Compile</button>
       <span id="here" class="mono"></span>
       <span id="label" class="grow muted"></span>
       <span
@@ -20,6 +21,7 @@
       >
       <span id="time" class="muted"></span>
     </div>
+    <pre id="notice" hidden></pre>
     <pre id="error" hidden></pre>
     <pre id="warnings" hidden></pre>
     <div id="rows" tabindex="0"></div>
