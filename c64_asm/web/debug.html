@@ -14,6 +14,7 @@
       <button id="over" title="Step over (F10)">↷ Over</button>
       <button id="into" title="Step into (F11)">↓ Into</button>
       <button id="out" title="Step out (Shift+F11)">↑ Out</button>
+      <button id="instr" title="One instruction (Ctrl+F11); Over / Into / Out go by C lines in a C program">⇣ Instr</button>
       <button id="stop" title="Stop (Shift+F5)">■ Stop</button>
       <span id="status" class="muted"></span>
     </div>
@@ -21,6 +22,7 @@
       <section id="left">
         <table id="regs" class="mono"></table>
         <div id="flags" class="mono"></div>
+        <table id="vars" class="mono" title="Global and static C variables (ld65's debug file)"></table>
         <div id="code" class="mono"></div>
       </section>
       <section id="right">

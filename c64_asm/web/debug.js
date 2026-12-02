@@ -6,6 +6,7 @@ const regsEl = $("regs");
 const flagsEl = $("flags");
 const codeEl = $("code");
 const memEl = $("mem");
+const varsEl = $("vars");
 const addr = $("addr");
 const preset = $("preset");
 const buttons = {
@@ -14,6 +15,7 @@ const buttons = {
   over: $("over"),
   into: $("into"),
   out: $("out"),
+  instr: $("instr"),
   stop: $("stop"),
 };
 let last = {};
@@ -25,7 +27,7 @@ const hex = (n, w) => "$" + n.toString(16).padStart(w, "0");
 function enable() {
   buttons.stop.disabled = !debugging;
   buttons.pause.disabled = !debugging || stopped;
-  for (const b of [buttons.resume, buttons.over, buttons.into, buttons.out]) {
+  for (const b of [buttons.resume, buttons.over, buttons.into, buttons.out, buttons.instr]) {
     b.disabled = !debugging || !stopped;
   }
 }
@@ -43,6 +45,31 @@ function renderMemory(mem) {
     lines.push(`${hex(mem.start + i, 4)}  ${row.join(" ").padEnd(47)}  ${text}`);
   }
   memEl.textContent = lines.join("\n");
+}
+
+function renderVariables(vars) {
+  varsEl.replaceChildren();
+  if (!vars.length) return;
+  const head = document.createElement("tr");
+  for (const t of ["Variable", "Address", "Value"]) {
+    const th = document.createElement("th");
+    th.textContent = t;
+    head.append(th);
+  }
+  varsEl.append(head);
+  for (const v of vars) {
+    const tr = document.createElement("tr");
+    const name = document.createElement("td");
+    name.className = "k";
+    name.textContent = v.name;
+    const at = document.createElement("td");
+    at.textContent = `${hex(v.address, 4)} (${v.size})`;
+    const value = document.createElement("td");
+    value.textContent = v.value;
+    value.title = v.bytes;
+    tr.append(name, at, value);
+    varsEl.append(tr);
+  }
 }
 
 function renderState(msg) {
@@ -84,6 +111,7 @@ function renderState(msg) {
     codeEl.append(el);
   });
   renderMemory(msg.memory);
+  renderVariables(msg.variables || []);
   const where = msg.where ? ` at ${msg.where.file}:${msg.where.line}` : "";
   statusEl.textContent = (msg.jam ? "CPU JAM" : "Stopped") + where;
   statusEl.className = msg.jam ? "jam" : "muted";
@@ -109,6 +137,7 @@ buttons.pause.onclick = () => u3k.post({ kind: "pause" });
 buttons.over.onclick = () => u3k.post({ kind: "step", over: true });
 buttons.into.onclick = () => u3k.post({ kind: "step", over: false });
 buttons.out.onclick = () => u3k.post({ kind: "step_out" });
+buttons.instr.onclick = () => u3k.post({ kind: "instruction" });
 buttons.stop.onclick = () => u3k.post({ kind: "stop" });
 
 function parseAddr(text) {

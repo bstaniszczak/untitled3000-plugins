@@ -22,6 +22,8 @@ class SourceMap:
 
     address: dict[tuple[str, int], int] = field(default_factory=dict)
     line_of: dict[int, tuple[str, int]] = field(default_factory=dict)
+    # every address of a line is in line_of (ld65's debug file): no looking back
+    exact: bool = False
 
     def add(self, path: str, line: int, addr: int) -> None:
         self.address.setdefault((path, line), addr)
@@ -29,7 +31,9 @@ class SourceMap:
 
     def nearest_line(self, pc: int, back: int = 64) -> tuple[str, int] | None:
         """The line of ``pc``, else of the closest address before it (inside an
-        instruction, or code the listing does not show)."""
+        instruction, or code the listing does not show); with ``exact`` only ``pc``'s."""
+        if self.exact:
+            return self.line_of.get(pc)
         for a in range(pc, max(pc - back, -1), -1):
             if a in self.line_of:
                 return self.line_of[a]
