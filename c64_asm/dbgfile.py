@@ -93,7 +93,7 @@ class DebugInfo:
 _RECORD = re.compile(r"^(\w+)\s+(.*)$")
 
 
-_FIELD = re.compile(r'(\w+)=("(?:[^"\\]|\\.)*"|[^,]*)')
+_FIELD = re.compile(r'(?<!\w)(\w+)=("(?:[^"\\]|\\.)*+"|[^,]*+)')
 
 
 def _fields(text: str) -> dict[str, str]:

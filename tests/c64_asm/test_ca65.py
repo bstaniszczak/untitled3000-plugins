@@ -396,3 +396,79 @@ def test_a_new_c_file_makes_the_folder_s_s_files_ca65(tmp_path: Path) -> None:
     window._views.append(c_view)
     ctx.events.emit(api.Event("file_saved", view=c_view))  # type: ignore[attr-defined]
     assert c64.is_asm(view) and view.markers["c64_asm.cycles"][0].text == "2"
+
+
+def test_is_asm_reads_the_tab_again_only_after_a_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """is_asm runs on every caret move, hover and completion: the head of the tab is read
+    (and classified) again only after a text_changed event or a change of its length."""
+    ctx, _window, view, c64 = start(tmp_path, "    lda #1\n", name="plain.s")
+    ctx.drain()
+    assert not c64.is_asm(view)
+    reads: list[int] = []
+    substr = view.substr
+    monkeypatch.setattr(view, "substr", lambda r: reads.append(1) or substr(r))
+    for _ in range(5):
+        assert not c64.is_asm(view)
+    assert reads == []
+    view.set_text('.segment "CODE"\n')  # ca65's: a different length
+    assert c64.is_asm(view) and len(reads) == 1
+    view.set_text('.segment "DATA"\n')  # the same length: known after text_changed
+    ctx.events.emit(api.Event("text_changed", view=view))  # type: ignore[attr-defined]
+    ctx.drain()
+    assert c64.is_asm(view)
+    assert len(reads) >= 2
+    ctx.events.emit(api.Event("file_closed", view=view))  # type: ignore[attr-defined]
+    assert view.id in c64.edits  # still open in the window
+
+
+def test_c_files_made_outside_the_editor_are_noticed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A .c file created or deleted outside the editor: the folder is looked at again (in a
+    worker) once C_FOLDER_TTL passed, listed again only when its modification time changed."""
+    clock = [1000.0]
+    monkeypatch.setattr(plugin.time, "monotonic", lambda: clock[0])
+    ctx, _window, view, c64 = start(tmp_path, "    lda #1\n    rts\n", name="plain.s")
+    ctx.drain()
+    assert not c64.is_asm(view)
+    (tmp_path / "main.c").write_text("int main(void) { return 0; }\n")
+    assert not c64.is_asm(view)  # not looked at again yet
+    ctx.drain()
+    assert not c64.is_asm(view)
+    clock[0] += plugin.C_FOLDER_TTL + 1
+    c64.is_asm(view)  # starts the check in a worker
+    ctx.drain()
+    assert c64.is_asm(view) and view.markers["c64_asm.cycles"][0].text == "2"
+    (tmp_path / "main.c").unlink()
+    clock[0] += plugin.C_FOLDER_TTL + 1
+    c64.is_asm(view)
+    ctx.drain()
+    assert not c64.is_asm(view)
+    # an unchanged, settled folder is not listed again
+    old = 1_000_000_000
+    import os
+
+    os.utime(tmp_path, (old, old))
+    clock[0] += plugin.C_FOLDER_TTL + 1
+    c64.is_asm(view)
+    ctx.drain()  # lists it: its time changed
+    listed: list[Path] = []
+    monkeypatch.setattr(plugin.cc65, "has_c_files", lambda f: listed.append(f) or False)
+    clock[0] += plugin.C_FOLDER_TTL + 1
+    c64.is_asm(view)
+    ctx.drain()
+    assert listed == [] and not c64.is_asm(view)
+
+
+def test_ca65_builds_only_s_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """c64_asm.assembler = ca65 on an .asm / .inc source: a clear error, nothing run."""
+    for name in ("game.asm", "macros.inc"):
+        ctx, window, view, _c64 = start(tmp_path, CA65, name=name, assembler="ca65")
+        fake_suite(tmp_path, monkeypatch)
+        ran = fake_tools(monkeypatch)
+        run(ctx, window, view, "build")  # type: ignore[arg-type]
+        ctx.drain()
+        assert ran == []
+        assert f"ca65 assembles .s files only: {name} is not one" in window.errors[-1]
