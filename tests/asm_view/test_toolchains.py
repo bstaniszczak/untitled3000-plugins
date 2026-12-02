@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -237,6 +239,35 @@ def test_compile_commands(tmp_path: Path) -> None:
     assert tc.find_compile_commands(tmp_path / "x" / "y.c", tmp_path / "x") is None
 
 
+def test_compile_commands_read_once_and_capped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = tmp_path / "a.c"
+    db = tmp_path / "compile_commands.json"
+    db.write_text(json.dumps([{"directory": str(tmp_path), "file": "a.c",
+                               "arguments": ["cc", "-DONE", "a.c"]}]))  # fmt: skip
+    reads: list[Path] = []
+    real = Path.read_bytes
+
+    def read_bytes(self: Path) -> bytes:
+        reads.append(self)
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    for _ in range(3):
+        entry = tc.entry_for(db, src)
+        assert entry is not None and entry.flags == ["-DONE"]
+    assert reads == [db]  # unchanged: parsed once
+    db.write_text(json.dumps([{"directory": str(tmp_path), "file": "a.c",
+                               "arguments": ["cc", "-DTWO=2", "a.c"]}]))  # fmt: skip
+    os.utime(db, ns=(1, 1))
+    entry = tc.entry_for(db, src)
+    assert entry is not None and entry.flags == ["-DTWO=2"] and len(reads) == 2
+    monkeypatch.setattr(tc, "MAX_DB", 10)
+    os.utime(db, ns=(2, 2))
+    assert tc.entry_for(db, src) is None  # too large: not read
+
+
 @pytest.mark.parametrize(
     ("lang", "output", "want"),
     [
@@ -280,3 +311,80 @@ def test_clang_codeview_on_windows() -> None:
         tc.Row("lea eax, [rcx + rdx]", 2),
         tc.Row("ret", 2),
     ]
+
+
+def test_m_flags_are_a_fixed_list() -> None:
+    kept = [
+        "-m32", "-m64", "-mx32", "-msse4.2", "-mno-sse4.2", "-mavx2", "-mno-avx", "-mavx512f",
+        "-mavx512vl", "-mno-avx512bw", "-mamx-tile", "-mfma", "-mbmi2", "-mpopcnt", "-mno-red-zone",
+        "-march=armv7e-m", "-mcpu=cortex-m4", "-mtune=generic", "-mfpu=fpv4-sp-d16",
+        "-mfloat-abi=hard", "-mthumb", "-marm", "-mabi=ilp32", "-march=rv32imc_zicsr",
+        "-mcmodel=medlow", "-mno-relax", "-mlongcalls", "-mtext-section-literals",
+        "-mcpu=esp32", "-mfix-esp32-psram-cache-issue", "-mfix-esp32-psram-cache-strategy=memw",
+        "-mstrict-align", "-mno-unaligned-access", "-march=native", "-mbranch-protection=standard",
+    ]  # fmt: skip
+    dropped = [
+        "-m", "-mllvm", "-masm=att", "-mno-", "-mno-32", "-mno-64", "-mno-llvm", "-mno-march",
+        "-mno-arch=x", "-mfoo", "-mno-foo", "-mno-no-sse", "-mavx512f=1", "-march=", "-march",
+        "-mcpu=a b", "-mcpu=$(x)", "-mrecord-mcount", "-mfentry", "-mstack-protector-guard",
+        "-mavx512/../x", "-mamx-", "-mlongcalls=1", "-mthumb=1",
+    ]  # fmt: skip
+    for a in kept:
+        assert tc.safe_m_flag(a), a
+    for a in dropped:
+        assert not tc.safe_m_flag(a), a
+    assert tc.safe_flags([*kept, *dropped], Path("/p")) == kept
+
+
+def test_flags_that_pass_their_argument_on_drop_it() -> None:
+    args = ["-mllvm", "-mavx2", "-Xclang", "-msse4.2", "-Xassembler", "-march=x",
+            "-Xlinker", "-DX", "-Xpreprocessor", "-Iinc", "-mfma"]  # fmt: skip
+    assert tc.safe_flags(args, Path("/p")) == ["-mfma"]
+
+
+def exe(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("", encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    return path
+
+
+def test_find_program_never_the_current_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    here = tmp_path / "project"
+    exe(here / "clang")
+    exe(here / "clang.exe")
+    good = exe(tmp_path / "bin" / "clang")
+    monkeypatch.chdir(here)
+    # "", "." and relative entries would mean the current folder (the project)
+    path = os.pathsep.join(["", ".", "project", str(tmp_path / "bin")])
+    assert tc.find_program("clang", path=path, windows=False) == str(good)
+    assert tc.find_program("clang", path=os.pathsep.join(["", "."]), windows=False) is None
+    assert tc.find_program("./clang", path=path, windows=False) is None  # relative: never
+    assert tc.find_program("project/clang", path=path, windows=False) is None
+    assert tc.find_program(str(good), path="", windows=False) == str(good)
+    assert tc.find_program(str(tmp_path / "bin" / "nope"), path="", windows=False) is None
+    assert tc.find_program("", path=path) is None
+    (tmp_path / "bin" / "noexec").write_text("", encoding="utf-8")
+    if os.name != "nt":
+        assert tc.find_program("noexec", path=path, windows=False) is None
+
+
+def test_find_program_windows_rules(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    exe(tmp_path / "cwd" / "gcc.exe")
+    monkeypatch.chdir(tmp_path / "cwd")
+    bin_ = tmp_path / "bin"
+    exe(bin_ / "gcc.exe")
+    exe(bin_ / "wrap.bat")
+    exe(bin_ / "wrap.cmd")
+    exe(bin_ / "old.com")
+    path = os.pathsep.join(["", ".", f'"{bin_}"'])  # Windows PATH entries may be quoted
+    assert tc.find_program("gcc", path=path, windows=True) == str(bin_ / "gcc.exe")
+    assert tc.find_program("gcc.exe", path=path, windows=True) == str(bin_ / "gcc.exe")
+    assert tc.find_program("old", path=path, windows=True) == str(bin_ / "old.com")
+    assert tc.find_program("wrap", path=path, windows=True) is None  # .bat / .cmd: never
+    assert tc.find_program("wrap.cmd", path=path, windows=True) is None
+    assert tc.find_program(str(bin_ / "wrap.bat"), path="", windows=True) is None
+    assert tc.find_program(str(bin_ / "gcc"), path="", windows=True) == str(bin_ / "gcc.exe")
+    assert tc.find_program("sub\\gcc", path=path, windows=True) is None  # relative

@@ -123,3 +123,31 @@ def test_real_go(tmp_path: Path) -> None:
     bad = runner.compile_text(plan, "package main\nfunc main() { x }\n")
     assert bad.error and "main.go:2:15: undefined: x" in bad.error and "asm_view_" not in bad.error
     assert bad.messages[0].line == 2
+
+
+def test_taskkill_by_its_full_path() -> None:
+    assert runner.taskkill({"SYSTEMROOT": "D:\\Win"}) == "D:\\Win\\System32\\taskkill.exe"
+    assert runner.taskkill({"SystemRoot": "C:\\W"}) == "C:\\W\\System32\\taskkill.exe"
+    for env in ({}, {"SYSTEMROOT": ""}, {"SYSTEMROOT": "Windows"}):  # unset or relative
+        assert runner.taskkill(env) == "C:\\Windows\\System32\\taskkill.exe"
+
+
+def test_a_bare_program_name_is_not_run() -> None:
+    result = runner.compile_text(tc.Plan("c", ["python3", "-c", "pass"]), "")
+    assert result.error == "python3: not a full path"
+    assert runner._demangle("c++filt", "x", runner.Job()) == "x"
+
+
+def test_temporary_folder_removed_and_go_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runner.tempfile, "tempdir", str(tmp_path))
+    code = (
+        "import os, sys\n"
+        "ok = os.environ.get('GOWORK') == 'off' and os.path.isfile('main.go')\n"
+        "sys.exit(0 if ok else 1)\n"
+    )
+    plan = tc.Plan("go", [sys.executable, "-c", code], stdin=False, copy_as="main.go",
+                   cwd="{tmp}", output_on_stderr=True)  # fmt: skip
+    assert runner.compile_text(plan, "package main\n").error is None
+    assert list(tmp_path.iterdir()) == []

@@ -64,11 +64,19 @@ The pane compiles as soon as a file is shown, and a project folder can come from
   `clang` / `gcc` / `cc` from PATH is used instead, and a failed compile says so.
 - **`compile_commands.json` contributes flags only**, from an allow-list: include paths
   (`-I`, `-isystem`, `-iquote`, `-idirafter`, `-isysroot`, `--sysroot`), defines (`-D`,
-  `-U`), the standard (`-std=`), the target (`-target`, `--target=`), `-m…` and a set of
-  `-f…` that change code generation (`-fno-exceptions`, `-fPIC`, `-fvisibility=…` …).
+  `-U`), the standard (`-std=`), the target (`-target`, `--target=`), a fixed list of
+  target flags and a set of `-f…` that change code generation (`-fno-exceptions`,
+  `-fPIC`, `-fvisibility=…` …). The target flags: `-m16` / `-m32` / `-m64` / `-mx32`;
+  `-march=`, `-mcpu=`, `-mtune=`, `-mabi=`, `-mfpu=`, `-mfloat-abi=`, `-mcmodel=` and a
+  few more `-m<name>=<value>`; on / off switches for x86 features (`-msse4.2`, `-mavx2`,
+  `-mavx512f`, `-mfma`, `-mbmi2`, `-mpopcnt` …), ARM (`-mthumb`, `-marm`,
+  `-munaligned-access` …), RISC-V (`-mrelax`, `-msave-restore` …) and Xtensa as ESP-IDF
+  uses it (`-mlongcalls`, `-mtext-section-literals` …), each also as `-mno-<name>`.
   Everything else is dropped — among others plugins (`-fplugin=`, `-Xclang -load`),
-  `-B`, `-specs=`, `-wrapper`, response files (`@file`), `-Xpreprocessor` /
-  `-Xassembler`, and flags that write files (`-save-temps`, `-fdump-*`, `-o`, `-MF`).
+  `-mllvm …`, `-B`, `-specs=`, `-wrapper`, response files (`@file`), `-Xpreprocessor` /
+  `-Xassembler` (with their argument), and flags that write files (`-save-temps`,
+  `-fdump-*`, `-o`, `-MF`).
+- The database is read again only when it changes, and one over 256 MB is not read.
 - **Cross compilers** (ESP-IDF's `xtensa-esp32-elf-gcc`, `arm-none-eabi-gcc`): put the
   toolchain on PATH (ESP-IDF's `export` script does) and the database's compiler is used,
   or name it in your user settings:
@@ -81,12 +89,21 @@ The pane compiles as soon as a file is shown, and a project folder can come from
   assembly.
 - `asm_view.cc`, `cxx`, `cflags`, `rustc` and `go` are read from your user settings only:
   the same settings in a project's `.untitled/project.json` are ignored (the status bar
-  says so once).
+  says so once). They are also marked `"scope": "machine"`, which Untitled 3000 0.6.0 and
+  later hold back from an untrusted folder's `project.json` by themselves.
+- Programs are found as full paths, in the absolute folders of PATH only — never in the
+  current folder or the file's folder (on Windows a bare program name would be looked up
+  there first). A setting with a folder in it must be a full path. On Windows only `.exe`
+  / `.com` programs run (a `.bat` / `.cmd` would go through `cmd.exe`).
 
 ### Compiling
 
 - One compile runs per tab: typing on starts a new one and stops the old one (its
-  processes are killed), as does closing the tab. A compile has 60 s.
+  processes are killed), as does closing the tab or stopping the plugin. A compile has
+  60 s. On Windows the process tree is stopped with
+  `%SYSTEMROOT%\System32\taskkill.exe` (`C:\Windows` when `SYSTEMROOT` is not set).
+- C / C++ compile in the file's folder (stdin), Rust and Go in a temporary folder that is
+  removed afterwards; Go runs with `GOWORK=off`.
 - At most 8 MB of the compiler's output is read; a longer listing is cut there (the pane's
   label says so) and the compiler is stopped.
 - Go builds are heavier, so a Go tab compiles 1.5 s later after typing than other tabs

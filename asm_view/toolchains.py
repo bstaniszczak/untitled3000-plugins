@@ -134,7 +134,64 @@ _F_VALUES = {
     "trivial-auto-var-init", "zero-call-used-regs", "stack-protector-guard",
 }  # fmt: skip
 _F_FLAG = re.compile(r"^-f(?:no-)?(?P<name>[A-Za-z0-9_+-]+?)(?:=(?P<value>.*))?$")
-_M_UNSAFE = {"-mllvm"}  # passes options to LLVM (some of which write files)
+# -m…: a fixed list of target / ISA flags (x86, ARM / AArch64, RISC-V, Xtensa as ESP-IDF uses
+# them). Not -mllvm (options for LLVM, some write files) nor -masm= (the pane's choice).
+_M_EXACT = {"-m16", "-m32", "-m64", "-mx32"}  # no -mno- form
+# on / off: -m<name> and -mno-<name>
+_M_BOOL = {
+    # x86
+    "mmx", "3dnow", "3dnowa", "sse", "sse2", "sse3", "ssse3", "sse4", "sse4a", "sse4.1",
+    "sse4.2", "avx", "avx2", "avxvnni", "avxifma", "avxvnniint8", "avxvnniint16",
+    "avxneconvert", "fma", "fma4", "f16c", "bmi", "bmi2", "popcnt", "lzcnt", "tbm", "abm", "aes",
+    "vaes", "pclmul", "vpclmulqdq", "gfni", "sha", "sha512", "sm3", "sm4", "movbe", "rdrnd",
+    "rdseed", "adx", "xsave", "xsaveopt", "xsavec", "xsaves", "fxsr", "cx16", "sahf", "crc32",
+    "prfchw", "prefetchwt1", "clflushopt", "clwb", "rtm", "hle", "red-zone", "vzeroupper",
+    "stackrealign", "80387", "fp-ret-in-387", "ieee-fp", "align-double", "omit-leaf-frame-pointer",
+    "sse2avx", "general-regs-only", "retpoline", "speculative-load-hardening",
+    # ARM / AArch64
+    "thumb", "arm", "thumb-interwork", "unaligned-access", "strict-align", "little-endian",
+    "big-endian", "long-calls", "apcs-frame", "word-relocations", "pure-code",
+    "slow-flash-data", "cmse", "hard-float", "soft-float", "fix-cortex-a53-835769",
+    "fix-cortex-a53-843419", "outline-atomics", "neon", "fp16",
+    # RISC-V
+    "relax", "save-restore", "div", "fdiv", "riscv-attribute", "plt", "explicit-relocs",
+    "shorten-memrefs", "fence-tso",
+    # Xtensa (ESP-IDF)
+    "longcalls", "text-section-literals", "auto-litpools", "serialize-volatile",
+    "target-align", "const16", "force-no-pic", "fix-esp32-psram-cache-issue",
+}  # fmt: skip
+# families of x86 feature names: -mavx512f, -mavx512vl …, -mamx-tile …
+_M_BOOL_FAMILY = re.compile(r"^(?:avx512[a-z0-9]*|avx10\.[0-9a-z.-]+|amx-[a-z0-9-]+)$")
+# -m<name>=<value>
+_M_VALUES = {
+    "arch", "cpu", "tune", "abi", "fpu", "float-abi", "cmodel", "fpmath", "tls-dialect",
+    "prefer-vector-width", "branch-protection", "sve-vector-bits", "tp", "small-data-limit",
+    "indirect-branch", "function-return", "harden-sls", "stack-protector-guard",
+    "stack-protector-guard-reg", "stack-protector-guard-offset", "fix-esp32-psram-cache-strategy",
+    "isa-spec", "align-data", "stringop-strategy", "fp16-format",
+}  # fmt: skip
+_M_VALUE = re.compile(r"^[A-Za-z0-9_.+,-]+$")
+# flags that pass their next argument to another program or stage (dropped with it)
+_SKIP_NEXT = {
+    "-mllvm", "-Xclang", "-Xpreprocessor", "-Xassembler", "-Xlinker", "-Xanalyzer",
+    "-Xopenmp-target", "-Xcuda-ptxas", "-Xcuda-fatbinary", "-Xarch_device", "-Xarch_host",
+}  # fmt: skip
+
+
+def safe_m_flag(a: str) -> bool:
+    """``a`` is one of the known target flags: ``-m32``, ``-msse4.2`` / ``-mno-sse4.2``,
+    ``-mavx512f``, ``-mlongcalls``, ``-march=…`` / ``-mcpu=…`` / ``-mfloat-abi=…`` …
+    ``-mno-`` only negates a name of the list."""
+    if a in _M_EXACT:
+        return True
+    if not a.startswith("-m"):
+        return False
+    name, eq, value = a[2:].partition("=")
+    if eq:
+        return name in _M_VALUES and bool(_M_VALUE.match(value))
+    if name.startswith("no-"):
+        name = name[3:]
+    return name in _M_BOOL or bool(_M_BOOL_FAMILY.match(name))
 
 
 @dataclass(frozen=True)
@@ -150,9 +207,9 @@ class DbEntry:
 def safe_flags(args: list[str], directory: Path) -> list[str]:
     """The flags of ``args`` (without the compiler) that are known to be safe: include
     paths (relative ones made absolute against ``directory``), defines, the standard, the
-    target, ``-m…`` and a set of ``-f…`` that change code generation. Everything else —
-    ``-o`` / ``-c`` / ``-S``, the source file, warnings, response files, plugins — is
-    dropped."""
+    target, a list of ``-m…`` (:func:`safe_m_flag`) and a set of ``-f…`` that change code
+    generation. Everything else — ``-o`` / ``-c`` / ``-S``, the source file, warnings,
+    response files, plugins, ``-mllvm`` / ``-Xclang`` … with their argument — is dropped."""
     out: list[str] = []
     i = 0
     while i < len(args):
@@ -160,6 +217,9 @@ def safe_flags(args: list[str], directory: Path) -> list[str]:
         i += 1
         if not a.startswith("-"):
             continue  # the source file, an object file, @response-file …
+        if a in _SKIP_NEXT:
+            i += 1  # its argument goes with it
+            continue
         path_flag = next((f for f in _PATH_FLAGS if a.startswith(f)), None)
         if path_flag is not None:
             value = a[len(path_flag) :]
@@ -199,7 +259,7 @@ def safe_flags(args: list[str], directory: Path) -> list[str]:
         if a in _SAFE_EXACT or a.startswith(_SAFE_PREFIX):
             out.append(a)
             continue
-        if a.startswith("-m") and len(a) > 2 and a not in _M_UNSAFE:
+        if safe_m_flag(a):
             out.append(a)
             continue
         m = _F_FLAG.match(a)
@@ -214,13 +274,36 @@ def safe_flags(args: list[str], directory: Path) -> list[str]:
     return out
 
 
+MAX_DB = 256 * 1024 * 1024  # bytes: a larger compile_commands.json is not read
+_db_cache: tuple[tuple[str, int, int], object] | None = None  # the last database read
+
+
+def _load_db(db: Path) -> object:
+    """``db`` parsed, None when unreadable or over :data:`MAX_DB`; the last one is kept
+    while its size and time stay the same (a compile runs after each pause in typing)."""
+    global _db_cache
+    try:
+        st = db.stat()
+    except OSError:
+        return None
+    key = (str(db), st.st_mtime_ns, st.st_size)
+    cached = _db_cache
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    if st.st_size > MAX_DB:
+        return None
+    try:
+        entries = json.loads(db.read_bytes().decode("utf-8"))
+    except (OSError, ValueError):
+        return None
+    _db_cache = (key, entries)  # one assignment: worker threads of other tabs may read it
+    return entries
+
+
 def entry_for(db: Path, source: Path) -> DbEntry | None:
     """The compiler, folder and safe flags (:func:`safe_flags`) the compilation database
     gives ``source``; None when it has no entry for it."""
-    try:
-        entries = json.loads(db.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    entries = _load_db(db)
     want = os.path.normcase(str(source.resolve()))
     for e in entries if isinstance(entries, list) else []:
         if not isinstance(e, dict):
@@ -247,6 +330,49 @@ def compiler_name(program: str) -> str:
     """The base name of ``program`` without a Windows ``.exe`` (either slash)."""
     base = re.split(r"[\\/]", program)[-1]
     return base[:-4] if base.lower().endswith(".exe") else base
+
+
+WINDOWS_EXTS = (".exe", ".com")  # not .bat / .cmd: cmd.exe would read the arguments
+
+
+def find_program(name: str, *, path: str | None = None, windows: bool | None = None) -> str | None:
+    """``name`` as an absolute path to an executable, or None.
+
+    A name with a folder must be absolute: a relative one would depend on the editor's
+    current folder. A bare name is looked up in the absolute folders of PATH only — never
+    in the current folder, which ``shutil.which`` (and CreateProcess) search first on
+    Windows, nor through an empty or ``.`` PATH entry. On Windows only ``.exe`` / ``.com``
+    files are run: a ``.bat`` / ``.cmd`` goes through ``cmd.exe``, which interprets ``&``,
+    ``|`` … in the arguments (paths from the project's compile_commands.json among them)."""
+    windows = os.name == "nt" if windows is None else windows
+    if not name or "\0" in name:
+        return None
+
+    def candidates(base: str) -> list[str]:
+        if not windows:
+            return [base]
+        if base.lower().endswith(WINDOWS_EXTS):
+            return [base]
+        return [base + ext for ext in WINDOWS_EXTS]
+
+    def runnable(f: str) -> bool:
+        if not os.path.isfile(f):
+            return False
+        return windows or os.access(f, os.X_OK)
+
+    if re.search(r"[\\/]", name) if windows else "/" in name:
+        if not os.path.isabs(name):
+            return None
+        return next((f for f in candidates(name) if runnable(f)), None)
+    folders = os.environ.get("PATH", os.defpath) if path is None else path
+    for folder in folders.split(os.pathsep):
+        folder = folder.strip().strip('"') if windows else folder
+        if not folder or not os.path.isabs(folder):
+            continue
+        for f in candidates(os.path.join(folder, name)):
+            if runnable(f):
+                return f
+    return None
 
 
 def db_compiler_lookup(entry: DbEntry | None) -> str | None:
@@ -291,7 +417,7 @@ def plan(
     db_entry: DbEntry | None = None,
 ) -> Plan | str:
     """The command for ``lang``, or a message when no compiler is found. ``which`` maps
-    program names to their full path (``shutil.which`` results) for the auto choices; for a
+    program names to their full path (:func:`find_program` results) for the auto choices; for a
     ``db_entry`` it also holds its compiler's base name (see :func:`trusted_compiler`)."""
     opt = opts.opt if opts.opt in OPT_LEVELS else "-O2"
     folder = str(source.parent) if source is not None else None

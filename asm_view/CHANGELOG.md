@@ -26,11 +26,19 @@ The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
   the nearest `compile_commands.json` entry only when it is a known compiler (gcc, clang,
   cc … with an optional target prefix and version) that PATH resolves to the same file,
   else clang, gcc or cc from PATH. The database contributes an allow-list of flags only
-  (include paths, defines, standard, target, `-m…`, codegen `-f…`); plugins, response
-  files, `-B`, `-specs=`, `-wrapper` and flags that write files are dropped. Cross
+  (include paths, defines, standard, target, a fixed list of `-m…` target flags for x86,
+  ARM, RISC-V and Xtensa with their `-mno-…` forms, codegen `-f…`); plugins, response
+  files, `-mllvm` / `-Xclang` / `-Xassembler` … with their argument, `-B`, `-specs=`,
+  `-wrapper` and flags that write files are dropped. The database is parsed again only
+  when it changes (up to 256 MB). Cross
   compilers such as ESP-IDF's xtensa-esp32-elf-gcc show their target's assembly. Rust:
   `rustc --crate-type lib --emit asm` on the file. Go: `go build -gcflags=-S`, without cgo
   and 1.5 s later after typing than other languages (a save compiles at once).
 - The settings that name programs or flags (`cc`, `cxx`, `cflags`, `rustc`, `go`) are read
   from the user settings only; a project's values for them are ignored (said once).
+  They are marked `"scope": "machine"` (Untitled 3000 0.6.0 holds them back from an
+  untrusted folder by itself).
+- Programs are looked up as full paths in PATH's absolute folders only, never the current
+  folder; on Windows only `.exe` / `.com` run, and the process tree is stopped with
+  `%SYSTEMROOT%\System32\taskkill.exe`. Compiles are stopped when the plugin stops.
 - Compile errors in the pane; for Rust and Go (no language server) also as diagnostics.
