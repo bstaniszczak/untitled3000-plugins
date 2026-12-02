@@ -131,6 +131,11 @@ def test_debug_in_vice(frame: Any, tmp_path: Path) -> None:
     plugin.debugger.pane.post = lambda msg: (posted.append(msg), real(msg))
     view.GotoLine(6)  # sub     lda #1
     assert frame.run_command("c64_asm.toggle_breakpoint")
+    # the breakpoint is a dot in the plugin gutter column, not a highlight slot
+    from untitled3000.ui.plugins import margins
+
+    marks = margins.state(view)
+    assert marks is not None and set(marks.marks[("c64_asm", "c64_asm.breakpoints")]) == {6}
     assert frame.run_command("c64_asm.debug")
 
     def stopped() -> dict[str, Any] | None:

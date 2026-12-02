@@ -32,7 +32,10 @@ if TYPE_CHECKING:
     from .main import C64
 
 PROVIDER = "code"
+# The C line of the row under the mouse: a bar in the plugin gutter column, not a highlight
+# (highlight keys come from a pool of 8 shared by all plugins).
 HIGHLIGHT = "c64_asm.code_line"
+BAND_COLOR = "#3b82f6"
 DEBOUNCE_MS = 600
 TRUST_COMMAND = "Project: Trust This Folder"
 MAX_SOURCE_TEXT = 160  # characters of a C line shown above its code
@@ -223,7 +226,7 @@ class CodeSession(api.PreviewSession):
     def hidden(self) -> None:
         self.visible = False
         if self.view.is_alive:
-            self.view.clear_decorations(HIGHLIGHT)
+            self.view.clear_region_markers(HIGHLIGHT)
 
     def dispose(self) -> None:
         self.stop()
@@ -248,9 +251,10 @@ class CodeSession(api.PreviewSession):
         elif kind == "hover" and view.is_alive:
             line = msg.get("line")
             if isinstance(line, int) and 1 <= line <= view.line_count():
-                view.highlight(HIGHLIGHT, [view.line_region(line - 1)], style="fill")
+                band = api.RegionMarker(line - 1, line - 1, style="band", color=BAND_COLOR)
+                view.set_region_markers(HIGHLIGHT, [band])
             else:
-                view.clear_decorations(HIGHLIGHT)
+                view.clear_region_markers(HIGHLIGHT)
         elif kind == "goto" and view.is_alive:
             line = msg.get("line")
             if isinstance(line, int) and 1 <= line <= view.line_count():

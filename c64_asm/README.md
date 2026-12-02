@@ -86,7 +86,8 @@ greeting printed with the KERNAL and raster bars in the border).
    Change the code and press Ctrl+F5 again: the VICE started before is closed first
    (`c64_asm.restart_vice`).
 4. **Set a breakpoint and debug.** Put the caret on a line with an instruction and press
-   **F9** (**C64: Toggle Breakpoint**): the line gets a red mark. **F5** (**C64: Debug in
+   **F9** (**C64: Toggle Breakpoint**): a red dot appears next to the line number (a click on
+   the dot removes the breakpoint). **F5** (**C64: Debug in
    VICE**) builds the file, starts VICE under the debugger, opens the **C64 Debug** pane at
    the bottom and autostarts the program. When it reaches the breakpoint, the line lights
    up in yellow and the pane shows the machine's state:
@@ -236,7 +237,7 @@ instruction, C line and function:
    cycles). Locals in zero page (`register` with `-Or`) or `static` variables avoid most of
    them; the pane shows the difference as you type.
 4. **Follow the lines.** The caret's C line lights up its instructions (and the bar shows
-   its sum); hovering a row lights up its C line in the editor, a click puts the caret
+   its sum); hovering a row marks its C line with a bar next to the line number, a click puts the caret
    there. Each C line has its own colour band.
 5. **Pick the optimisation.** The pane's list chooses cc65's optimisation for the pane only
    (`none`, `-O`, `-Oi`, `-Or`, `-Os`; it starts at `c64_asm.cc65_optimize` and is kept per

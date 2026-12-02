@@ -91,11 +91,15 @@ class Debugger:
         return self._backend
 
     # -- breakpoints --------------------------------------------------------------------------
-    def toggle_breakpoint(self, view: api.View) -> None:
+    def toggle_breakpoint(self, view: api.View, line: int | None = None) -> None:
+        """Toggle the breakpoint on ``line`` (1-based; default: the caret's line)."""
         if view.path is None:
             return
-        sel = view.selections()
-        line = view.line_of(sel[0].b) + 1 if sel else 1
+        if line is None:
+            sel = view.selections()
+            line = view.line_of(sel[0].b) + 1 if sel else 1
+        elif not 1 <= line <= view.line_count():
+            return
         lines = self.breakpoints.setdefault(norm_path(view.path), set())
         lines.symmetric_difference_update({line})
         self.show_breakpoints(view)
@@ -105,8 +109,15 @@ class Debugger:
     def show_breakpoints(self, view: api.View) -> None:
         if view.path is None:
             return
-        lines = sorted(n - 1 for n in self.breakpoints.get(norm_path(view.path), set()))
-        view.mark_lines(BP_KEY, lines, color=BP_COLOR)
+        # A dot in the plugin gutter column, not a line mark: highlight keys come from a pool
+        # of 8 shared by all plugins, and the colours, the 6502 Code pane and the PC line
+        # already use 7 of them. A click on the dot removes the breakpoint.
+        dot = api.MarginMarker(
+            icon="dot", color=BP_COLOR, tooltip="Breakpoint (click to remove)",
+            command="c64_asm.toggle_breakpoint",
+        )  # fmt: skip
+        lines = self.breakpoints.get(norm_path(view.path), set())
+        view.set_margin_markers(BP_KEY, {n - 1: dot for n in sorted(lines)})
 
     def addresses(self, smap: SourceMap) -> tuple[list[int], int]:
         """The addresses of the breakpoints, and how many lines had no code."""

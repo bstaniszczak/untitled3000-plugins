@@ -790,10 +790,12 @@ class C64:
         elif c.window is not None:
             c.window.status_message("C64: open a 6502 assembly or C file")
 
-    def cmd_toggle_breakpoint(self, c: api.CommandContext) -> None:
-        """Set or clear a breakpoint on the caret's line."""
+    def cmd_toggle_breakpoint(self, c: api.CommandContext, line: object = None) -> None:
+        """Set or clear a breakpoint on the caret's line (or ``line``, 0-based, from a click
+        on a breakpoint's dot in the gutter)."""
         if self.is_source(c.view):
-            self.debugger.toggle_breakpoint(c.view)  # type: ignore[arg-type]
+            at = line + 1 if isinstance(line, int) and not isinstance(line, bool) else None
+            self.debugger.toggle_breakpoint(c.view, at)  # type: ignore[arg-type]
 
     def cmd_pause(self, c: api.CommandContext) -> None:
         """Pause the program being debugged."""
