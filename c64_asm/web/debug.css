@@ -60,7 +60,7 @@ body {
   color: var(--u3k-error, #f14c4c);
 }
 #vars {
-  margin-top: 6px;
+  margin: 6px 0;
   border-collapse: collapse;
 }
 #vars th {

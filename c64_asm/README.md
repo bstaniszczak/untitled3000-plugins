@@ -138,6 +138,8 @@ steps, with the program **C64: New C Program** writes:
    `waitraster`, `border`, `poke`, `joyread`). The headers are read from your cc65 install
    (nothing of cc65 is copied into the plugin). When you save, cc65 checks the file
    (`c64_asm.c_check_on_save`) and its errors and warnings become squiggles.
+
+   ![A C file with the hover on VIC.bordercolor: the register's address $D020 (53280), the comment from cc65's header and the C64 memory map's entry](docs/images/c.png)
 4. **Build.** **Ctrl+Shift+B** compiles the folder's program into `build/main.prg` (see
    [What a C build compiles](#what-a-c-build-compiles)), with `main.dbg` (the debugger's
    map of lines to addresses), `main.lbl` (VICE labels), `main.map` and the object files in
@@ -153,6 +155,8 @@ steps, with the program **C64: New C Program** writes:
    the next C line, into a called C function, **Shift+F11** runs until the current
    function returns, **Ctrl+F11** (or the pane's **Instr**) runs one instruction, **F5**
    continues. Breakpoints in the folder's ca65 `.s` files work too.
+
+   ![A C debug session stopped on a breakpoint at main.c line 12: the C line highlighted, the C64 Debug pane with the registers, the global variables score and frames with their addresses and values, the disassembly with C line numbers, and VICE showing the program's text](docs/images/c-debug.png)
 
 Programs with a long loop on one line (waiting for a key) do not block the editor: after a
 few thousand instructions the step lets the program run with temporary breakpoints on the
