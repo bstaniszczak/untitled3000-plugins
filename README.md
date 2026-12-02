@@ -110,7 +110,7 @@ from first-time contributors run after a maintainer approves them in the Actions
   `shared/formatkit/` only, then run `tools/sync_formatkit.py`. A test fails while a copy
   is out of date.
 - **The editor in the tests**: the dev dependencies include the editor itself, from git
-  (`[tool.uv.sources]` in `pyproject.toml`: the editor's tag `v0.5.0`, plugin API 1.3; it needs
+  (`[tool.uv.sources]` in `pyproject.toml`: the editor's tag `v0.6.0`, plugin API 1.4; it needs
   Python 3.15, so does this environment). The tests
   import `untitled3000.api` and run the editor's own install checks on every plugin
   folder: the manifest validator and the import lint, which allows only the standard

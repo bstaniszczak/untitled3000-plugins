@@ -627,6 +627,13 @@ class FakeContext(api.PluginContext):
     def watch(self, paths_or_globs: Any, fn: Any, **kwargs: Any) -> api.Disposable:
         raise NotImplementedError
 
+    # -- API 1.4
+    trusted = True
+    """What :meth:`is_trusted` answers for every folder (a test sets it on the instance)."""
+
+    def is_trusted(self, path: Path | str | None = None) -> bool:
+        return self.trusted
+
 
 class FakePreviewProvider(api.PreviewProvider):
     """What ``ctx.preview_provider`` returns since API 1.3: records ``show`` / ``hide``."""
