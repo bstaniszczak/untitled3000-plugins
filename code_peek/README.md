@@ -20,6 +20,56 @@ Needs Untitled 3000 **0.5.0** or later (plugin API 1.3).
   its skeleton. Hover a type name for the same in a tooltip, F12 to go to its definition.
   The plugin binds no keys of its own.
 
+## Using it
+
+1. **Open a project** (a folder) with `.py`, `.go`, `.rs`, `.c` / `.h` or `.cpp` files and
+   open one of them. Without a project only the file's own folder is indexed (see
+   [How it works](#how-it-works)).
+2. **Show the Peek pane**: run **Code Peek: Toggle Peek Pane** from the command palette. It
+   opens on the right and at once shows the type at the caret. The plugin binds no
+   keys of its own; bind `code_peek.toggle_pane` in your key bindings if you use it often.
+   The first time, the editor sets up the plugin's environment (tree-sitter and the
+   grammars) before the first answer.
+3. **Move the caret.** When it rests (150 ms) the pane shows a type (the screenshot at the
+   top):
+   - on a type name (`Shape` in `class Square(Shape)`, `var s Shape`, `impl Tr for P`): that
+     type, wherever it is defined in the project;
+   - anywhere else inside a type: the type around the caret;
+   - neither: *No type at the caret.*
+
+   The title is the kind, the name and the bases; below it the file and line (a click opens
+   it), the skeleton with method bodies folded, then **Members**, **Defined elsewhere**,
+   **Implements**, **Subtypes** and **Other definitions** — a click on a row opens it.
+   📌 keeps the current type while you move around; a second click follows the caret again.
+   Switching tabs updates the pane for the new tab.
+4. **Hover** a type name: after the editor's hover delay (`lsp.hover_delay_ms`, 500 ms) a
+   tooltip shows its skeleton (first 30 lines), bases and where it lives, next to a language
+   server's hover if there is one. Ctrl+K Ctrl+I (*LSP: Show Hover Info*) shows it for the
+   word at the caret.
+
+   ![A hover on Circle: the class skeleton, its base Shape and shapes.py:20](docs/images/hover.png)
+5. **F12** (*Go to Definition*) on a type name opens its definition; with several (the same
+   name in more files, or a language server's answer too) the editor lists them. In Go and
+   Rust files, which have no language server in the editor, this is the only F12 for types.
+
+   ![F12 on Circle opened shapes.py at the class; the Peek pane shows it](docs/images/definition.png)
+6. **Peek on demand**: with `code_peek.follow_caret` set to `false` the pane stays put while
+   you move; **Code Peek: Peek Type at Caret** fills it for the caret's word and brings the
+   pane forward.
+
+Common settings, in **Preferences: Open User Settings** (all are listed under
+[Settings](#settings)):
+
+```jsonc
+{
+  "code_peek": {
+    "follow_caret": false, // only Code Peek: Peek Type at Caret updates the pane
+    "hover": false,        // keep F12 and the pane, no tooltip
+    "max_files": 20000,    // a large project: index more of its files
+  },
+}
+```
+
 ## What it does
 
 - **Peek pane** (**Code Peek: Toggle Peek Pane**) follows the caret:
@@ -34,13 +84,9 @@ Needs Untitled 3000 **0.5.0** or later (plugin API 1.3).
     definitions** of the same name; a click opens any of them;
   - 📌 keeps the current type while you move around.
 - **Hover** on a type name: the skeleton (first 30 lines), its bases and where it lives.
-
-  ![A hover on Circle: the class skeleton, its base Shape and shapes.py:20](docs/images/hover.png)
 - **Go to Definition** (F12) for type names. The editor merges these targets with a
   language server's; Go and Rust files have no server in the editor, so there this is the
   only F12 for types.
-
-  ![F12 on Circle opened shapes.py at the class; the Peek pane shows it](docs/images/definition.png)
 
   ![A Rust struct in the Peek pane: its field, the methods of its impl blocks and the traits it implements (Shape, fmt::Display)](docs/images/rust.png)
 
@@ -70,13 +116,13 @@ folder.
 | `code_peek.follow_caret` | `true` | The pane follows the caret |
 | `code_peek.hover` | `true` | Hover on a type name shows its skeleton |
 | `code_peek.definitions` | `true` | F12 finds type names |
-| `code_peek.max_files` | `5000` | At most this many source files are indexed |
+| `code_peek.max_files` | `5000` | At most this many source files are indexed (not a positive number: 5000) |
 
 ## How it works
 
 The backend (`peek_backend/`, `env: "plugin"`, `requires`: `tree-sitter` and the Python,
 Go, Rust, C and C++ grammars) parses the project's source files with tree-sitter
-(`extract.py`): files up to 512 KB, without `.git`, `node_modules`, `target`, `build`,
+(`extract.py`): regular files up to 512 KB, without `.git`, `node_modules`, `target`, `build`,
 `vendor` and hidden folders. Each file is read again only when its size or modification
 time changes, at most every 5 seconds; the current file's unsaved text replaces its saved
 one — up to 512 KB too: a bigger buffer is not sent, and the saved file stands in (when it

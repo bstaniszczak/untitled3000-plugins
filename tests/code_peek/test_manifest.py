@@ -45,3 +45,6 @@ def test_docs_and_version() -> None:
         assert cmd["title"] in readme and f"`{cmd['id']}`" in readme
     for key in data["contributes"]["settings"]:
         assert f"`code_peek.{key}`" in readme
+    assert "## Using it" in readme
+    for image in re.findall(r"\]\((docs/images/[^)]+)\)", readme):
+        assert (FOLDER / image).is_file(), image
