@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from importlib.metadata import version
 from pathlib import Path
 
@@ -23,7 +22,7 @@ def test_editor_accepts_the_plugin_folder() -> None:
 def test_docs_and_version() -> None:
     data = json.loads((FOLDER / "plugin.json").read_text(encoding="utf-8"))
     changelog = (FOLDER / "CHANGELOG.md").read_text(encoding="utf-8")
-    assert "## [Unreleased]" in changelog and not re.findall(r"^## \[\d", changelog, re.M)
+    assert "## [Unreleased]" in changelog  # released versions get dated sections below it
     readme = (FOLDER / "README.md").read_text(encoding="utf-8")
     for cmd in data["contributes"]["commands"]:
         assert cmd["title"] in readme and f"`{cmd['id']}`" in readme

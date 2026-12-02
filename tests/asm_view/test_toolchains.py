@@ -150,10 +150,11 @@ def test_trusted_compiler(tmp_path: Path) -> None:
     real.write_text("")
     link = tmp_path / "toolchain" / "arm-none-eabi-gcc"
     link.parent.mkdir()
+    linked = True
     try:
         link.symlink_to(real)
     except OSError:  # Windows without the right to make links
-        link = real
+        link, linked = real, False
     which = {"arm-none-eabi-gcc": str(real), "gcc": "/usr/bin/gcc", "cc": "/usr/bin/cc"}
 
     def trusted(compiler: str) -> str | None:
@@ -162,7 +163,8 @@ def test_trusted_compiler(tmp_path: Path) -> None:
     assert trusted(str(real)) == str(real)
     assert trusted(str(link)) == str(real)  # the same file through a link
     assert trusted("arm-none-eabi-gcc") == str(real)  # a bare name: PATH decides
-    assert trusted("toolchain/arm-none-eabi-gcc") == str(real)  # relative to "directory"
+    if linked:  # the relative path below exists only through the link
+        assert trusted("toolchain/arm-none-eabi-gcc") == str(real)  # relative to "directory"
     assert trusted("./evil.sh") is None and trusted("/abs/evil") is None  # not a compiler
     assert trusted("/tmp/repo/gcc") is None  # a compiler name, but not the one on PATH
     assert trusted("./gcc") is None
