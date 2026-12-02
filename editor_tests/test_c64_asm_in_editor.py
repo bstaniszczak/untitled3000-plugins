@@ -358,3 +358,55 @@ def test_a_ca65_file(frame: Any, tmp_path: Path) -> None:
     finally:
         frame.run_command("c64_asm.stop_debug")
     assert pump(lambda: plugin.debugger.session is None, timeout=TIMEOUT)
+
+
+CHARSET_SRC = """\
+*= $2000
+font    !byte $3c,$66,$6e,$6e,$60,$62,$3c,$00  ; $00
+        !byte $18,$3c,$66,$7e,$66,$66,$66,$00  ; $01
+start   inc $d020
+        jmp start
+"""
+
+
+def test_charset_and_screen_editors(frame: Any, tmp_path: Path) -> None:
+    """C64: Edit Charset at Caret reads the block into its pane, Into code writes the edited
+    set back into the buffer as one undo step; C64: Edit Screen at Caret without a screen
+    there, then Into code, writes a new screen block at the caret."""
+    path = tmp_path / "font.asm"
+    path.write_text(CHARSET_SRC, encoding="utf-8", newline="\n")
+    frame.open_file(path)
+    assert pump(lambda: frame.find_view(path.resolve()) is not None, timeout=TIMEOUT)
+    view = frame.find_view(path.resolve())
+    frame.focus_view(view)
+    assert pump(lambda: frame.context_keys().get("c64_asm.file") is True, timeout=TIMEOUT)
+    plugin = sys.modules["u3k_plugins.c64_asm.main"].PLUGIN
+    gfx = plugin.graphics
+    posted: list[Any] = []
+    real = gfx.charset_pane.post
+    gfx.charset_pane.post = lambda msg: (posted.append(msg), real(msg))
+    view.GotoPos(CHARSET_SRC.index("$18"))
+    assert frame.run_command("c64_asm.edit_charset")
+    sent = next(m for m in posted if m.get("kind") == "charset")
+    assert sent["count"] == 2 and sent["bytes"][:8] == [0x3C, 0x66, 0x6E, 0x6E, 0x60, 0x62, 0x3C, 0]
+    assert sent["label"] == "font.asm, line 2"
+    edited = list(sent["bytes"])
+    edited[8:16] = [0xFF] * 8  # the page drew character 1 full
+    gfx.from_charset_pane({"kind": "insert", "bytes": edited})
+    text = view.GetText()
+    assert "font    !byte $3c,$66,$6e,$6e,$60,$62,$3c,$00  ; $00\n" in text
+    assert "        !byte $ff,$ff,$ff,$ff,$ff,$ff,$ff,$ff  ; $01\n" in text
+    assert text.endswith("start   inc $d020\n        jmp start\n")
+    view.Undo()  # one undo step
+    assert view.GetText() == CHARSET_SRC
+    # a screen where there is none: Into code writes a new block above the caret's line
+    view.GotoPos(CHARSET_SRC.index("start"))
+    assert frame.run_command("c64_asm.edit_screen")
+    chars = [32] * 1000
+    chars[:5] = [8, 5, 12, 12, 15]  # HELLO
+    gfx.from_screen_pane({"kind": "insert", "chars": chars, "colors": [1] * 1000, "border": 0,
+                          "background": 0})  # fmt: skip
+    text = view.GetText()
+    assert "\nscreen\n        !byte $08,$05,$0c,$0c,$0f,$20" in text
+    assert "\nscreen_colors\n        !byte $01,$01" in text
+    assert "        !byte $00,$00  ; border, background\nstart   inc $d020\n" in text

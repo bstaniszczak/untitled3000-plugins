@@ -8,6 +8,27 @@ All notable changes to this plugin are documented here. The format follows
 
 ### Added
 
+- **Charset editor** (**C64: Edit Charset at Caret**, pane **C64 Charset**): 256
+  characters of 8 x 8, hires or multicolor; paint, clear, invert, flip, rotate, roll,
+  copy / paste a character, undo; start from the ROM's upper / lower case set (read from
+  the user's VICE install next to the emulator `c64_asm.vice` names, user settings only;
+  never copied into the plugin; without it only a blank set) or a blank one. Reads the
+  byte lines at the caret (`!byte` / `!by` / `!8` for ACME, `.byte` / `.byt` for 64tass,
+  KickAssembler and ca65; label and comment lines between them) or a C array
+  (`unsigned char charset[] = {...};`) and writes the set back into the same place as one
+  undo step, in the file's syntax.
+- **PETSCII screen editor** (**C64: Edit Screen at Caret**, pane **C64 Screen**): 40 x 25
+  screen codes with colours, border and background, drawn with the ROM's set or the
+  charset editor's; draw, colour, text typing (reverse too), line, rectangle, fill,
+  select / copy / paste blocks, undo. A screen block is 1000 screen codes, 1000 colours,
+  border and background (one run of byte lines, two with a label between, or two C
+  arrays); written back as one undo step.
+- **C64: Insert New Charset / Screen**: a blank or ROM character set, or a blank screen,
+  above the caret's line in the file's syntax or as C arrays, opened in its editor.
+  Every message from the pages is checked (kinds, lengths, ranges); reading a block is
+  bounded (256 K characters around the caret, 2600 lines and 8192 values a run), the ROM
+  is read in a worker.
+
 - **C64: Show 6502 Code** (Ctrl+K, 6 in a C64 `.c` file; a preview provider, **6502**): the
   6502 assembly cc65 makes of the buffer (unsaved text too) next to it, compiled in the
   background a moment after typing pauses (one compile per tab, a newer one kills the

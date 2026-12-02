@@ -2,7 +2,7 @@
   "name": "c64_asm",
   "display_name": "C64 Studio",
   "version": "0.1.0",
-  "description": "6502 assembly and C (cc65) for the Commodore 64: colours, cycle counts in the gutter, hovers with opcodes, the C64's memory map and the cc65 library, completion; build with ACME, 64tass, KickAssembler, ca65 or cc65, run and debug in VICE (breakpoints, stepping by instructions or C lines, registers, memory, disassembly, C variables), the 6502 code of a C file with cycles per C line, a sprite editor and .d64 disk images.",
+  "description": "6502 assembly and C (cc65) for the Commodore 64: colours, cycle counts in the gutter, hovers with opcodes, the C64's memory map and the cc65 library, completion; build with ACME, 64tass, KickAssembler, ca65 or cc65, run and debug in VICE (breakpoints, stepping by instructions or C lines, registers, memory, disassembly, C variables), the 6502 code of a C file with cycles per C line, a sprite editor, a charset editor, a PETSCII screen editor and .d64 disk images.",
   "author": "Piotr Stankiewicz",
   "entry": "main:activate",
   "min_editor_version": "0.5.0",
@@ -75,6 +75,21 @@
         "id": "c64_asm.sprite_editor",
         "title": "C64: Sprite Editor",
         "description": "Open the sprite editor (hires or multicolor, 24 x 21) with the sprite of the selected !byte / .byte lines; Into code writes the 63 bytes back, one row per line in binary."
+      },
+      {
+        "id": "c64_asm.edit_charset",
+        "title": "C64: Edit Charset at Caret",
+        "description": "Open the charset editor (256 characters of 8 x 8, hires or multicolor) with the character set at the caret: !byte / .byte lines (ACME, 64tass, KickAssembler, ca65) or a C array of 8 to 2048 bytes; Into code writes it back as one undo step. Starts from VICE's ROM set (upper or lower case) when VICE is installed."
+      },
+      {
+        "id": "c64_asm.edit_screen",
+        "title": "C64: Edit Screen at Caret",
+        "description": "Open the PETSCII screen editor (40 x 25 with colours, border and background) with the screen at the caret: 1000 screen codes, then 1000 colours and the border / background colour, in !byte / .byte lines or C arrays; Into code writes it back as one undo step."
+      },
+      {
+        "id": "c64_asm.insert_gfx",
+        "title": "C64: Insert New Charset / Screen",
+        "description": "Insert a new character set (blank, or VICE's ROM upper / lower case set) or a blank screen at the caret, in the file's assembler syntax or as C arrays, and open its editor."
       },
       {
         "id": "c64_asm.build_disk",
@@ -289,6 +304,18 @@
         "id": "sprite",
         "title": "C64 Sprite",
         "entry": "web/sprite.html",
+        "placement": "right"
+      },
+      {
+        "id": "charset",
+        "title": "C64 Charset",
+        "entry": "web/charset.html",
+        "placement": "right"
+      },
+      {
+        "id": "screen",
+        "title": "C64 Screen",
+        "entry": "web/screen.html",
         "placement": "right"
       }
     ]

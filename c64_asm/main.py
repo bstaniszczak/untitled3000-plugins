@@ -36,6 +36,7 @@ from .csupport import C_GLOBS, CSupport, is_c, run_asm_build
 from .cview import CodeView
 from .debugger import PANE as DEBUG_PANE
 from .debugger import Debugger
+from .gfxpanes import Graphics
 
 NAME = "c64_asm"
 # *.s: ca65's (cc65 projects), also the GNU assembler's: a .s file must look like 6502 code
@@ -144,6 +145,7 @@ class C64:
         self.s_files: dict[int, tuple[int, str, bool, bool]] = {}  # view id -> s_file_is_6502
         self.c = CSupport(self)
         self.code_view = CodeView(self)
+        self.graphics = Graphics(self)
 
     def get(self, key: str, default: Any) -> Any:
         if key in PROGRAM_KEYS:
@@ -1062,6 +1064,7 @@ def activate(ctx: api.PluginContext) -> None:
     for cid, fn in commands.items():
         ctx.commands.register(f"{NAME}.{cid}", fn)
     c64.code_view.register()
+    c64.graphics.register()
     ctx.on_dispose(c64.debugger.end)
     ctx.on_dispose(c64.stop)
     window = ctx.window
