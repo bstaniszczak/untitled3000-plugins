@@ -216,18 +216,22 @@ jobs:
     # the editor checkout) and wxPython, so it runs from an editor checkout with the
     # editor's dev environment. Windows: wxPython wheels, and the editor's GUI tests run
     # there in its own CI. The SQL client's and the Django map's tests skip on editors
-    # without the plugin API they need (sql_client 0.2.0: 1.3); they create the plugin's /
+    # without the plugin API they need (sql_client 0.3.0: 1.4); they create the plugin's /
     # the Django project's environment with uv (on PATH here; Django from PyPI). OCP CAD
-    # Preview 0.2 needs plugin API 1.3 (editor 0.5.0): that leg also gets a Python 3.14
-    # environment with CadQuery for the real backend and CAD: Debug Script under the
-    # editor's debugpy (U3K_TEST_CAD_PYTHON).
+    # Preview 0.2 needs plugin API 1.3 (editor 0.5.0). Editors before 0.6.0 (API 1.4) cannot
+    # tell whether a folder is trusted: there django_map stays static and the CAD preview
+    # runs nothing on its own, so those tests check that and skip the rest. The v0.6.0 leg
+    # (the editor's test fixtures trust the tests' folders) runs everything and also gets a
+    # Python 3.14 environment with CadQuery for the real backend and CAD: Debug Script under
+    # the editor's debugpy (U3K_TEST_CAD_PYTHON).
     name: Plugins in the editor (Windows, editor ${{ matrix.editor }})
     strategy:
       fail-fast: false
       matrix:
         # vim needs editor 0.3.0 (plugin API 1.1); django_map needs 0.4.0 (API 1.2);
-        # sql_client 0.2.0 and ocp_cad_preview 0.2.0 need 0.5.0 (API 1.3)
-        editor: ["v0.3.0", "v0.4.0", "v0.5.0"]
+        # ocp_cad_preview 0.2.0 needs 0.5.0 (API 1.3); sql_client 0.3.0 and the trusted-folder
+        # tests need 0.6.0 (API 1.4)
+        editor: ["v0.3.0", "v0.4.0", "v0.5.0", "v0.6.0"]
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -262,7 +266,7 @@ jobs:
         working-directory: editor
         run: env -u UV_PYTHON uv sync --locked
       - name: A Python 3.14 environment with CadQuery (the CAD preview's real backend)
-        if: ${{ matrix.editor == 'v0.5.0' }}
+        if: ${{ matrix.editor == 'v0.6.0' }}
         run: |
           uv venv --python 3.14 .cad-venv
           uv pip install --python .cad-venv "cadquery>=2.8.0"
@@ -278,8 +282,9 @@ jobs:
     # OCP CAD Preview's 3D page in the real editor on Linux: WebKitGTK under Xvfb (does it
     # get WebGL 2? Without it the page must show its fallback message). The editor's Linux
     # setup (its tests.yml): Ubuntu 22.04, wxPython built from its sdist, the build cached.
-    # OCP CAD Preview 0.2 needs plugin API 1.3: editor 0.5.0.
-    name: CAD preview in the editor (Linux, Xvfb, editor v0.5.0)
+    # OCP CAD Preview 0.2 needs plugin API 1.3; it runs a file on its own only in a trusted
+    # folder, which the editor knows from 0.6.0 (API 1.4): editor v0.6.0.
+    name: CAD preview in the editor (Linux, Xvfb, editor v0.6.0)
     runs-on: ubuntu-22.04
     timeout-minutes: 150
     env:
@@ -288,11 +293,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check out the editor at v0.5.0
+      - name: Check out the editor at v0.6.0
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: mstaniszczak/untitled3000
-          ref: v0.5.0
+          ref: v0.6.0
           path: editor
           persist-credentials: false
       - name: System packages (wxPython source build, virtual display)

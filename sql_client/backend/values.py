@@ -71,9 +71,26 @@ def text(value: Any) -> str:
     return str(value)
 
 
+FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+"""What a spreadsheet may read as the start of a formula (CSV / formula injection)."""
+
+
+def csv_text(text_: str) -> str:
+    """A text for a CSV cell that a spreadsheet will not run: one starting with
+    :data:`FORMULA_START` gets a ``'`` in front (OWASP's advice; the spreadsheet shows the
+    text, the ``'`` stays in the file)."""
+    return "'" + text_ if text_.startswith(FORMULA_START) else text_
+
+
 def csv_value(value: Any) -> str:
-    """A cell for a CSV file: NULL is an empty field."""
-    return "" if value is None else text(value)
+    """A cell for a CSV file: NULL is an empty field; a text from the database is
+    neutralised (:func:`csv_text`) — numbers, dates and the rest are written as they are
+    (``-5`` stays a number)."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return csv_text(value)
+    return text(value)
 
 
 def display_rows(rows: Sequence[Sequence[Any]]) -> list[list[Any]]:

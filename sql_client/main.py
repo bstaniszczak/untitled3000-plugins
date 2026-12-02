@@ -39,6 +39,7 @@ SYNTAX = "sql"
 PROVIDER = "results"
 TOOLBAR = "sql"
 ERROR_KEY = "sql_error"
+SETTINGS_PROBLEMS = f"{NAME}.settings"  # the diagnostics on a project's project.json
 RUNNING_KEY = f"{NAME}.running"
 RESULTS_KEY = "results"  # in a tab's state: the default layout was applied
 NO_CONNECTION = "(no connection)"
@@ -142,7 +143,9 @@ class SqlClient:
         self.toolbar: api.TabToolbar | None = None
         self.results: api.PreviewProvider | None = None
         self.problems_of: api.DiagnosticCollection | None = None
+        self.settings_problems: api.DiagnosticCollection | None = None
         self._watched: set[int] = set()
+        self._warmed: set[tuple[int, str]] = set()  # (backend, connection) already warmed up
         self.schema_tree = SchemaTree(self)
 
     # == setup ===================================================================================
@@ -224,9 +227,11 @@ class SqlClient:
         )
         self.schema_tree.create(ctx)
         self.problems_of = ctx.diagnostics(NAME)
+        self.settings_problems = ctx.diagnostics(SETTINGS_PROBLEMS)
         ctx.events.on("settings_changed", self.on_settings_changed)
         ctx.events.on("view_activated", self.on_view_activated)
         ctx.events.on("file_opened", self.on_view_activated)
+        ctx.events.on("trust_changed", self.on_trust_changed)
         self.reload_connections()
         window = ctx.window
         view = window.active_view() if window is not None else None
@@ -276,32 +281,113 @@ class SqlClient:
     def find_connection(self, name: str | None) -> cx.Connection | None:
         return next((c for c in self.known_connections() if c.name == name), None)
 
+    def is_trusted(self, root: Path | None = None) -> bool:
+        """The project folder ``root`` (None: the active one) is trusted — only then are its
+        connections used. No project: True (there is no project file). An editor that
+        cannot say: False."""
+        root = self.project_root() if root is None else root
+        if root is None:
+            return True
+        try:
+            return bool(self.ctx.is_trusted(root))
+        except Exception:
+            return False
+
     def layers(self) -> cx.Layers:
         """The connections of the user settings and the active project, layer by layer."""
         s = self.ctx.settings.inspect(cx.KEY)
-        return cx.layers_of(s.user, s.project, has_user=s.has_user, has_project=s.has_project)
+        return cx.layers_of(
+            s.user,
+            s.project,
+            has_user=s.has_user,
+            has_project=s.has_project,
+            root=self.project_root(),
+        )
 
     def reload_connections(self, then: Callable[[], None] | None = None) -> None:
+        """Read the connections of the active project again: the user's, and the project's
+        when the folder is trusted (:func:`connections.effective`). Problems go to the log
+        and the status bar; the project's also to the Problems pane (on its project.json)."""
+        root = self.project_root()
         layers = self.layers()
-        self.connections[self._key()] = cx.effective(layers)
-        if layers.problems and layers.problems != self.problems:
-            for p in layers.problems:
+        # no project folder: a project layer cannot be checked — never trusted
+        trusted = root is not None and self.is_trusted(root)
+        conns, project_extra = cx.effective(layers, trusted=trusted)
+        self.connections[self._key(root)] = conns
+        # an untrusted folder: one notice, not the details of what is not used anyway
+        project_problems = [*layers.project_problems, *project_extra] if trusted else project_extra
+        default_problem = self.project_default_problem(trusted)
+        if default_problem is not None:
+            project_problems.append(default_problem)
+        user_problems = [p for p in layers.problems if p not in layers.project_problems]
+        problems = [*user_problems, *project_problems]
+        if problems and problems != self.problems:
+            for p in problems:
                 self.ctx.log.warning(p)
             window = self.ctx.window
             if window is not None:
-                window.status_message(f"SQL: {layers.problems[0]}", 8.0)
-        self.problems = layers.problems
+                window.status_message(f"SQL: {problems[0]}", 8.0)
+        self.problems = problems
+        self.show_settings_problems(root, project_problems)
         for tab in self.tabs.values():  # tabs opened before the connections were known
             if tab.connection is None:
                 tab.connection = self.default_connection()
+                self.warm_up(tab)
         self.refresh_all()
         self.schema_tree.refresh()
         if then is not None:
             then()
 
+    def show_settings_problems(self, root: Path | None, problems: list[str]) -> None:
+        """The project's connection problems in the Problems pane, on its project.json."""
+        if root is None or self.settings_problems is None:
+            return
+        target = root / ".untitled" / "project.json"
+        items = [
+            api.Diagnostic(p, "warning", line=0, code="untrusted" if p == cx.UNTRUSTED else None)
+            for p in problems
+        ]
+        try:
+            self.settings_problems.set(target, items)
+        except (TypeError, ValueError, RuntimeError) as e:
+            self.ctx.log.warning(f"cannot show the connection problems: {e}")
+
+    def project_default_problem(self, trusted: bool) -> str | None:
+        """A project's ``default_connection`` that names a user connection — it is not used
+        (:meth:`default_setting`)."""
+        s = self.ctx.settings.inspect("default_connection")
+        value = s.project if s.has_project else None
+        if not trusted or not isinstance(value, str) or not value.strip():
+            return None
+        conn = self.find_connection(value.strip())
+        if conn is None or conn.from_project:
+            return None
+        return (
+            f"project settings: default_connection {value.strip()!r} is not used — it names "
+            "one of your own connections; a project may pick only one of its own"
+        )
+
     def on_settings_changed(self, event: api.Event) -> None:
         if any(k == NAME or k.startswith(f"{NAME}.") for k in event.keys):
             self.reload_connections()
+
+    def on_trust_changed(self, event: api.Event) -> None:
+        """A folder was trusted or no longer is: every project's connections are read
+        again; a tab whose connection is gone closes its database session."""
+        self.connections.clear()
+        self._warmed.clear()
+        self.reload_connections()
+        known = {c.name for c in self.known_connections()}
+        for tab in list(self.tabs.values()):
+            if not tab.view.is_alive or tab.connection in known or tab.backend is None:
+                continue
+            if self._key(tab.view.project_root) != self.project_key():
+                continue  # another project's tab: checked when its project is active
+            tab.connected, tab.server, tab.schemas = False, "", []
+            self.ctx.run_async(
+                self._quiet(tab.backend.request("close", {"session": tab.session}, timeout=10))
+            )
+            self.refresh(tab)
 
     def on_view_activated(self, event: api.Event) -> None:
         self.gc()
@@ -325,6 +411,7 @@ class SqlClient:
                 tab.connection = self.default_connection()
             self.apply_results_default(view, state)
             self.refresh(tab)
+            self.warm_up(tab)
         return tab
 
     def apply_results_default(self, view: api.View, state: dict[str, Any]) -> None:
@@ -359,9 +446,25 @@ class SqlClient:
         if self.toolbar is not None:
             self.toolbar.update(view)
 
+    def default_setting(self) -> str:
+        """``sql_client.default_connection`` — a project's value only when the folder is
+        trusted and it names one of the project's own connections (else the user's)."""
+        value = self.setting("default_connection", "")
+        value = value.strip() if isinstance(value, str) else ""
+        s = self.ctx.settings.inspect("default_connection")
+        if value and s.has_project and isinstance(s.project, str) and s.project.strip() == value:
+            conn = self.find_connection(value)
+            root = self.project_root()
+            trusted = root is not None and self.is_trusted(root)
+            if not (trusted and conn is not None and conn.from_project):
+                user = s.user if s.has_user else ""
+                return user.strip() if isinstance(user, str) else ""
+        return value
+
     def default_connection(self) -> str | None:
-        """``sql_client.default_connection``, else the only connection there is."""
-        default = str(self.setting("default_connection", "") or "")
+        """``sql_client.default_connection`` (:meth:`default_setting`), else the only
+        connection there is."""
+        default = self.default_setting()
         known = self.known_connections()
         if default and any(c.name == default for c in known):
             return default
@@ -451,7 +554,8 @@ class SqlClient:
         if tab.running:
             state = "running…"
         elif tab.connection and conn is None:
-            state = "unknown connection"
+            trusted = self.is_trusted()
+            state = "unknown connection" + ("" if trusted else " (the folder is not trusted)")
         elif tab.connected:
             state = tab.server or "connected"
         else:
@@ -477,8 +581,37 @@ class SqlClient:
             tab.backend = self.shared_backend()
         return tab.backend
 
+    def warm_up(self, tab: Tab) -> None:
+        """Start the backend (it starts lazily) and let it connect the connection's schema
+        cache before the first completion asks: that cold start takes longer than the
+        completion provider's timeout, so the first list used to be dropped. One quiet
+        background ``complete`` per backend start and connection; it needs no password
+        (a server connection nobody has connected yet answers at once)."""
+        conn = self.find_connection(tab.connection)
+        if conn is None or tab.view.syntax != SYNTAX:
+            return
+        backend = self.shared_backend()
+        key = (id(backend), conn.name)
+        if key in self._warmed:
+            return
+        self._warmed.add(key)
+        text = "select * from "  # a table name is expected there: the catalog is read
+        params = {
+            "connection": conn.to_backend(self.project_root()),
+            "schema": tab.schema,
+            "text": text,
+            "caret": len(text),
+        }
+
+        async def ask() -> None:
+            with contextlib.suppress(Exception):
+                await backend.request("complete", params, timeout=30)
+
+        self.ctx.run_async(ask())
+
     def on_backend_state(self, backend: api.Backend, state: str) -> None:
         if state in ("stopped", "crashed"):
+            self._warmed.clear()
             for tab in self.tabs.values():
                 if tab.backend is backend:
                     tab.connected, tab.server = False, ""
@@ -514,11 +647,8 @@ class SqlClient:
                 if e.code != AUTH_FAILED or not conn.needs_password or asked:
                     raise
                 asked = True
-                password = await self.ctx.secrets.prompt(
-                    conn.secret_key,
-                    f"Password for {conn.name}",
-                    message=f"{conn.describe()}\n{e.message}" if password else conn.describe(),
-                )
+                title, message = password_prompt(conn, e.message if password else None)
+                password = await self.ctx.secrets.prompt(conn.secret_key, title, message=message)
                 if password is None:
                     raise Cancelled("no password") from None
 
@@ -983,6 +1113,13 @@ class SqlClient:
             self.open_console(name)
 
         if connection is not None:
+            if self.find_connection(connection) is None:
+                trusted = self.is_trusted()
+                window.show_error(
+                    f"SQL: no connection named {connection!r}"
+                    + ("" if trusted else " (this folder is not trusted: its own are not used)")
+                )
+                return
             open_for(connection)
             return
         known = self.known_connections()
@@ -1097,7 +1234,9 @@ class SqlClient:
                 "mode": "edit" if original is not None else "add",
                 "connection": original.to_form() if original is not None else None,
                 "has_password": has_password,
-                "project": str(root) if root is not None else None,
+                # an untrusted folder: no "this project" choice (its connections are held
+                # back, writing the list would replace them)
+                "project": str(root) if root is not None and self.is_trusted(root) else None,
                 "names": [c.name for c in self.known_connections() if c is not original],
                 "dialects": list(cx.DIALECTS),
                 "default_ports": cx.DEFAULT_PORTS,
@@ -1127,15 +1266,40 @@ class SqlClient:
     ) -> None:
         if not isinstance(msg, dict) or msg.get("kind") != "test":
             return
-        conn, problems = cx.parse(msg.get("connection"), source="user")
+        # what the form says is tested by the rules of where it goes (and where it came
+        # from): a project's connection never gets this machine's credentials
+        project = root is not None and (
+            msg.get("layer") == "project" or (original is not None and original.from_project)
+        )
+        if project and not self.is_trusted(root):
+            dialog.post(
+                {
+                    "kind": "test_result",
+                    "ok": False,
+                    "message": "this folder is not trusted: its connections are not used",
+                }
+            )
+            return
+        conn, problems = cx.parse(
+            msg.get("connection"),
+            source="project" if project else "user",
+            root=root if project else None,
+        )
         if conn is None:
             dialog.post({"kind": "test_result", "ok": False, "message": "; ".join(problems)})
             return
         typed = str(msg.get("password") or "") or None
+        # the saved password only for the same key — a user connection renamed in the form
+        # keeps it, a project connection pointed elsewhere does not
+        reuse = (
+            original is not None
+            and original.needs_password
+            and (original.secret_key == conn.secret_key or not (project or original.from_project))
+        )
 
         async def test() -> Any:
             password = typed
-            if password is None and original is not None and original.needs_password:
+            if password is None and reuse and original is not None:
                 password = await self.ctx.secrets.get(original.secret_key)
             backend = self.ctx.backend("main")
             return await backend.request(
@@ -1171,7 +1335,18 @@ class SqlClient:
             return
         window = self.ctx.window
         layer = "project" if result.get("layer") == "project" and root is not None else "user"
-        conn, problems = cx.parse(result.get("connection"), source=layer)
+        if layer == "project" and not self.is_trusted(root):
+            # the editor holds an untrusted folder's connections back: writing the list
+            # would replace them with this one alone
+            if window is not None:
+                window.show_error(
+                    "SQL: this folder is not trusted — trust it (Project: Trust This Folder) "
+                    "before saving a connection into its project.json"
+                )
+            return
+        conn, problems = cx.parse(
+            result.get("connection"), source=layer, root=root if layer == "project" else None
+        )
         if conn is None:
             if window is not None:
                 window.show_error("SQL: " + "; ".join(problems))
@@ -1181,7 +1356,11 @@ class SqlClient:
 
         def saved() -> None:
             if window is not None:
-                window.status_message(f"SQL: saved the connection {conn.name!r} ({layer} settings)")
+                note = f" — {problems[0]}" if problems else ""
+                window.status_message(
+                    f"SQL: saved the connection {conn.name!r} ({layer} settings){note}",
+                    8.0 if problems else 4.0,
+                )
             self.ctx.run_async(self.store_password(conn, original, password, forget))
 
             def after() -> None:
@@ -1233,19 +1412,24 @@ class SqlClient:
         password: str | None,
         forget: bool,
     ) -> None:
+        """Save the typed password (or forget it). When the form gave the connection another
+        key — renamed, moved between user and project settings, a project connection
+        pointed at another server — the saved password moves along: the user changed it in
+        the form, so it is the user's choice (a project file changed by someone else gets a
+        new key and nothing moves)."""
         secrets = self.ctx.secrets
-        renamed = original is not None and original.name != conn.name
+        moved = original is not None and original.secret_key != conn.secret_key
         if not conn.needs_password:
             forget = True
         if password is not None and conn.needs_password:
             await secrets.set(conn.secret_key, password)
         elif forget:
             await secrets.delete(conn.secret_key)
-        elif renamed and original is not None:
+        elif moved and original is not None:
             old = await secrets.get(original.secret_key)
             if old is not None:
                 await secrets.set(conn.secret_key, old)
-        if renamed and original is not None:
+        if moved and original is not None:
             await secrets.delete(original.secret_key)
 
     # == hover: the columns of a table ==========================================================
@@ -1280,13 +1464,16 @@ class SqlClient:
             cols = await backend.request("columns", params, timeout=1.5)
             if not cols:
                 return None
+            # names and types come from the server: escaped, never Markdown of their own
             rows = [
-                f"- `{c.get('name')}` {c.get('type', '')}"
+                f"- {md_code(str(c.get('name', '')))} {md_text(str(c.get('type', '')))}"
                 + ("" if c.get("nullable", True) else " NOT NULL")
                 for c in cols
+                if isinstance(c, dict)
             ]
             return api.Hover(
-                f"**{summary(name, 80)}** ({len(cols)} columns)\n\n" + "\n".join(rows), region
+                f"**{md_text(summary(name, 80))}** ({len(rows)} columns)\n\n" + "\n".join(rows),
+                region,
             )
 
         return columns()
@@ -1318,6 +1505,40 @@ class SqlClient:
             return [completion_item(i) for i in items if isinstance(i, dict) and i.get("label")]
 
         return ask()
+
+
+def password_prompt(conn: cx.Connection, error: str | None) -> tuple[str, str]:
+    """The title and the text of the password dialog: a project connection says that it
+    is one, and where the project file sends the password."""
+    lines = [conn.describe()]
+    if conn.from_project:
+        lines.append(f"A connection of the project {conn.root} (its .untitled/project.json)")
+    if error:
+        lines.append(error)
+    title = f"Password for {conn.name}" + (" (project connection)" if conn.from_project else "")
+    return title, "\n".join(lines)
+
+
+def md_text(text: str) -> str:
+    """``text`` as plain Markdown text: its markup characters escaped, on one line."""
+    flat = " ".join(str(text).split())
+    return "".join("\\" + ch if ch in MD_SPECIAL else ch for ch in flat)
+
+
+def md_code(text: str) -> str:
+    """``text`` as a Markdown code span: a fence longer than any run of backticks in it,
+    on one line."""
+    flat = " ".join(str(text).split())
+    longest = run = 0
+    for ch in flat:
+        run = run + 1 if ch == "`" else 0
+        longest = max(longest, run)
+    fence = "`" * (longest + 1)
+    pad = " " if flat.startswith("`") or flat.endswith("`") or not flat else ""
+    return f"{fence}{pad}{flat}{pad}{fence}"
+
+
+MD_SPECIAL = set("\\`*_{}[]()<>#+-.!|~&")
 
 
 def completion_item(item: dict[str, Any]) -> api.CompletionItem:

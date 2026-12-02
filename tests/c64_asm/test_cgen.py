@@ -170,6 +170,41 @@ def test_same_file() -> None:
     assert not cgen.same_file("/tmp/x/u.c", "/tmp/x/t.c")
 
 
+def test_same_file_takes_a_raw_windows_path() -> None:
+    """cc65 writes the file name of ``.dbg line`` as it was given, a Windows path's
+    backslashes single: compared as it is first, then unescaped."""
+    temp = r"C:\Users\x\AppData\Local\Temp\c64-cview-abc\main.c"
+    assert cgen.same_file(temp, temp)  # raw, single backslashes
+    assert cgen.same_file(temp.replace("\\", "\\\\"), temp)  # escaped
+    assert cgen.dbg_names(temp) == [temp, temp.replace("\\", "")]
+    assert cgen.dbg_names("/tmp/x/t.c") == ["/tmp/x/t.c"]
+    assert not cgen.same_file(r"C:\Users\x\other.c", temp)
+    unc = r"\\server\share\main.c"  # a raw UNC path: its leading \\ is not an escape
+    assert cgen.same_file(unc, unc)
+
+
+def test_c_lines_with_a_raw_windows_path() -> None:
+    temp = r"C:\Users\x\AppData\Local\Temp\c64-cview-abc\main.c"
+    text = GEN.replace('"/tmp/x/t.c"', '"' + temp + '"')
+    assert text != GEN
+    want = cgen.parse_generated(GEN, "/tmp/x/t.c")
+    got = cgen.parse_generated(text, temp)
+    assert [(r.kind, r.text, r.line) for r in got.rows] == [
+        (r.kind, r.text, r.line) for r in want.rows
+    ]
+    assert got.lines and got.lines.keys() == want.lines.keys()
+
+
+def test_a_labelled_long_branch_has_one_label_row() -> None:
+    text = (
+        '\t.dbg\tline, "/tmp/x/t.c", 3\n.segment\t"CODE"\n.proc\t_f: near\n'
+        "L0003:\tjeq     L0004\n\tlda     #$01\nL0004:\trts\n.endproc\n"
+    )
+    rows = [(r.kind, r.text) for r in cgen.parse_generated(text, "/tmp/x/t.c").rows]
+    assert rows.count(("label", "L0003:")) == 1
+    assert ("ins", "jeq L0004") in rows
+
+
 def test_optimisation_and_command_line(tmp_path: Path) -> None:
     assert cgen.optimize_args("none") == [] and cgen.optimize_args("-Oirs") == ["-Oirs"]
     assert cgen.optimize_args("-O3") is None and cgen.optimize_args("; rm") is None

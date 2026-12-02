@@ -9,6 +9,8 @@ const time = $("time");
 const error = $("error");
 const warnings = $("warnings");
 const rowsEl = $("rows");
+const compileBtn = $("compile");
+const notice = $("notice");
 
 let byLine = new Map(); // C line -> row elements
 let sums = {}; // C line -> "12-14 cycles · 9 bytes"
@@ -39,8 +41,16 @@ function choices(list, value) {
   opt.value = value;
 }
 
+function setNotice(text) {
+  notice.hidden = !text;
+  notice.textContent = text || "";
+}
+
 function render(msg) {
-  document.body.classList.remove("busy");
+  document.body.classList.remove("busy", "stale");
+  // an editor without trusted folders: cc65 runs only when asked (the Compile button)
+  compileBtn.hidden = !msg.manual;
+  setNotice(msg.notice);
   label.textContent = msg.label || "";
   time.textContent = msg.seconds !== undefined && !msg.error ? `${msg.seconds} s` : "";
   if (msg.choices) choices(msg.choices, msg.opt);
@@ -83,7 +93,7 @@ function render(msg) {
     frag.append(cell("row muted", "… (the rest is not shown: too long)"));
   }
   rowsEl.replaceChildren(frag);
-  if (!msg.error && !(msg.rows || []).length) {
+  if (!msg.error && !msg.notice && !(msg.rows || []).length) {
     rowsEl.textContent = "No code: the file defines no functions or data.";
   }
   if (msg.cursor != null) setCursor(msg.cursor, true);
@@ -94,6 +104,12 @@ u3k.onMessage((msg) => {
   if (msg.kind === "busy") document.body.classList.add("busy");
   else if (msg.kind === "result") render(msg);
   else if (msg.kind === "cursor") setCursor(msg.line, true);
+  else if (msg.kind === "stale") {
+    // the file changed since the code shown was compiled, and nothing compiles by itself
+    document.body.classList.add("stale");
+    compileBtn.hidden = false;
+    setNotice(msg.notice);
+  }
 });
 
 rowsEl.addEventListener("mouseover", (e) => {
@@ -105,5 +121,6 @@ rowsEl.addEventListener("click", (e) => {
   const row = e.target.closest(".row[data-line]");
   if (row) u3k.post({ kind: "goto", line: Number(row.dataset.line) });
 });
+compileBtn.addEventListener("click", () => u3k.post({ kind: "compile" }));
 opt.addEventListener("change", () => u3k.post({ kind: "options", opt: opt.value }));
 u3k.post({ kind: "ready" });

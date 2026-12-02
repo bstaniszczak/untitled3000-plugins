@@ -234,9 +234,14 @@ def asm_plan(
     __EXEHDR__``, from ``c64.lib``), the debug file, VICE labels and a map. With a
     ``-C`` / ``--config`` (or ``-t``) of the user's own in ``c64_asm.ld65_args`` that is
     used instead (and no BASIC header is asked for). The install's configuration and
-    ``c64.lib`` go by their full paths, as in :func:`plan`."""
+    ``c64.lib`` go by their full paths, as in :func:`plan`.
+
+    The entry file (``main.s``, else the edited file) is linked first: the BASIC header's
+    ``SYS 2061`` enters the start of the ``CODE`` segment, which is the first object's."""
     names = [p for p in sources if p.suffix.lower() == ".s"]
     main = next((p for p in names if p.stem.lower() == "main"), None)
+    entry = main or (source if source in sources else sources[0])
+    sources = [entry, *(p for p in sources if p != entry)]
     name = (main or source).stem
     obj = out_dir / "obj"
     prg = out_dir / f"{name}.prg"
@@ -392,6 +397,17 @@ def map_generated(generated: Path, line: int) -> tuple[str, int] | None:
     return found
 
 
+def dbg_file(name: str, cwd: Path) -> str:
+    """The file a ``.dbg line`` name means: cc65 writes the name it was given as it is (the
+    backslashes of a Windows path single); an escaped form (doubled backslashes) is read too.
+    The raw name when that file is there, else the unescaped one when it is, else the raw."""
+    plain = re.sub(r"\\(.)", r"\1", name)
+    for candidate in (name, plain):
+        if (cwd / candidate).is_file():
+            return candidate
+    return name
+
+
 def place_messages(
     messages: list[asm.Message], source: Path, obj: Path, cwd: Path
 ) -> list[asm.Message]:
@@ -408,7 +424,8 @@ def place_messages(
         if path is not None and os.path.normcase(os.path.realpath(path.parent)) == obj_real:
             mapped = map_generated(path, m.line)
             if mapped is not None:
-                out.append(asm.Message(mapped[0], mapped[1], 0, m.severity, m.text))
+                name = dbg_file(mapped[0], cwd)
+                out.append(asm.Message(name, mapped[1], 0, m.severity, m.text))
                 continue
         if path is None or not path.is_file():
             where = f"{m.path}({m.line}): " if m.path else ""

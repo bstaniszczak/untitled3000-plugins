@@ -492,3 +492,64 @@ def test_f12_in_live_mode_explains_nothing(project: Path) -> None:
     statuses = list(window.statuses)
     assert ctx.resolve(ctx.definitions[0](view, 10)) == []
     assert ctx.pending == [] and window.statuses == statuses  # mode known: no check at all
+
+
+# -- live mode runs the project's code: trusted folders only ---------------------------------
+def untrusted_live(trusted: bool | None) -> ScriptedBackend:
+    live = ScriptedBackend()
+    live.answers["init"] = {"root": "/srv/p", "django": "6.0"}
+    return live
+
+
+@pytest.mark.parametrize("trusted", [False, None])
+def test_untrusted_folder_or_old_editor_never_starts_live_mode(
+    project: Path, trusted: bool | None
+) -> None:
+    live = untrusted_live(trusted)
+    window = DjWindow(project)
+    ctx = DjContext(window, None, live=live, trusted=trusted)
+    plugin.activate(ctx)
+    assert plugin.PLUGIN is not None
+    dj = plugin.PLUGIN
+    window.add(view_of(project, "blog/views.py"))
+    dj.warm_up()
+    ctx.run_all()
+    p = dj.project()
+    assert p is not None and p.mode == "static" and p.live is None
+    assert "needs a trusted folder" in p.reason
+    assert ctx.backend_calls.count(("main", "project")) == 0  # the live handle was never made
+    assert not [r for r in live.requests if r[0] == "init"]
+
+
+def test_trusting_the_folder_starts_live_mode(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    live = untrusted_live(False)
+    window = DjWindow(project)
+    ctx = DjContext(window, None, live=live, trusted=False)
+    plugin.activate(ctx)
+    assert plugin.PLUGIN is not None
+    dj = plugin.PLUGIN
+    window.add(view_of(project, "blog/views.py"))
+    dj.warm_up()
+    ctx.run_all()
+    p = dj.project()
+    assert p is not None and p.mode == "static"
+    ctx.trusted = True
+    ctx.events.emit(api.Event("trust_changed"))
+    ctx.run_all()
+    dj.warm_up()
+    ctx.run_all()
+    assert p.mode == "live" and p.live is live
+    assert [r for r in live.requests if r[0] == "init"]
+
+
+def test_live_mode_asks_about_the_project_folder(project: Path) -> None:
+    live = untrusted_live(True)
+    ctx, window, dj = start(project, live=live)
+    window.add(view_of(project, "blog/views.py"))
+    dj.warm_up()
+    ctx.run_all()
+    assert project in ctx.trust_asked
+    p = dj.project()
+    assert p is not None and p.mode == "live"

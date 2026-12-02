@@ -46,7 +46,7 @@ def split_name(name: str) -> list[str]:
 
 
 def config_key(cfg: Mapping[str, Any]) -> tuple[Any, ...]:
-    keys = ("dialect", "host", "port", "database", "user", "path")
+    keys = ("dialect", "host", "port", "database", "user", "path", "layer", "root")
     opts = cfg.get("options") or {}
     return (*[cfg.get(k) for k in keys], tuple(sorted((str(k), repr(v)) for k, v in opts.items())))
 
@@ -78,7 +78,7 @@ class Catalog:
             return
         self._disconnect()
         d = dialect(str(cfg.get("dialect", "")))
-        settings = {**cfg, "read_only": True}
+        settings = {**cfg, "read_only": True, "catalog": True}
         if d.name == "sqlite":
             options = dict(settings.get("options") or {})
             options.pop("create", None)  # never create a missing file just to read it

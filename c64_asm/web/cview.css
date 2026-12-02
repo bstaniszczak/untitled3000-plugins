@@ -20,6 +20,7 @@ body {
 .busy #time::after {
   content: " ⟳";
 }
+#notice,
 #error,
 #warnings {
   margin: 0;
@@ -36,6 +37,9 @@ body {
 #warnings {
   color: var(--u3k-warning, #cca700);
   max-height: 20%;
+}
+.stale #rows {
+  opacity: 0.55;
 }
 #rows {
   flex: 1;

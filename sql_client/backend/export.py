@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
-from .values import csv_value
+from .values import csv_text, csv_value
 
 
 class ExportCancelled(Exception):
@@ -28,8 +28,9 @@ def write_csv(
     progress: Callable[[int], None] | None = None,
 ) -> int:
     """Write ``columns`` as the header and every row of ``batches`` to ``path`` (UTF-8,
-    RFC 4180 quoting, ``\\r\\n`` line ends, NULL as an empty field). Returns the number of
-    rows. ``cancelled()`` is asked between batches (:class:`ExportCancelled`);
+    RFC 4180 quoting, ``\\r\\n`` line ends, NULL as an empty field; a text — a column name
+    too — that a spreadsheet would read as a formula starts with ``'``). Returns the
+    number of rows. ``cancelled()`` is asked between batches (:class:`ExportCancelled`);
     ``progress(rows)`` after each batch. The target folder must exist."""
     if len(delimiter) != 1:
         raise ValueError("the CSV delimiter must be one character")
@@ -39,7 +40,7 @@ def write_csv(
     try:
         with part.open("w", encoding="utf-8", newline="") as f:
             w = csv.writer(f, delimiter=delimiter, lineterminator="\r\n")
-            w.writerow(columns)
+            w.writerow([csv_text(str(c)) for c in columns])
             for batch in batches:
                 if cancelled():
                     raise ExportCancelled("export cancelled")
