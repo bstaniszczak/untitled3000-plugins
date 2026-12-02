@@ -6,6 +6,24 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- **ACME's `!sl` / `!symbollist "path"` could write a file anywhere.** Building a source
+  that holds `!sl "../../x"` (or an absolute path) in an untrusted folder wrote ACME's symbol
+  list there, as the plugin neutralised `!to` but not `!sl`. The plugin now always passes
+  `--symbollist <build folder>/<name>.sym`; the source's directive is ignored (ACME's
+  "already chosen" warning is hidden), and a `.sym` that is a symbolic link is not written
+  through. 64tass has no directive that writes a file; KickAssembler is gated by trust.
+- **KickAssembler and the cc65 check on save no longer run on an editor without trusted
+  folders** (before Untitled 3000 0.6.0): they run programs and plugins that the folder's
+  files choose, and without `ctx.is_trusted` nothing says the folder is safe. Build with
+  ACME or 64tass, or update the editor.
+- `c64_asm.monitor_port` is a machine-scoped setting, read from the user settings only: a
+  cloned project could set the port the debugger connects to.
+- A line made of a very long run of spaces after `=` no longer makes the parser take
+  quadratic time (the editor was parsed on the GUI thread when a file opened).
+- The README notes that the debugger's free monitor port is chosen before VICE starts.
+
 ## [0.2.0] - 2026-12-02
 
 ### Added

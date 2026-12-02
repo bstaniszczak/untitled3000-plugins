@@ -27,6 +27,7 @@ class Build:
     steps: tuple[list[str], ...] = ()
     debug_info: Path | None = None
     extra_outputs: tuple[Path, ...] = ()
+    symbols: Path | None = None  # ACME's --symbollist file (the build writes it, so it is checked)
 
 
 @dataclass(frozen=True)
@@ -156,12 +157,15 @@ def plan(
         out_dir = source.parent / out_dir
     prg = out_dir / (source.stem + ".prg")
     labels = out_dir / (source.stem + ".vs")
+    symbols = out_dir / (source.stem + ".sym")  # ACME's own symbol list, not the source's !sl
     listing: Path | None = out_dir / (source.stem + ".lst")
     if kind == "acme":
         exe = which.get(settings.acme)
         if not exe:
             return f"ACME not found (setting c64_asm.acme): {settings.acme}"
         argv = [exe, "--format", "cbm", "--outfile", str(prg), "--vicelabels", str(labels)]
+        # --symbollist too: a source's !sl "../x" would write its list wherever it says
+        argv += ["--symbollist", str(symbols)]
         argv += ["--report", str(listing), *settings.extra, str(source)]
     elif kind == "64tass":
         exe = which.get(settings.tass)
@@ -181,15 +185,20 @@ def plan(
         argv = [java, "-jar", settings.kickass_jar, str(source), "-odir", str(out_dir)]
         argv += ["-o", prg.name, "-vicesymbols", *settings.extra]
         listing = None  # no line listing: breakpoints on lines need ACME or 64tass
-    return Build(kind, argv, prg, labels, listing, source)
+    sym = symbols if kind == "acme" else None
+    return Build(kind, argv, prg, labels, listing, source, symbols=sym)
 
 
 _ACME = re.compile(
     r"^(?P<sev>Error|Warning|Serious error) - File (?P<file>.+?), line (?P<line>\d+)"
     r"(?: \([^)]*\))?: (?P<text>.*)$"
 )
-# the plugin's own --outfile next to a !to in the source
-ACME_NOISE = {"Output file already chosen."}
+# the plugin's own --outfile / --symbollist next to a !to / !sl in the source
+ACME_NOISE = {
+    "Output file already chosen.",
+    "Label dump file already chosen.",
+    "Symbol list file already chosen.",
+}
 _TASS = re.compile(
     r"^(?P<file>.+?):(?P<line>\d+):(?P<col>\d+): (?P<sev>error|warning|fatal): (?P<text>.*)$"
 )

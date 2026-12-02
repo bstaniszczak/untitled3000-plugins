@@ -40,6 +40,8 @@ def test_plans(tmp_path: Path) -> None:
         str(b.prg),
         "--vicelabels",
         str(b.labels),
+        "--symbollist",
+        str(tmp_path / "build" / "game.sym"),
         "--report",
         str(b.listing),
         "-DX=1",
@@ -197,3 +199,19 @@ def test_find_program_on_windows(tmp_path: Path) -> None:
     assert asm.find_program("C:x64sc.exe", path, windows=True) is None  # drive-relative
     if os.name == "nt":  # a real absolute Windows path
         assert asm.find_program(str(bin_dir / "x64sc"), "", windows=True) == str(x64)
+
+
+def test_acme_names_the_symbol_list_itself(tmp_path: Path) -> None:
+    """A source's !sl / !symbollist would write wherever it says: --symbollist takes the
+    name first, and the file is checked for symbolic links like the other outputs."""
+    src = tmp_path / "game.asm"
+    b = asm.plan("acme", src, asm.Settings(), WHICH)
+    assert isinstance(b, asm.Build)
+    sym = tmp_path / "build" / "game.sym"
+    assert b.symbols == sym and b.argv[b.argv.index("--symbollist") + 1] == str(sym)
+    k = asm.plan("64tass", src, asm.Settings(), WHICH)
+    assert isinstance(k, asm.Build) and k.symbols is None and "--symbollist" not in k.argv
+    out = "Warning - File game.asm, line 2 (Zone <untitled>): Label dump file already chosen."
+    assert asm.parse_messages("acme", out) == []
+    out = "Warning - File game.asm, line 2 (Zone <untitled>): Symbol list file already chosen."
+    assert asm.parse_messages("acme", out) == []
