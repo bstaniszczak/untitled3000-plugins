@@ -19,6 +19,12 @@ Install: `https://github.com/mstaniszczak/untitled3000-plugins#ocp_cad_preview` 
 
 ## Using it
 
+> **Trusted folders.** The preview *runs* your script (CadQuery / build123d). On its own — the
+> first preview, run on save, autoreload — it does so only for a file in a folder the editor
+> trusts (*Project: Trust This Folder*, Untitled 3000 0.6.0; on an older editor: a file inside
+> the project folder). Otherwise the pane says "Not run: the file is outside a trusted
+> folder"; *CAD: Run* runs it once.
+
 Open a Python file that imports `cadquery` or `build123d` and run **CAD: Show 3D Preview**
 (or **View: Toggle Side-by-Side Preview**, Ctrl+K Ctrl+Shift+V): the 3D view opens next to
 the editor and the script runs. Then it runs again **every time you save** the file, on
@@ -291,7 +297,7 @@ In `settings.jsonc` under `"ocp_cad_preview": {…}` (or a project's `.untitled/
 
 | Setting | Default | |
 |---|---|---|
-| `run_on_save` | `true` | run the script when its tab is saved (while its preview is open) |
+| `run_on_save` | `true` | run the script when its tab is saved (while its preview is open; only in a trusted folder) |
 | `autoreload` | `true` | run it again when another program changes it on disk (while its preview is open) |
 | `watch_imports` | `true` | with `autoreload`: also when a project module the last run imported changes |
 | `run_timeout` | `120` | seconds before a run is stopped and the backend restarted (0: no limit) |

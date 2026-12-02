@@ -724,3 +724,70 @@ def test_backend_crash_while_running_is_logged(ctx: CadContext) -> None:
 def test_deactivate() -> None:
     plugin.deactivate()
     assert plugin.PLUGIN is None
+
+
+# -- trust: nothing runs on its own for a file outside a trusted folder ----------------------
+def outside(ctx: CadContext, tmp_path: Path) -> CadView:
+    """A script opened from outside the window's project folder."""
+    folder = tmp_path.parent / (tmp_path.name + "_elsewhere")
+    folder.mkdir()
+    path = folder / "evil.py"
+    path.write_text(SCRIPT, encoding="utf-8")
+    view = CadView(SCRIPT, path=path, syntax="python")
+    assert isinstance(ctx.window, CadWindow)
+    ctx.window.add(view)
+    return view
+
+
+def test_a_file_outside_the_project_is_not_run_on_its_own(ctx: CadContext, tmp_path: Path) -> None:
+    view = outside(ctx, tmp_path)
+    surface = ctx.open_preview(view)
+    ctx.run_all()
+    tab = cad(ctx).tabs[view.id]
+    assert backend(ctx).runs == 0
+    status = surface.last("status")
+    assert "Not run: the file is outside a trusted folder" in status["summary"]
+    assert "use CAD: Run" in status["summary"]
+    cad(ctx).on_saved(tab)  # run on save
+    ctx.run_all()
+    assert backend(ctx).runs == 0
+    assert view.path is not None
+    cad(ctx).on_files_changed(tab, [api.FileEvent(view.path, "modified")])  # autoreload
+    ctx.run_all()
+    assert backend(ctx).runs == 0
+    ctx.run_cmd("cad.run", view)  # the explicit command runs it once
+    ctx.run_all()
+    assert backend(ctx).runs == 1
+
+
+@pytest.mark.parametrize("trusted", [True, False])
+def test_the_editors_trust_decides(ctx: CadContext, tmp_path: Path, trusted: bool) -> None:
+    asked: list[object] = []
+    ctx.is_trusted = lambda path=None: asked.append(path) or trusted  # type: ignore[attr-defined]
+    view = outside(ctx, tmp_path)
+    ctx.open_preview(view)
+    ctx.run_all()
+    assert asked and asked[0] == view.path
+    assert backend(ctx).runs == (1 if trusted else 0)
+    cad(ctx).on_saved(cad(ctx).tabs[view.id])
+    ctx.run_all()
+    assert backend(ctx).runs == (2 if trusted else 0)
+
+
+def test_a_failing_trust_check_counts_as_not_trusted(ctx: CadContext, tmp_path: Path) -> None:
+    def boom(path: object = None) -> bool:
+        raise RuntimeError("no")
+
+    ctx.is_trusted = boom  # type: ignore[attr-defined]
+    view = script(ctx)
+    ctx.open_preview(view)
+    ctx.run_all()
+    assert backend(ctx).runs == 0
+
+
+def test_show_preview_says_it_runs_the_file() -> None:
+    import json
+
+    manifest = json.loads(Path(plugin.__file__).with_name("plugin.json").read_text("utf-8"))
+    cmds = {c["id"]: c for c in manifest["contributes"]["commands"]}
+    assert "runs the script" in cmds["cad.show_preview"]["description"]

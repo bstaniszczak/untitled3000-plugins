@@ -110,6 +110,7 @@ PANE_TITLES = {
 }
 REQUEST_TIMEOUT_S = 60.0
 CONSOLE_TIMEOUT_S = 120.0
+NOT_RUN_UNTRUSTED = "Not run: the file is outside a trusted folder — use CAD: Run to run it once"
 NOT_CAD = "CAD: not a CadQuery / build123d script (no import of either)"
 # the panes follow the active tab (panes.py): activations in a burst (tabs closed one after
 # another, a restored session) are acted on once, this long after the last one
@@ -162,6 +163,7 @@ class Tab:
     backend: api.Backend | None = None
     running: bool = False
     rerun: bool = False
+    rerun_force: bool = False  # the queued rerun was asked for (CAD: Run), not automatic
     token: int = 0
     run_text: str = ""
     run_file: str = ""
@@ -707,6 +709,9 @@ class CadPreview:
         view = tab.view
         if not view.is_alive or tab.debug is not None:
             return
+        if not force and not self.auto_run_allowed(view):
+            self.not_run_untrusted(tab)
+            return
         text = view.text() if text is None else text
         library = detect_library(text)
         if library is None:
@@ -727,6 +732,7 @@ class CadPreview:
         self.follow_if_active(view)
         if tab.running:
             tab.rerun = True
+            tab.rerun_force = tab.rerun_force or force
             return
         settings = self.settings()
         root = self.project_root(view)
@@ -775,6 +781,36 @@ class CadPreview:
             on_done=lambda result: self.finished(tab, token, result),
             on_error=lambda e: self.run_failed(tab, token, e),
         )
+
+    def auto_run_allowed(self, view: api.View) -> bool:
+        """May the plugin run the file on its own (first preview, on save, autoreload)? Only
+        when the editor trusts its folder (0.6.0, ``ctx.is_trusted``); an older editor has no
+        trust, so only a file inside the project folder (or not yet saved) counts. A file
+        opened from elsewhere runs only through *CAD: Run*, once."""
+        path = view.path
+        is_trusted = getattr(self.ctx, "is_trusted", None)
+        if is_trusted is not None:
+            try:
+                return bool(is_trusted(path))
+            except Exception:
+                return False
+        if path is None:
+            return True
+        window = self.ctx.window
+        root = view.project_root or (window.project_root if window is not None else None)
+        if root is None:
+            return False
+        try:
+            Path(path).resolve().relative_to(Path(root).resolve())
+        except (ValueError, OSError):
+            return False
+        return True
+
+    def not_run_untrusted(self, tab: Tab) -> None:
+        text = NOT_RUN_UNTRUSTED
+        self.log(tab, "info", f"{tab.title}: {text}")
+        self.post_page(tab, tab.state.page_status(text))
+        self.status(f"CAD: {text}")
 
     def project_root(self, view: api.View) -> Path:
         """The folder a script runs in: its project's, else its own, else the home."""
@@ -844,7 +880,8 @@ class CadPreview:
         self.refresh_panes(tab)
         if tab.rerun:
             tab.rerun = False
-            self.run(tab)
+            self.run(tab, force=tab.rerun_force)
+            tab.rerun_force = False
 
     def run_failed(self, tab: Tab, token: int, e: BaseException) -> None:
         if token != tab.token:
@@ -868,7 +905,8 @@ class CadPreview:
         self.refresh_panes(tab)
         if tab.rerun and not cancelled:
             tab.rerun = False
-            self.run(tab)
+            self.run(tab, force=tab.rerun_force)
+            tab.rerun_force = False
 
     def restart_backend(self, tab: Tab) -> None:
         backend = tab.backend
@@ -959,6 +997,9 @@ class CadPreview:
         if not self.settings().autoreload or tab.page is None or not view.is_alive:
             return
         if tab.debug is not None:
+            return
+        if not self.auto_run_allowed(view):
+            self.not_run_untrusted(tab)
             return
         script = str(view.path) if view.path is not None else ""
         changed = [e for e in events if e.kind != "deleted"]

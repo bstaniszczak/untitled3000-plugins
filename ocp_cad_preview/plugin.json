@@ -31,7 +31,7 @@
       {
         "id": "cad.show_preview",
         "title": "CAD: Show 3D Preview",
-        "description": "Show the 3D preview next to the editor of this Python tab (View: Toggle Preview switches between them)."
+        "description": "Show the 3D preview next to the editor of this Python tab (View: Toggle Preview switches between them). The preview runs the script (CadQuery / build123d) the first time it is shown, so a file outside a trusted folder is not run automatically: use CAD: Run to run it once."
       },
       {
         "id": "cad.export",
