@@ -3,6 +3,7 @@ writes when cc65 is installed."""
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -118,6 +119,13 @@ def test_a_huge_debug_file_is_refused(project: Path, monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(dbgfile, "MAX_DBG", 100)
     with pytest.raises(ValueError, match="over the"):
         dbgfile.read(project / "build" / "game.dbg", project)
+
+
+def test_inside() -> None:
+    assert dbgfile.inside(os.path.join("a", "b", "c"), os.path.join("a", "b"))
+    assert not dbgfile.inside(os.path.join("a", "bc"), os.path.join("a", "b"))
+    assert not dbgfile.inside("x", None)
+    assert not dbgfile.inside(os.path.abspath("x"), "relative")  # commonpath refuses: no error
 
 
 def test_garbage_is_skipped(tmp_path: Path) -> None:

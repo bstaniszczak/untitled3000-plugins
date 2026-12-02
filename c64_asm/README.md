@@ -123,9 +123,12 @@ steps, with the program **C64: New C Program** writes:
    system's headers and flags cc65's (`__fastcall__`, `c64.h`). Run **C64: Set Up C
    Project**: it writes `compile_flags.txt` into the project folder with
    `-isystem<cc65>/include`, `-nostdinc`, cc65's predefined macros (`__CC65__`, `__C64__`,
-   `__CBM__`, `__CC65_STD__`) and its keywords defined away (`-D__fastcall__=` …). It
-   writes only when you run it; when the file exists it asks first (replace / keep), and
-   it does not write through a symbolic link. Restart clangd (**LSP: Restart**) to use it.
+   `__CBM__`, `__CC65_STD__`) and its keywords defined away (`-D__fastcall__=` …), and a
+   `.clangd` that hides the one error clang gives on cc65's own `c64.h` (it declares its
+   drivers as `extern void c64_..._drv[];`, an array of `void`). It writes only when you
+   run it; when a file exists and differs it asks first (replace / keep), and it does not
+   write through a symbolic link. Restart clangd (**LSP: Restart**) to use them. The files
+   also mark the folder, and its subfolders, as C64 code (see `c64_asm.c_files` below).
 3. **Write code with help.** Hover a cc65 function (`cputsxy`, `joy_read`, `memset`) for
    its prototype, the header's comment and the header's name; a constant (`COLOR_BLUE`)
    for its value and colour; `VIC.bordercolor`, `SID.amp` or `CIA1.pra` for the register's
@@ -170,8 +173,11 @@ files), and none of them is written through a symbolic link.
 Which C files count as C64 code (the keys, hover, completion, the check on save):
 `c64_asm.c_files` = `auto` (the default) takes a file that includes a cc65-only header
 (`c64.h`, `cbm.h`, `peekpoke.h`, `6502.h`, `joystick.h`, `tgi.h` …) or lies in a folder set
-up by **C64: Set Up C Project**; `always` takes every C file, `never` none. The commands
-from the palette build any C file.
+up by **C64: Set Up C Project** (or under one, inside the project); `always` takes every C
+file, `never` none. The commands from the palette build any C file. In a C64 C file
+**F5**, **F9**, **F10**, **F11**, **Shift+F11**, **Ctrl+F5** and **Ctrl+Shift+B** are the
+C64 keys above, not the editor's own C debugging and build keys; with `never` (or in a C
+file that is not C64 code) the editor's keys stay.
 
 **cc65's library folder** (headers, `c64.lib`, `c64.cfg`) is found from the `cl65` program:
 `CC65_HOME` when set, else the install's own layout (`share/cc65` next to `bin/` as in
@@ -313,7 +319,7 @@ start   inc BORDER
 | **C64: Sprite Editor** (`c64_asm.sprite_editor`) | Edit the selected sprite, or draw a new one |
 | **C64: Build Disk Image (.d64)** (`c64_asm.build_disk`) | The program on a `.d64` |
 | **C64: Step Instruction** (`c64_asm.step_instruction`) | Ctrl+F11: one instruction (in C programs too) |
-| **C64: Set Up C Project** (`c64_asm.setup_c_project`) | `compile_flags.txt` for clangd (asks before replacing one) |
+| **C64: Set Up C Project** (`c64_asm.setup_c_project`) | `compile_flags.txt` and `.clangd` for clangd (asks before replacing one) |
 | **C64: New C Program** (`c64_asm.new_c_program`) | A starter `main.c` |
 
 ## Settings

@@ -124,6 +124,16 @@ def norm(base: Path, name: str) -> str:
     return os.path.normcase(str((p if p.is_absolute() else base / p).resolve()))
 
 
+def inside(path: str, folder: str | None) -> bool:
+    """Whether ``path`` is ``folder`` or under it (not on another Windows drive)."""
+    if folder is None:
+        return False
+    try:
+        return os.path.commonpath([folder, path]) == folder
+    except ValueError:  # another drive, or one relative and one absolute
+        return False
+
+
 def parse(text: str, base: Path, *, skip: Path | None = None) -> DebugInfo:
     """``text`` of a debug file; relative file names are taken from ``base`` (the folder the
     build ran in). Lines of files that do not exist (the library's modules) and of files
@@ -178,10 +188,7 @@ def parse(text: str, base: Path, *, skip: Path | None = None) -> DebugInfo:
         if fid not in usable:
             name = files.get(fid)
             path = norm(base, name) if name else None
-            if path is not None and (
-                not os.path.isfile(path)
-                or (skip_real is not None and os.path.commonpath([skip_real, path]) == skip_real)
-            ):
+            if path is not None and (not os.path.isfile(path) or inside(path, skip_real)):
                 path = None
             usable[fid] = path
         return usable[fid]

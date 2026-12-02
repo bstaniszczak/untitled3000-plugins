@@ -14,6 +14,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -32,6 +33,9 @@ CHECK_TIMEOUT = 30.0
 STEP_TIMEOUT = 120.0  # one cc65 / ca65 / ld65 run of a build
 MAX_OUTPUT = 1_000_000
 MAX_MARKER_FILE = 64 * 1024
+MAX_PARENTS = 8  # parent folders looked at for a compile_flags.txt / .clangd
+INDEX_RETRY = 60.0  # seconds before the headers are read again after a failure
+Files = list[tuple[Path, str]]  # files to write and their text
 HEAD = 20000  # the characters of a file looked at for its cc65 includes
 CHAIN = re.compile(
     r"[A-Za-z_]\w*(?:\s*\[[^\]]*\])?(?:\s*\.\s*[A-Za-z_]\w*(?:\s*\[[^\]]*\])?)*"
@@ -56,17 +60,22 @@ def is_c(view: api.View | None) -> bool:
     return view is not None and view.path is not None and view.path.suffix.lower() in C_SUFFIXES
 
 
-def marked(folder: Path) -> bool:
+def marked(folder: Path, root: Path | None = None) -> bool:
     """Whether ``folder`` was set up for cc65: its ``compile_flags.txt`` or ``.clangd``
-    names ``__CC65__`` (worker thread: it reads files)."""
-    for name in ("compile_flags.txt", ".clangd"):
-        path = folder / name
-        try:
-            small = path.is_file() and path.stat().st_size <= MAX_MARKER_FILE
-            if small and cc65.MARKER in path.read_text(encoding="utf-8", errors="replace"):
-                return True
-        except OSError:
-            continue
+    names ``__CC65__``; also a parent's, up to the project folder ``root`` when ``folder``
+    is inside it, as clangd looks there too (worker thread: it reads files)."""
+    folders = [folder]
+    if root is not None and folder.is_relative_to(root):
+        folders += [p for p in folder.parents if p.is_relative_to(root)][:MAX_PARENTS]
+    for place in folders:
+        for name in ("compile_flags.txt", ".clangd"):
+            path = place / name
+            try:
+                small = path.is_file() and path.stat().st_size <= MAX_MARKER_FILE
+                if small and cc65.MARKER in path.read_text(encoding="utf-8", errors="replace"):
+                    return True
+            except OSError:
+                continue
     return False
 
 
@@ -80,6 +89,7 @@ class CSupport:
         self.home: Path | None = None
         self.indexing = False
         self.index_error: str | None = None
+        self.index_failed = 0.0  # time.monotonic() of the last failure
         self.checks: dict[str, int] = {}  # path -> the latest scheduled check
 
     # -- which C files ----------------------------------------------------------------------------
@@ -125,8 +135,12 @@ class CSupport:
             if found:
                 self.redecorate(folder)
 
+        window = self.ctx.window
+        root = window.project_root if window is not None else None
         self.ctx.run_async(
-            lambda: marked(folder), on_done=done, on_error=lambda _e: self.asked.discard(key)
+            lambda: marked(folder, root),
+            on_done=done,
+            on_error=lambda _e: self.asked.discard(key),
         )
 
     def redecorate(self, folder: Path | None = None) -> None:
@@ -140,7 +154,11 @@ class CSupport:
         return str(self.c64.get("cl65", "cl65"))
 
     def ensure_index(self) -> None:
-        if self.index is not None or self.indexing or self.index_error is not None:
+        """Read cc65's headers in a worker, once; after a failure (cc65 not installed yet)
+        again when a C file is opened ``INDEX_RETRY`` seconds later."""
+        if self.index is not None or self.indexing:
+            return
+        if self.index_error is not None and time.monotonic() - self.index_failed < INDEX_RETRY:
             return
         self.indexing = True
         name = self.cl65()
@@ -157,12 +175,15 @@ class CSupport:
             self.indexing = False
             if isinstance(result, str):
                 self.index_error = result
+                self.index_failed = time.monotonic()
                 return
+            self.index_error = None
             self.home, self.index = result
 
         def failed(exc: BaseException) -> None:
             self.indexing = False
             self.index_error = str(exc)
+            self.index_failed = time.monotonic()
 
         self.ctx.run_async(work, on_done=done, on_error=failed)
 
@@ -261,6 +282,8 @@ class CSupport:
                 for name, f in index.structs.get(struct, {}).items()
                 if "." not in name and name.lower().startswith(prefix.lower())
             ]
+        if re.search(r"(?:\.|->)\s*\w*$", before):
+            return []  # a member of the user's own struct: clangd's to complete, not names
         w = re.search(r"[A-Za-z_]\w*$", before)
         prefix = w.group(0) if w else ""
         replace = api.Region(pos - len(prefix), pos)
@@ -415,7 +438,9 @@ class CSupport:
         return None
 
     def cmd_setup_project(self, c: api.CommandContext) -> None:
-        """Write compile_flags.txt for clangd with cc65's include folder and macros."""
+        """Write clangd's compile_flags.txt (cc65's include folder and macros) and .clangd
+        (hides the one error cc65's own c64.h gives clang) into the project folder; an
+        existing, different file is replaced only after asking."""
         window = c.window or self.ctx.window
         folder = self.folder_for(c.view)
         if folder is None:
@@ -423,63 +448,85 @@ class CSupport:
                 window.status_message("C64: open a folder (or a file in it) first")
             return
         name = self.cl65()
-        target = folder / "compile_flags.txt"
 
-        def work() -> tuple[str, bool, str | None] | str:
+        def work() -> tuple[Files, Files] | str:
             suite = cc65.find_suite(name)
             if isinstance(suite, str):
                 return suite
             if suite.home is None:
                 return "cc65's library folder (include/) not found; set CC65_HOME"
-            text = cc65.compile_flags(suite.home, cc65_version(suite.cc65))
-            if os.path.islink(target):
-                return f"{target} is a symbolic link: not written through (delete it)"
-            old = None
-            if target.exists():
-                old = target.read_text(encoding="utf-8", errors="replace")[:MAX_MARKER_FILE]
-            return text, target.exists(), old
-
-        def write(text: str) -> None:
-            def put() -> None:
+            wanted = [
+                (folder / "compile_flags.txt",
+                 cc65.compile_flags(suite.home, cc65_version(suite.cc65))),
+                (folder / ".clangd", cc65.clangd_config()),
+            ]  # fmt: skip
+            new: Files = []
+            different: Files = []
+            for target, text in wanted:
                 if os.path.islink(target):
-                    raise OSError(f"{target} is a symbolic link: not written through")
-                target.write_text(text, encoding="utf-8")
+                    return f"{target} is a symbolic link: not written through (delete it)"
+                if not target.exists():
+                    new.append((target, text))
+                    continue
+                old = target.read_text(encoding="utf-8", errors="replace")[:MAX_MARKER_FILE]
+                if old != text:
+                    different.append((target, text))
+            return new, different
+
+        def write(files: Files) -> None:
+            def put() -> None:
+                for target, text in files:
+                    if os.path.islink(target):
+                        raise OSError(f"{target} is a symbolic link: not written through")
+                    target.write_text(text, encoding="utf-8")
 
             def written(_r: Any) -> None:
+                self.folders.clear()  # folders under it are set up now too
                 self.folders[str(folder)] = True
                 self.redecorate()
                 if window is not None:
+                    names = ", ".join(t.name for t, _ in files) or "nothing"
                     window.status_message(
-                        f"C64: {target} written; restart clangd (LSP: Restart) to use it", 8.0
+                        f"C64: {names} written in {folder}; restart clangd (LSP: Restart)", 8.0
                     )
 
             self.ctx.run_async(
                 put, on_done=written, on_error=lambda e: window and window.show_error(f"C64: {e}")
             )
 
-        def done(result: tuple[str, bool, str | None] | str) -> None:
+        def done(result: tuple[Files, Files] | str) -> None:
             if isinstance(result, str):
                 if window is not None:
                     window.show_error(f"C64: {result}")
                 return
-            text, exists, old = result
-            if not exists:
-                write(text)
-            elif old == text:
+            new, different = result
+            if not different:
+                if new:
+                    write(new)
+                    return
                 self.folders[str(folder)] = True
                 self.redecorate()
                 if window is not None:
-                    window.status_message(f"C64: {target.name} is already set up for cc65")
-            elif window is not None:
-                items = [
-                    api.QuickItem("Replace compile_flags.txt", "with cc65's flags", True),
-                    api.QuickItem("Keep the existing file", "nothing is written", False),
-                ]
-                window.quick_panel(
-                    items,
-                    lambda item: item.payload and write(text),
-                    placeholder=f"{target} exists: replace it?",
-                )
+                    window.status_message(f"C64: {folder} is already set up for cc65")
+                return
+            if window is None:
+                return
+            names = " and ".join(t.name for t, _ in different)
+            items = [
+                api.QuickItem(f"Replace {names}", "with the files for cc65", True),
+                api.QuickItem(
+                    "Keep the existing " + ("file" if len(different) == 1 else "files"),
+                    "only missing files are written" if new else "nothing is written",
+                    False,
+                ),
+            ]
+
+            def chosen(item: api.QuickItem) -> None:
+                files = new + different if item.payload else new
+                if files:
+                    write(files)
+
+            window.quick_panel(items, chosen, placeholder=f"{names} exists in {folder}: replace?")
 
         self.ctx.run_async(
             work, on_done=done, on_error=lambda e: window and window.show_error(f"C64: {e}")

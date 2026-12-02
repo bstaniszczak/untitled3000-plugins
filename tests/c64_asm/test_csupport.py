@@ -95,6 +95,38 @@ def test_a_folder_set_up_for_cc65_counts(tmp_path: Path) -> None:
     assert c64.c.is_c64(view) and ctx.contexts[-1] == ("c64_asm.file", True)
 
 
+def test_a_parent_folder_set_up_for_cc65_counts(tmp_path: Path) -> None:
+    (tmp_path / ".clangd").write_text("# cc65 (__CC65__)\n")
+    (tmp_path / "src").mkdir()
+    ctx, _, view, c64 = start(tmp_path, text="int helper(void) { return 1; }\n", name="src/u.c")
+    ctx.drain()
+    assert c64.c.is_c64(view)
+    # outside the project folder only the file's own folder counts
+    assert csupport.marked(tmp_path / "src", tmp_path)
+    assert not csupport.marked(tmp_path / "src", tmp_path / "src")
+    assert not csupport.marked(tmp_path / "src")
+
+
+def test_the_headers_are_read_again_after_a_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, _, _, c64 = start(tmp_path)
+    monkeypatch.setattr(csupport.cc65, "find_suite", lambda name, **kw: "cl65 not found")
+    c64.c.reset()
+    c64.c.ensure_index()
+    ctx.drain()
+    assert c64.c.index_error == "cl65 not found"
+    calls: list[str] = []
+    monkeypatch.setattr(csupport.cc65, "find_suite", lambda name, **kw: calls.append(name) or "x")
+    c64.c.ensure_index()
+    ctx.drain()
+    assert calls == []  # not straight away
+    c64.c.index_failed -= csupport.INDEX_RETRY
+    c64.c.ensure_index()
+    ctx.drain()
+    assert calls == ["cl65"]
+
+
 # -- building -------------------------------------------------------------------------------------
 class Done:
     def __init__(self, code: int = 0, out: str = "") -> None:
@@ -292,6 +324,10 @@ def test_completion(tmp_path: Path) -> None:
     pos = text.index("waitr") + 5
     (snippet,) = complete(view, pos)
     assert snippet.kind == "snippet" and "VIC.rasterline" in (snippet.insert_text or "")
+    # a member of the user's own struct: nothing from the headers
+    pos = text.index("}")
+    view.insert(pos, "s.co")
+    assert complete(view, pos + 4) == []
 
 
 # -- Set Up C Project / New C Program --------------------------------------------------------------
@@ -304,7 +340,10 @@ def test_set_up_c_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     ctx.drain()  # write it
     flags = (tmp_path / "compile_flags.txt").read_text()
     assert f"-isystem{tmp_path / 'cc65home' / 'include'}" in flags and "-D__CC65__=0x320" in flags
-    assert c64.c.is_c64(view) and "compile_flags.txt written" in window.statuses[-1]
+    assert "-ferror-limit=0" in flags
+    clangd = (tmp_path / ".clangd").read_text()
+    assert "array_incomplete_or_sizeless_type" in clangd and csupport.cc65.MARKER in clangd
+    assert c64.c.is_c64(view) and "compile_flags.txt, .clangd written" in window.statuses[-1]
     # again: the same text, nothing asked
     run(ctx, window, view, "setup_c_project")
     ctx.drain()
@@ -320,6 +359,17 @@ def test_set_up_c_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     choose(items[0])
     ctx.drain()
     assert (tmp_path / "compile_flags.txt").read_text() == flags
+    # one file missing, the other different: keeping writes only the missing one
+    (tmp_path / ".clangd").unlink()
+    (tmp_path / "compile_flags.txt").write_text("-DMINE\n")
+    run(ctx, window, view, "setup_c_project")
+    ctx.drain()
+    items, choose = window.panels[-1]
+    assert items[0].text == "Replace compile_flags.txt"
+    choose(items[1])
+    ctx.drain()
+    assert (tmp_path / "compile_flags.txt").read_text() == "-DMINE\n"
+    assert (tmp_path / ".clangd").read_text() == clangd
 
 
 def test_set_up_refuses_a_symbolic_link(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

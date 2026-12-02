@@ -99,6 +99,20 @@ def test_library_folder_and_headers() -> None:
     assert (suite.home / "include" / "c64.h").is_file()
 
 
+@pytest.mark.skipif(shutil.which("clangd") is None, reason="clangd is not installed")
+def test_clangd_accepts_the_set_up_files(tmp_path: Path) -> None:
+    suite = cc65.find_suite("cl65")
+    assert isinstance(suite, cc65.Suite) and suite.home is not None
+    (tmp_path / "compile_flags.txt").write_text(cc65.compile_flags(suite.home))
+    (tmp_path / ".clangd").write_text(cc65.clangd_config())
+    (tmp_path / "main.c").write_text(cc65.STARTER)
+    done = subprocess.run(
+        [shutil.which("clangd") or "clangd", "--check=main.c"], cwd=tmp_path,
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
+    )  # fmt: skip
+    assert "All checks completed, 0 errors" in done.stderr, done.stderr[-2000:]
+
+
 @pytest.mark.skipif(shutil.which("x64sc") is None, reason="VICE is not installed")
 @pytest.mark.parametrize("optimize", ["none", "-O"])
 def test_debug_a_c_program(tmp_path: Path, optimize: str) -> None:

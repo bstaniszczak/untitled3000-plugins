@@ -43,8 +43,9 @@ The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
   `SID.` / `CIA1.` / `CIA2.`, and snippets (`c64main`, `waitraster`, `border`, `poke`,
   `joyread`).
 - **C64: Set Up C Project** writes `compile_flags.txt` for clangd (cc65's include folder,
-  `-nostdinc`, cc65's macros, its keywords defined away) — only on the command, asking
-  before replacing an existing file, never through a symbolic link. **C64: New C Program**
+  `-nostdinc`, cc65's macros, its keywords defined away) and a `.clangd` hiding the error
+  clang gives on `c64.h`'s driver arrays — only on the command, asking before replacing an
+  existing file, never through a symbolic link. **C64: New C Program**
   writes a starter `main.c` (never over an existing one).
 - README: requirements for C (cc65 versions, the Windows snapshot, Linux packages), a
   step-by-step "Using it with C", what a C build compiles, the new settings and the

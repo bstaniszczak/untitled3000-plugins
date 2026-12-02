@@ -353,8 +353,22 @@ def compile_flags(home: Path, cc65_version: int | None = None) -> str:
         "-D__AX__=0",
         "-D__EAX__=0",
         "-Wno-main-return-type",
+        "-ferror-limit=0",  # the errors .clangd hides would otherwise stop clangd early
     ]
     return "\n".join(flags) + "\n"
+
+
+def clangd_config() -> str:
+    """clangd's ``.clangd`` next to ``compile_flags.txt``: cc65's ``c64.h`` declares its
+    drivers as ``extern void c64_..._drv[];``, which cc65 accepts and clang rejects (an array
+    of ``void``); the error is hidden so the user's own code is checked."""
+    return (
+        f"# Written by C64: Set Up C Project for cc65 ({MARKER}).\n"
+        "# cc65's c64.h declares its drivers as arrays of void, which clang rejects.\n"
+        "Diagnostics:\n"
+        "  Suppress:\n"
+        "    - array_incomplete_or_sizeless_type\n"
+    )
 
 
 STARTER = """\
