@@ -48,17 +48,23 @@ All notable changes to this plugin are documented here. The format follows
   from `c64_asm.cl65` / `c64_asm.cc65_args` (user settings only); cc65's errors show in the
   pane. Like the check on save, with Untitled 3000 0.6.0 (`ctx.is_trusted`) the pane
   compiles only in a trusted folder (it says how to trust it, and compiles on
-  `trust_changed`); nothing is compiled without cc65's library folder.
+  `trust_changed`); on an older editor, which has no trust, it compiles only when asked
+  (the command, its **Compile** button, another optimisation), not as you type or save.
+  A hidden pane does not compile on save (it does when shown), and opening the pane
+  starts one cc65, not two. Rows map to C lines whether cc65 writes the file name of
+  `.dbg line` with single (a raw Windows path) or doubled backslashes. Nothing is
+  compiled without cc65's library folder.
 - **ca65** as an assembler (`c64_asm.assembler` = `ca65`, or picked from the syntax:
   `.segment "CODE"`, `.proc` … `.endproc`, `.import` / `.export`, `.res`, `@local:` and
-  unnamed `:` labels …). `.s` files get the features when they are 6502 code: ca65's
+  unnamed `:` labels …; a cheap local label alone only in a `.s` file, so an `.asm` file
+  with an `@name:` line still goes to KickAssembler or 64tass by their syntax). `.s` files get the features when they are 6502 code: ca65's
   syntax, or 6502 instructions in a folder with `.c` files (the GNU assembler's `.s` files
   stay plain). Colours, cycles (zero page symbols from `.importzp` / `.zeropage`, the `z:` /
   `a:` prefixes), hover, completion of ca65's directives, `.lobyte()` / `.hibyte()`.
 - A pure ca65 program (no `.c` in the folder) builds from the folder's `.s` files with
   `ca65 -t c64 -g` and `ld65 -C c64-asm.cfg -u __EXEHDR__` (cc65's stock configuration with
   its BASIC header, `10 SYS 2061`) into `build/<main>.prg` with the debug file, labels and
-  map; a `-C` (or `-t`) in `c64_asm.ld65_args` replaces the configuration. The
+  map; `main.s` (else the edited file) is linked first, so `SYS 2061` enters its `CODE`; a `-C` (or `-t`) in `c64_asm.ld65_args` replaces the configuration. The
   configuration and `c64.lib` come from cc65's library folder by their full paths (not
   built without it). A `.s` file in a folder with `.c` files builds the folder's C program. ca65's errors become diagnostics.
 - Debugging ca65: breakpoints in `.s` files from ld65's debug file, in pure ca65 programs
@@ -70,6 +76,62 @@ All notable changes to this plugin are documented here. The format follows
 - README: "6502 code for your C" in "Using it with C" (step by step), "Using it with ca65",
   the assemblers' table, the new command and key, the settings' notes, the limitations; a
   screenshot of the 6502 Code pane.
+
+### Fixed
+
+- The plugin no longer runs out of the editor's highlight slots (8, shared by all plugins;
+  a key keeps its slot once used): the syntax colours, the 6502 Code pane's line and the
+  debugger's breakpoint and PC lines needed 9, so with all of them used — and with any other
+  plugin's highlights — painting failed. Breakpoints are now a red dot in the plugin gutter
+  column (a click removes it), and the C line of the 6502 Code row under the mouse a bar
+  there; only the colours and the PC line use highlight slots (7).
+- Assembly files are split into lines at `\r\n`, `\r` and `\n` only, as the editor does:
+  a form feed, `\x85` or U+2028 in a file no longer shifts the colours, cycles, hovers and
+  F12 targets of the lines below it (CRLF files were fine).
+- No more freeze on a `.s` file with a long run of blank lines: the patterns that tell a
+  `.s` file's assembler (ca65's, the GNU assembler's, ACME's, KickAssembler's, 64tass's)
+  matched `^\s*` across line breaks, so 20 000 blank lines took seconds on the GUI thread at
+  every edit. Every regular expression of the plugin was checked for the same kind of
+  slowdown (a run rescanned from each position in it, a lazy `.+?` before `\s*$`, an
+  unclosed `"` or `[` scanned to the end again from each one) and fixed; a test runs each
+  one on 20 000 characters of blanks and repeated tokens.
+- Whether a `.s` file is 6502 code is looked at again only after the tab changed (its
+  change count and length), not by hashing its first 20 000 characters on every caret
+  move, hover and completion.
+- A `.c` file created or deleted outside the editor is noticed: the folder is looked at
+  again in a worker after 5 s (and listed again only when its modification time changed).
+- Building an `.asm` / `.inc` file with `c64_asm.assembler` = `ca65` says that ca65
+  assembles `.s` files only (before, nothing was assembled).
+- `trust_changed` compiles only the 6502 Code panes on screen; a hidden one compiles when
+  it is shown.
+- ACME 0.97's "Symbol list file name already chosen." warning (the plugin's own
+  `--symbollist` next to a `!sl` in the source) is hidden like the other "already chosen"
+  ones; 0.2.1 hid only the wording without "name".
+
+## [0.2.1] - 2026-12-02
+
+### Security
+
+- **ACME's `!sl` / `!symbollist "path"` could write a file anywhere.** Building a source
+  that holds `!sl "../../x"` (or an absolute path) in an untrusted folder wrote ACME's symbol
+  list there, as the plugin neutralised `!to` but not `!sl`. The plugin now always passes
+  `-l <build folder>/<name>.sym` (`--symbollist` in ACME 0.97, `--labeldump` before); the source's directive is ignored (ACME's
+  "already chosen" warning is hidden), and a `.sym` that is a symbolic link is not written
+  through. 64tass has no directive that writes a file; KickAssembler is gated by trust.
+- **KickAssembler and the cc65 check on save no longer run on an editor without trusted
+  folders** (before Untitled 3000 0.6.0): they run programs and plugins that the folder's
+  files choose, and without `ctx.is_trusted` nothing says the folder is safe. Build with
+  ACME or 64tass, or update the editor.
+- `c64_asm.monitor_port` is a machine-scoped setting, read from the user settings only: a
+  cloned project could set the port the debugger connects to.
+- A line made of a very long run of spaces after `=` no longer makes the parser take
+  quadratic time (the editor was parsed on the GUI thread when a file opened).
+- The README notes that the debugger's free monitor port is chosen before VICE starts.
+
+## [0.2.0] - 2026-12-02
+
+### Added
+
 - **C with cc65**: C64 Studio builds, runs and debugs C programs. **C64: Build PRG**,
   **Build and Run in VICE**, **Debug in VICE** and **Build Disk Image** work in `.c` / `.h`
   files with the same keys: the file's folder (its `.c` and ca65 `.s` files, not
@@ -116,34 +178,6 @@ All notable changes to this plugin are documented here. The format follows
   step-by-step "Using it with C", what a C build compiles, the new settings and the
   limitations (no locals, C64 target only, cc65's C dialect, optimisation and line
   mapping).
-
-### Fixed
-
-- The plugin no longer runs out of the editor's highlight slots (8, shared by all plugins;
-  a key keeps its slot once used): the syntax colours, the 6502 Code pane's line and the
-  debugger's breakpoint and PC lines needed 9, so with all of them used — and with any other
-  plugin's highlights — painting failed. Breakpoints are now a red dot in the plugin gutter
-  column (a click removes it), and the C line of the 6502 Code row under the mouse a bar
-  there; only the colours and the PC line use highlight slots (7).
-- Assembly files are split into lines at `\r\n`, `\r` and `\n` only, as the editor does:
-  a form feed, `\x85` or U+2028 in a file no longer shifts the colours, cycles, hovers and
-  F12 targets of the lines below it (CRLF files were fine).
-- No more freeze on a `.s` file with a long run of blank lines: the patterns that tell a
-  `.s` file's assembler (ca65's, the GNU assembler's, ACME's, KickAssembler's, 64tass's)
-  matched `^\s*` across line breaks, so 20 000 blank lines took seconds on the GUI thread at
-  every edit. Every regular expression of the plugin was checked for the same kind of
-  slowdown (a run rescanned from each position in it, a lazy `.+?` before `\s*$`, an
-  unclosed `"` or `[` scanned to the end again from each one) and fixed; a test runs each
-  one on 20 000 characters of blanks and repeated tokens.
-- Whether a `.s` file is 6502 code is looked at again only after the tab changed (its
-  change count and length), not by hashing its first 20 000 characters on every caret
-  move, hover and completion.
-- A `.c` file created or deleted outside the editor is noticed: the folder is looked at
-  again in a worker after 5 s (and listed again only when its modification time changed).
-- Building an `.asm` / `.inc` file with `c64_asm.assembler` = `ca65` says that ca65
-  assembles `.s` files only (before, nothing was assembled).
-- `trust_changed` compiles only the 6502 Code panes on screen; a hidden one compiles when
-  it is shown.
 
 ## [0.1.0] - 2026-12-02
 
@@ -212,4 +246,6 @@ The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
   1.60.3243, VICE 3.10, macOS only), where the Windows VICE zip has `x64sc` / `c1541`, and
   a note that building untrusted sources runs code (KickAssembler's Java plugins).
 
+[0.2.1]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/c64_asm/v0.2.1
+[0.2.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/c64_asm/v0.2.0
 [0.1.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/c64_asm/v0.1.0

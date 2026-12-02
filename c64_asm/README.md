@@ -181,7 +181,8 @@ other assemblers, and F12 (*Go to Definition*) on a label goes to it — a cheap
 1. **Write a `.s` file.** A file is ca65's when it uses ca65's own syntax: `.segment
    "CODE"`, `.proc main` … `.endproc`, `.import` / `.export` / `.importzp`, `.res`,
    `.setcpu`, `.macpack`, cheap local labels (`@loop:`) or unnamed labels (`:` with `bne
-   :-`). A `.s` file next to `.c` files is always ca65's (cc65 assembles it with the C) once
+   :-`); a cheap local label alone picks ca65 only in a `.s` file (in an `.asm` file
+   another assembler's syntax wins). A `.s` file next to `.c` files is always ca65's (cc65 assembles it with the C) once
    it has 6502 instructions; a `.s` file with GNU assembler directives (`.globl`,
    `.section`, `%eax` …) never is (a `.c` file created or deleted outside the editor is
    noticed within a few seconds). `c64_asm.assembler` = `ca65` forces it. Zero page
@@ -193,7 +194,9 @@ other assemblers, and F12 (*Go to Definition*) on a label goes to it — a cheap
    built, as for C):
    cc65's stock configuration for an assembly program, with its BASIC header (`10 SYS
    2061`), so the `.prg` autostarts and your `CODE` segment starts at `$080D`. The program
-   is called after `main.s` when there is one, else after the file you are in; the outputs
+   is called after `main.s` when there is one, else after the file you are in, and that
+   file is linked first: `SYS 2061` enters the start of its `CODE` (with `irq.s` and
+   `main.s`, the program starts at the first instruction of `main.s`'s `CODE`); the outputs
    go to `build/` as for C (`.prg`, `.dbg`, `.lbl`, `.map`, `build/obj/`). Put files that
    others `.include` in `.inc` files (every `.s` file is assembled). With a `-C` of your own
    in `c64_asm.ld65_args` that configuration is used instead (and no BASIC header is asked
@@ -233,8 +236,8 @@ steps, with the program **C64: New C Program** writes:
    names after `VIC.` / `SID.` / `CIA1.` / `CIA2.`, and a few snippets (`c64main`,
    `waitraster`, `border`, `poke`, `joyread`). The headers are read from your cc65 install
    (nothing of cc65 is copied into the plugin). When you save, cc65 checks the file
-   (`c64_asm.c_check_on_save`, from your user settings; with Untitled 3000 0.6.0 only in a
-   folder you trusted) and its errors and warnings become squiggles.
+   (`c64_asm.c_check_on_save`, from your user settings; only in a folder you trusted, which
+   needs Untitled 3000 0.6.0) and its errors and warnings become squiggles.
 
    ![A C file with the hover on VIC.bordercolor: the register's address $D020 (53280), the comment from cc65's header and the C64 memory map's entry](docs/images/c.png)
 4. **Build.** **Ctrl+Shift+B** compiles the folder's program into `build/main.prg` (see
@@ -272,7 +275,10 @@ instruction, C line and function:
    pane opens on the right; *View: Toggle Side-by-Side Preview* hides it again. The pane
    runs cc65 as you type, so with Untitled 3000 0.6.0 or later it compiles only in a
    folder you trusted: elsewhere it says so, and after *Project: Trust This Folder* it
-   compiles. Older editors have no trusted folders; there it compiles once you open it.
+   compiles. Older editors have no trusted folders, so there (as for the check on save)
+   nothing runs by itself: the pane compiles when you run *C64: Show 6502 Code*, click its
+   **Compile** button or pick another optimisation, and dims the code once you edit the
+   file. A hidden pane compiles when it is shown again, not on every save.
 2. **Read it.** For each C function: its name and total (`Σ 95-102 cycles · 62 bytes`);
    for each C line: its text and the sum of all its instructions (a line whose code comes
    in pieces, like a `for`, shows the same sum at each piece); for each instruction: its
@@ -359,7 +365,7 @@ The settings that name a program or its arguments — `c64_asm.acme`, `c64_asm.t
 `c64_asm.java`, `c64_asm.kickass_jar`, `c64_asm.vice`, `c64_asm.c1541`,
 `c64_asm.extra_args`, `c64_asm.vice_args`, `c64_asm.cl65`, `c64_asm.cc65_args` and
 `c64_asm.ld65_args` — and `c64_asm.c_check_on_save`, which runs cc65 by itself on every
-save, are read from your user settings (and the defaults) only. A project's `.untitled/project.json` comes with a cloned repository, so its
+save, and `c64_asm.monitor_port` (the port the debugger connects to) — are read from your user settings (and the defaults) only. A project's `.untitled/project.json` comes with a cloned repository, so its
 values for them are ignored (the status bar says so once). They are also marked
 `"scope": "machine"`, so Untitled 3000 0.6.0 and later hold them back from an untrusted
 folder's `project.json` as well. The other settings work per project as usual.
@@ -369,20 +375,33 @@ must be a folder inside the source's folder: an absolute path, a drive (`C:`), o
 symbolic link leading out of it is ignored (the status bar says so once) and the build goes
 to your own value or `build`. Only your user settings may name a folder elsewhere
 (`"c64_asm.output_dir": "/home/me/c64-builds"`). A `.prg`, `.vs`, `.lst` or `.d64` there
-that is a symbolic link is not written through: the build stops and names it.
+that is a symbolic link is not written through: the build stops and names it. ACME also
+writes a symbol list, `<name>.sym` next to the `.prg`: the plugin always names that file
+(`-l`, ACME's `--symbollist` / `--labeldump`), so a source's `!sl "../elsewhere"` / `!symbollist` writes nothing outside
+the build folder (ACME warns that the file is already chosen; the plugin hides that
+warning). 64tass has no directive that writes a file (its outputs come only from the command
+line the plugin builds), and KickAssembler's `.file` / `.disk` / `.plugin` need a trusted
+folder (below).
 
 Building code you did not write is running code you did not write: **KickAssembler** can
 load Java plugins named in the sources (`.plugin`), which run with your rights, and every
 assembler reads whatever files the source includes. With Untitled 3000 0.6.0 or later,
 KickAssembler builds only in a folder you trusted (*Project: Trust This Folder*); elsewhere
 the build stops with a message saying so. ACME and 64tass have no plugins and build
-anywhere. Older editors have no trusted folders, so there KickAssembler builds wherever you
-ask: build untrusted sources the way you would run untrusted programs. cc65, ca65 and ld65
+anywhere. Older editors have no trusted folders, so there KickAssembler does not build at
+all (nothing says the folder is safe); update the editor, or build with ACME or 64tass. cc65, ca65 and ld65
 have no plugins either; a C build (and the check on save) reads the files the sources
 include. The check on save runs without a command from you, so with Untitled 3000 0.6.0 or
-later it runs only in a trusted folder (like KickAssembler); on older editors it runs when
-your user setting has it on (the default). The same goes for the 6502 Code pane, which
-compiles as you type (on older editors only once you open it, by command).
+later it runs only in a trusted folder (like KickAssembler); older editors have no trust,
+so there it does not run (build with *C64: Build PRG* instead). The 6502 Code pane follows
+the same rule: in a trusted folder it compiles as you type; on an editor before 0.6.0 it
+compiles only when you ask (*C64: Show 6502 Code*, its **Compile** button, or another
+optimisation).
+
+The debugger asks the system for a free port and then starts VICE on it, so another local
+process could take the port in between and receive the debugger's connection. This is a
+local-only window of a moment on `127.0.0.1`; on a shared machine, do not debug while
+untrusted users run programs on it.
 
 ## What it does
 
@@ -521,14 +540,14 @@ start   inc BORDER
 | `c64_asm.vice` | `"x64sc"` | The emulator |
 | `c64_asm.vice_args` | `[]` | More VICE arguments. VICE runs at 100 % speed (the plugin passes `+warp +autostart-warp`); `["-warp"]` turns warp mode on, `["-autostart-warp"]` only for the load |
 | `c64_asm.restart_vice` | `true` | Close the VICE started before when running again |
-| `c64_asm.monitor_port` | `0` | The port of VICE's binary monitor while debugging (127.0.0.1); `0` picks a free port at each start, a port in use is reported (no attaching to another VICE) |
+| `c64_asm.monitor_port` | `0` | The port of VICE's binary monitor while debugging (127.0.0.1); `0` picks a free port at each start, a port in use is reported (no attaching to another VICE); user settings only |
 | `c64_asm.c1541` | `"c1541"` | VICE's disk tool (for `.d64` images) |
 | `c64_asm.cl65` | `"cl65"` | cc65's `cl65`; `cc65`, `ca65` and `ld65` are run from its folder (user settings only) |
 | `c64_asm.cc65_args` | `[]` | More cc65 arguments, e.g. `["-DDEBUG=1"]` (user settings only) |
 | `c64_asm.ld65_args` | `[]` | More ld65 arguments, e.g. `["-C", "/full/path/my.cfg"]` (user settings only; a pure ca65 program uses this configuration instead of `c64-asm.cfg`) |
 | `c64_asm.cc65_optimize` | `"-O"` | `-O`, `-Oi`, `-Or`, `-Os`, combined (`-Oirs`), or `none` (the most exact stepping); the 6502 Code pane starts with it and picks its own |
 | `c64_asm.c_files` | `"auto"` | Which C files get the keys, hover and completion: `auto`, `always`, `never` |
-| `c64_asm.c_check_on_save` | `true` | Run cc65 on a saved C file and show its messages (user settings only; with Untitled 3000 0.6.0 only in a trusted folder) |
+| `c64_asm.c_check_on_save` | `true` | Run cc65 on a saved C file and show its messages (user settings only; only in a trusted folder: Untitled 3000 0.6.0 or later) |
 | `c64_asm.colors` | `true` | Colour the code |
 | `c64_asm.show_cycles` | `true` | Cycles in the gutter |
 

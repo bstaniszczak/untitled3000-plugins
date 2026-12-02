@@ -144,7 +144,8 @@ def test_run_statement_at_the_caret(ctx: SqlContext) -> None:
         "select id, name from items order by id — more than 100 rows (" + texts[0].split("(")[-1]
     ]
     assert page.kinds()[-1] == "state"
-    assert ctx.fake_backend.methods() == ["plan", "execute", "schemas"]
+    methods = [m for m in ctx.fake_backend.methods() if m != "complete"]  # not the warm-up
+    assert methods == ["plan", "execute", "schemas"]
     assert not tab.running and tab.connected
     # the next page through the panel
     page.send({"kind": "page", "id": result["result"]["id"], "offset": 100})
@@ -321,22 +322,31 @@ def test_default_connection_setting(home: Path, dbfile: Path) -> None:
     ctx.discard()
 
 
-def test_project_connections_win_by_name(home: Path, dbfile: Path) -> None:
+def test_a_project_connection_never_replaces_a_user_one(home: Path, dbfile: Path) -> None:
+    """A project entry with a user connection's name (any case) is not used — it would
+    borrow the name the user's password, default and tabs go by — and says so on the
+    project's project.json in the Problems pane."""
     write_user(home, [{**LOCAL, "read_only": True}, {**LOCAL, "name": "user_only"}])
     root = dbfile.parent.parent
     project = project_settings_path(root)
     project.parent.mkdir()
+    entries = [LOCAL, {**LOCAL, "name": "USER_ONLY"}, {**LOCAL, "name": "own"}]
     project.write_text(
-        json.dumps({"settings": {"sql_client": {"connections": [LOCAL]}}}), encoding="utf-8"
+        json.dumps({"settings": {"sql_client": {"connections": entries}}}), encoding="utf-8"
     )
     ctx = SqlContext(SqlWindow(root))
     plugin.activate(ctx)
     ctx.run_all()
     conns = client(ctx).known_connections()
     assert [(c.name, c.source, c.read_only) for c in conns] == [
-        ("local", "project", False),
+        ("local", "user", True),
         ("user_only", "user", False),
+        ("own", "project", False),
     ]
+    shown = ctx.problems["sql_client.settings"].items[str(project)]
+    assert [d.severity for d in shown] == ["warning", "warning"]
+    assert "'local' is not used" in shown[0].message
+    assert "'USER_ONLY' is not used" in shown[1].message
     ctx.discard()
 
 
@@ -382,7 +392,11 @@ def test_add_connection_form_tests_and_saves(ctx: SqlContext, home: Path) -> Non
         {"name": "Prod DB", "dialect": "postgresql", "host": "db1", "port": 5432, "user": "app"}
     ]
     assert "s3cret" not in text
-    assert ctx.secrets.values == {"Prod:0020DB": "s3cret"}
+    # a project connection's password: under a key bound to the folder and the server
+    saved = client(ctx).find_connection("Prod DB")
+    assert saved is not None and saved.from_project
+    assert ctx.secrets.values == {saved.secret_key: "s3cret"}
+    assert saved.secret_key.startswith("project::")
     assert [c.name for c in client(ctx).known_connections()] == ["local", "Prod DB"]
 
 
@@ -418,7 +432,10 @@ def test_moving_a_connection_to_the_project_removes_it_from_the_user_settings(
     ctx.run_cmd("sql.edit_connection", None, name="pg")
     ctx.run_all()
     window.dialogs[-1].close(
-        {"connection": {"name": "pg", "dialect": "postgresql", "host": "h"}, "layer": "project"}
+        {
+            "connection": {"name": "pg", "dialect": "postgresql", "host": "h", "user": "u"},
+            "layer": "project",
+        }
     )
     ctx.run_all()
     assert [(s, k) for s, k, _v in ctx.settings.writes] == [
@@ -542,6 +559,22 @@ def test_completion_offers_the_columns_of_an_alias(ctx: SqlContext) -> None:
     assert [c.label for c in tables if c.kind == "class"] == ["items"]
     keywords = asyncio.run(fn(view, 0))
     assert {c.kind for c in keywords} == {"keyword"}
+
+
+def test_a_new_sql_tab_warms_the_backend_up_once(ctx: SqlContext) -> None:
+    # The backend starts lazily and its first answer is slower than the completion
+    # provider's timeout: a tab's first sight of a connection asks for a quiet completion.
+    sql_tab(ctx, "select 1")
+    ctx.run_all()
+    backend = ctx.fake_backend
+    assert backend.methods().count("complete") == 1
+    sql_tab(ctx, "select 2")
+    ctx.run_all()
+    assert backend.methods().count("complete") == 1  # same backend, same connection
+    asyncio.run(backend.stop())  # a restarted backend is cold again
+    sql_tab(ctx, "select 3")
+    ctx.run_all()
+    assert backend.methods().count("complete") == 2
 
 
 def test_no_completion_without_a_connection(ctx: SqlContext, home: Path) -> None:

@@ -80,10 +80,15 @@ def lang_of(path: Path | None, syntax: str) -> Lang | None:
 
 
 def find_compile_commands(source: Path, root: Path | None) -> Path | None:
-    """The nearest ``compile_commands.json``: in the file's folder and above it (up to the
-    project folder), each also in a ``build/`` subfolder."""
-    stop = root.resolve() if root is not None else None
+    """The nearest ``compile_commands.json``: in the file's folder and above it up to the
+    project folder, each also in a ``build/`` subfolder. Without a project folder (or for a
+    file outside it) only the file's own folder is searched — never up to the drive root."""
     d = source.resolve().parent
+    stop = d
+    if root is not None:
+        top = root.resolve()
+        if d == top or top in d.parents:
+            stop = top
     while True:
         for cand in (d / "compile_commands.json", d / "build" / "compile_commands.json"):
             if cand.is_file():
@@ -129,7 +134,7 @@ _F_NAMES = {
 }  # fmt: skip
 _F_VALUES = {
     "visibility", "cf-protection", "pack-struct", "align-functions", "align-loops",
-    "align-jumps", "align-labels", "template-depth", "constexpr-depth", "constexpr-steps",
+    "align-jumps", "align-labels",
     "fp-contract", "max-type-align", "wchar-type", "abi-version", "sanitize", "no-sanitize",
     "trivial-auto-var-init", "zero-call-used-regs", "stack-protector-guard",
 }  # fmt: skip
@@ -211,6 +216,7 @@ def safe_flags(args: list[str], directory: Path) -> list[str]:
     generation. Everything else — ``-o`` / ``-c`` / ``-S``, the source file, warnings,
     response files, plugins, ``-mllvm`` / ``-Xclang`` … with their argument — is dropped."""
     out: list[str] = []
+    directory = Path(os.path.abspath(directory))  # "." must not leave a relative "@x"
     i = 0
     while i < len(args):
         a = args[i]
@@ -228,10 +234,13 @@ def safe_flags(args: list[str], directory: Path) -> list[str]:
                     break
                 value = args[i]
                 i += 1
-            if not value or value.startswith("-"):
+            if not value or value.startswith(("-", "@")):
                 continue
             p = Path(value)
-            out += [path_flag, str(p if p.is_absolute() else directory / p)]
+            full = str(p if p.is_absolute() else directory / p)
+            if full.startswith("@"):
+                continue
+            out += [path_flag + full] if path_flag == "-I" else [path_flag, full]
             continue
         if a.startswith("--sysroot"):
             value = a[len("--sysroot=") :] if a.startswith("--sysroot=") else ""
@@ -240,7 +249,7 @@ def safe_flags(args: list[str], directory: Path) -> list[str]:
                     break
                 value = args[i]
                 i += 1
-            if value:
+            if value and not value.startswith("@"):
                 p = Path(value)
                 out.append("--sysroot=" + str(p if p.is_absolute() else directory / p))
             continue
@@ -248,13 +257,15 @@ def safe_flags(args: list[str], directory: Path) -> list[str]:
             (f for f in _VALUE_FLAGS if a == f or (f != "-target" and a.startswith(f))), None
         )
         if value_flag is not None:
+            value = a[len(value_flag) :] if a != value_flag else ""
             if a == value_flag:
                 if i >= len(args):
                     break
-                out += [a, args[i]]
+                value = args[i]
                 i += 1
-            else:
-                out.append(a)
+            if value.startswith(("@", "-")) or not value:
+                continue  # an "@file" would be a response file; "-x" is another flag
+            out.append("--target=" + value if value_flag == "-target" else value_flag + value)
             continue
         if a in _SAFE_EXACT or a.startswith(_SAFE_PREFIX):
             out.append(a)
@@ -274,7 +285,7 @@ def safe_flags(args: list[str], directory: Path) -> list[str]:
     return out
 
 
-MAX_DB = 256 * 1024 * 1024  # bytes: a larger compile_commands.json is not read
+MAX_DB = 16 * 1024 * 1024  # bytes: a larger compile_commands.json is not read
 _db_cache: tuple[tuple[str, int, int], object] | None = None  # the last database read
 
 
@@ -449,6 +460,13 @@ def plan(
         argv = [compiler, "-x", "c" if lang == "c" else "c++", *flags, *opts.extra]
         if folder:
             argv += ["-I", folder]
+        # GCC / clang expand "@file" anywhere in argv (relative to the source's folder): no
+        # argument may start with it, whatever its origin
+        if any(a.startswith("@") for a in argv[1:]):
+            return (
+                "refused: a compiler argument starts with @ (a response file); "
+                "check asm_view.cflags and the project's compile_commands.json"
+            )
         x86 = _x86(compiler, flags)
         argv += [opt, "-g", "-S", "-o", "-", "-fno-asynchronous-unwind-tables"]
         if opts.intel and x86:

@@ -107,12 +107,18 @@ def _unescape(name: str) -> str:
     return re.sub(r"\\(.)", r"\1", name)
 
 
+def dbg_names(name: str) -> list[str]:
+    """The file a ``.dbg line`` name may mean: cc65 writes the name it was given between
+    quotes, the backslashes of a Windows path as they are (``C:\\Users\\x\\main.c``); an escaped
+    form (``C:\\\\Users``) is read too. The raw name first, then the unescaped one."""
+    plain = _unescape(name)
+    return [name] if plain == name else [name, plain]
+
+
 def same_file(name: str, main_file: str) -> bool:
-    """Whether a ``.dbg line`` file name is the compiled file (cc65 writes the name it was
-    given; backslashes of a Windows path may come escaped)."""
-    a = os.path.normcase(os.path.normpath(_unescape(name)))
+    """Whether a ``.dbg line`` file name is the compiled file (see :func:`dbg_names`)."""
     b = os.path.normcase(os.path.normpath(main_file))
-    return a == b
+    return any(os.path.normcase(os.path.normpath(a)) == b for a in dbg_names(name))
 
 
 def parse_generated(text: str, main_file: str, *, max_rows: int = MAX_ROWS) -> Listing:
@@ -171,7 +177,9 @@ def parse_generated(text: str, main_file: str, *, max_rows: int = MAX_ROWS) -> L
             if func is None and m.group(1).upper() != "CODE":
                 add(Row("seg", m.group(1)))
             continue
-        if ln.label is not None and ln.constant is None and ln.directive is None:
+        labelled = ln.label is not None and ln.constant is None and ln.directive is None
+        if labelled:
+            assert ln.label is not None
             count(Row("label", ln.label[2].rstrip(":") + ":", line))
         elif ln.unnamed:
             count(Row("label", ":", line))
@@ -180,7 +188,7 @@ def parse_generated(text: str, main_file: str, *, max_rows: int = MAX_ROWS) -> L
             continue
         m = _LONG_BRANCH.match(src)
         if m:
-            if m.group(1):
+            if m.group(1) and not labelled:  # its label row is there already
                 count(Row("label", m.group(1) + ":", line))
             note = (
                 "ca65's long branch macro: a branch (2 bytes, 2 / 3 / 4 cycles), or a reversed "

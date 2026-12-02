@@ -59,6 +59,7 @@ def start(
     view = Marks(text, path)
     window._views.append(view)
     ctx = Ctx(window, settings, project)  # type: ignore[arg-type]
+    ctx.is_trusted = lambda path=None: True  # type: ignore[attr-defined]  # editor 0.6.0
     plugin.activate(ctx)
     c64 = plugin.PLUGIN
     assert c64 is not None
@@ -298,15 +299,17 @@ def test_a_project_cannot_turn_the_check_on(
     assert any("c64_asm.c_check_on_save from the project" in s for s in window.statuses)
 
 
-@pytest.mark.parametrize(("trusted", "runs"), [(None, True), (True, True), (False, False)])
+@pytest.mark.parametrize(("trusted", "runs"), [(None, False), (True, True), (False, False)])
 def test_the_check_on_save_needs_a_trusted_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, trusted: bool | None, runs: bool
 ) -> None:
     """Like KickAssembler: with ctx.is_trusted (editor 0.6.0) no check in an untrusted
-    folder; an older editor runs the check the user's setting turns on."""
+    folder, nor on an older editor (no trust to ask)."""
     ctx, _, view, _ = start(tmp_path)
     asked: list[Any] = []
-    if trusted is not None:
+    if trusted is None:
+        ctx.is_trusted = None  # type: ignore[assignment]  # an editor before 0.6.0
+    else:
         ctx.is_trusted = lambda path=None: asked.append(path) or trusted  # type: ignore[attr-defined]
     fake_suite(tmp_path, monkeypatch)
     ran = save_and_check(ctx, view, monkeypatch)

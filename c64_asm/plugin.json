@@ -1,7 +1,7 @@
 {
   "name": "c64_asm",
   "display_name": "C64 Studio",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "description": "6502 assembly and C (cc65) for the Commodore 64: colours, cycle counts in the gutter, hovers with opcodes, the C64's memory map and the cc65 library, completion; build with ACME, 64tass, KickAssembler, ca65 or cc65, run and debug in VICE (breakpoints, stepping by instructions or C lines, registers, memory, disassembly, C variables), the 6502 code of a C file with cycles per C line, a sprite editor, a charset editor, a PETSCII screen editor and .d64 disk images.",
   "author": "Piotr Stankiewicz",
   "entry": "main:activate",
@@ -257,7 +257,8 @@
       },
       "monitor_port": {
         "default": 0,
-        "description": "The port of VICE's binary monitor while debugging (127.0.0.1); 0: a free port picked at each start. A port already in use is reported instead of attaching to the program there"
+        "description": "The port of VICE's binary monitor while debugging (127.0.0.1); 0: a free port picked at each start. A port already in use is reported instead of attaching to the program there; read from the user settings only (a project's value is ignored)",
+        "scope": "machine"
       },
       "c1541": {
         "default": "c1541",

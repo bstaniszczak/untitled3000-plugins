@@ -265,9 +265,17 @@ def test_the_6502_code_pane(frame: Any, tmp_path: Path) -> None:
     assert funcs == ["bump", "main"] and "12" in last["lines"]
     src12 = next(r for r in last["rows"] if r[0] == "src" and r[2] == 12)
     assert src12[1] == "VIC.bordercolor = COLOR_BLUE;" and "cycles" in src12[3]
+    no_trust = plugin.trusted(path.resolve()) is None  # an editor before 0.6.0
     session.last = None
     view.SetText(C_MAIN.replace("    bump();\n    bump();\n", "    bump();\n    counter = 7;\n"))
-    assert pump(lambda: result() is not None, timeout=60)
+    if no_trust:
+        # nothing runs by itself without trusted folders: the edit asks for Compile
+        assert pump(lambda: result() is not None, timeout=60)
+        last = result()
+        assert last is not None and last["manual"] and last["rows"] == []
+        session.last = None
+        session.on_message({"kind": "compile"})  # the Compile button
+    assert pump(lambda: result() is not None and result()["rows"], timeout=60), result()
     last = result()
     assert last is not None and any(r[0] == "src" and r[2] == 14 for r in last["rows"])
     session.last = None

@@ -124,6 +124,7 @@ def test_a_tab_keeps_its_choice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
 
 def test_a_stale_compile_is_dropped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ctx, _, view, _, surface, session, calls = pane(tmp_path, monkeypatch)
+    session.visible = True  # on screen, not compiled yet
     session.text_changed(view)
     first = session.job
     session.text_changed(view)  # typed again before the first answer
@@ -219,6 +220,7 @@ def test_trust_changed_is_followed_on_an_editor_with_trust(tmp_path: Path) -> No
     from .test_plugin import Ctx
 
     old = Ctx(Window(tmp_path))
+    old.is_trusted = None  # type: ignore[assignment]  # an editor before 0.6.0
     plugin.activate(old)
     assert not [n for n, _ in old.events.handlers if n == "trust_changed"]  # type: ignore[attr-defined]
     new = Ctx(Window(tmp_path))
@@ -257,5 +259,81 @@ def test_trust_changed_compiles_only_the_panes_on_screen(
     ctx.drain()
     assert len(calls) == 2
     c64.code_view.on_trust_changed()
+    ctx.drain()
+    assert len(calls) == 3
+
+
+def test_a_hidden_pane_does_not_compile_on_save_or_typing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """shown() compiles, so a hidden pane waits for it rather than run cc65 on each save."""
+    ctx, _, view, _, _, session, calls = pane(tmp_path, monkeypatch)
+    session.saved(view)
+    session.text_changed(view)
+    ctx.drain()
+    assert calls == []
+    session.shown()
+    ctx.drain()
+    assert len(calls) == 1
+    session.saved(view)
+    ctx.drain()
+    assert len(calls) == 2
+    session.hidden()
+    session.saved(view)
+    ctx.drain()
+    assert len(calls) == 2
+
+
+def test_the_page_loading_does_not_compile_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """shown() and the page's ready message both came on open: one cc65, not two (the
+    second killed the first)."""
+    ctx, _, _, _, surface, session, calls = pane(tmp_path, monkeypatch)
+    session.shown()
+    first = session.job
+    surface.send({"kind": "ready"})  # the page loads while cc65 runs
+    assert session.job is first and first is not None and not first.cancelled
+    assert surface.posted[-1] == {"kind": "busy"}
+    ctx.drain()
+    assert len(calls) == 1 and len(results(surface)) == 1
+    surface.send({"kind": "ready"})  # loaded again (a reload): the last result again
+    ctx.drain()
+    assert len(calls) == 1 and results(surface)[-1] == results(surface)[0]
+    # a page that loads before anything was compiled compiles
+    ctx2, _, _, _, _, session2, calls2 = pane(tmp_path, monkeypatch)
+    session2.surface.send({"kind": "ready"})  # type: ignore[attr-defined]
+    ctx2.drain()
+    assert len(calls2) == 1
+
+
+def test_an_editor_without_trust_compiles_only_when_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Like the check on save (which does not run there), the pane does not run cc65 by
+    itself on an editor before 0.6.0: the command, the Compile button and another
+    optimisation compile; showing, typing and saving do not."""
+    ctx, window, view, c64, surface, session, calls = pane(tmp_path, monkeypatch)
+    ctx.is_trusted = None  # type: ignore[assignment]  # an editor before 0.6.0
+    session.shown()
+    ctx.drain()
+    assert calls == []
+    msg = results(surface)[-1]
+    assert msg["manual"] and "Compile" in msg["notice"] and msg["rows"] == []
+    surface.send({"kind": "ready"})
+    ctx.drain()
+    assert calls == []
+    surface.send({"kind": "compile"})  # the Compile button
+    ctx.drain()
+    assert len(calls) == 1 and results(surface)[-1]["rows"] and results(surface)[-1]["manual"]
+    session.text_changed(view)
+    session.saved(view)
+    ctx.drain()
+    assert len(calls) == 1 and surface.posted[-1]["kind"] == "stale"
+    surface.send({"kind": "options", "opt": "-Os"})  # another optimisation: asked
+    ctx.drain()
+    assert len(calls) == 2 and calls[-1]["opt"] == "-Os"
+    c64.code_view.sessions[view.id] = session
+    run(ctx, window, view, "show_c_code")  # the command asks too
     ctx.drain()
     assert len(calls) == 3

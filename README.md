@@ -13,15 +13,15 @@ with tags `<plugin>/vX.Y.Z`.
 
 | Plugin | Folder | What it does | Author | Latest |
 |---|---|---|---|---|
-| **Black Formatter** | [`black_format`](black_format/README.md) | Formats Python files with the project's black, by command or **on save**: the buffer, one undo step, only changed lines | [mstaniszczak](https://github.com/mstaniszczak) | `black_format/v0.2.0` |
-| **isort** | [`isort_format`](isort_format/README.md) | Sorts the imports of Python files with the project's isort, by command or **on save** (before black) | [mstaniszczak](https://github.com/mstaniszczak) | `isort_format/v0.2.0` |
+| **Black Formatter** | [`black_format`](black_format/README.md) | Formats Python files with the project's black, by command or **on save**: the buffer, one undo step, only changed lines | [mstaniszczak](https://github.com/mstaniszczak) | `black_format/v0.3.0` |
+| **isort** | [`isort_format`](isort_format/README.md) | Sorts the imports of Python files with the project's isort, by command or **on save** (before black) | [mstaniszczak](https://github.com/mstaniszczak) | `isort_format/v0.3.0` |
 | **Vim** | [`vim`](vim/README.md) | Vim emulation: modes, motions, operators, text objects, registers, visual block, search, Ex commands, marks, macros, the system clipboard, surround / commentary, `:make` / `:grep` quickfix; 0.5.0 needs editor 0.5.0 (on editor 0.3.0 / 0.4.0 use 0.3.0) | [pstankiewicz](https://github.com/pstankiewicz) | `vim/v0.5.1` |
-| **SQL Client** | [`sql_client`](sql_client/README.md) | PostgreSQL, MySQL / MariaDB and SQLite from `.sql` files and consoles: a Databases tree, completion of table and column names, results below the editor (paging, CSV), a connection toolbar, read-only connections, a confirmation before risky statements; 0.2.0 needs editor 0.5.0 (0.1.0: 0.4.0) | [mstaniszczak](https://github.com/mstaniszczak) | `sql_client/v0.2.0` |
-| **Django Map** | [`django_map`](django_map/README.md) | A map of a Django project: go to definition / hover for URL and template names, a URLs pane, model and migration diagrams (Mermaid), views using a template; reads the project with its own Python and Django (also WSL / Docker), never the database unless asked, static mode as a fallback; needs editor 0.4.0 | [mstaniszczak](https://github.com/mstaniszczak) | `django_map/v0.1.0` |
-| **OCP CAD Preview** | [`ocp_cad_preview`](ocp_cad_preview/README.md) | A live 3D preview for CadQuery and build123d scripts: objects, inspector, variables, console, log, selector hints for picked faces / edges, exact measurements, export; runs in the project's environment; 0.2.0 needs editor 0.5.0 (0.1.0: 0.4.0) | [mstaniszczak](https://github.com/mstaniszczak) | `ocp_cad_preview/v0.2.0` |
-| **Assembly View** | [`asm_view`](asm_view/README.md) | The assembly a C, C++, Rust or Go file compiles to, next to the source: the caret's line lights up its instructions and back; Intel / AT&T, optimisation level, the project's `compile_commands.json` flags (never its programs); needs editor 0.5.0 | [pstankiewicz](https://github.com/pstankiewicz) | `asm_view/v0.1.1` |
-| **C64 Studio** | [`c64_asm`](c64_asm/README.md) | 6502 assembly for the Commodore 64: colours, cycle counts, ACME / 64tass / KickAssembler builds, run and debug in VICE (breakpoints, registers, memory), a sprite editor, `.d64` disk images; needs editor 0.5.0 | [pstankiewicz](https://github.com/pstankiewicz) | `c64_asm/v0.1.0` |
-| **Code Peek** | [`code_peek`](code_peek/README.md) | A quick look at the definition of a class, struct, enum, union, trait or interface in Python, Go, Rust, C and C++ — a pane that follows the caret, hover and F12 — from a tree-sitter index of the project; needs editor 0.5.0 | [pstankiewicz](https://github.com/pstankiewicz) | `code_peek/v0.1.0` |
+| **SQL Client** | [`sql_client`](sql_client/README.md) | PostgreSQL, MySQL / MariaDB and SQLite from `.sql` files and consoles: a Databases tree, completion of table and column names, results below the editor (paging, CSV), a connection toolbar, read-only connections, a confirmation before risky statements, project connections only in trusted folders; the next release needs editor 0.6.0 (0.2.x: 0.5.0, 0.1.0: 0.4.0) | [mstaniszczak](https://github.com/mstaniszczak) | `sql_client/v0.3.0` |
+| **Django Map** | [`django_map`](django_map/README.md) | A map of a Django project: go to definition / hover for URL and template names, a URLs pane, model and migration diagrams (Mermaid), views using a template; reads the project with its own Python and Django (also WSL / Docker), never the database unless asked, static mode as a fallback; needs editor 0.4.0 | [mstaniszczak](https://github.com/mstaniszczak) | `django_map/v0.2.0` |
+| **OCP CAD Preview** | [`ocp_cad_preview`](ocp_cad_preview/README.md) | A live 3D preview for CadQuery and build123d scripts: objects, inspector, variables, console, log, selector hints for picked faces / edges, exact measurements, export; runs in the project's environment; 0.2.0 needs editor 0.5.0 (0.1.0: 0.4.0) | [mstaniszczak](https://github.com/mstaniszczak) | `ocp_cad_preview/v0.3.0` |
+| **Assembly View** | [`asm_view`](asm_view/README.md) | The assembly a C, C++, Rust or Go file compiles to, next to the source: the caret's line lights up its instructions and back; Intel / AT&T, optimisation level, the project's `compile_commands.json` flags (never its programs); needs editor 0.5.0 | [pstankiewicz](https://github.com/pstankiewicz) | `asm_view/v0.2.0` |
+| **C64 Studio** | [`c64_asm`](c64_asm/README.md) | 6502 assembly and C (cc65) for the Commodore 64: colours, cycle counts, ACME / 64tass / KickAssembler / cc65 builds, run and debug in VICE (breakpoints, registers, memory), a sprite editor, `.d64` disk images; needs editor 0.5.0 | [pstankiewicz](https://github.com/pstankiewicz) | `c64_asm/v0.2.1` |
+| **Code Peek** | [`code_peek`](code_peek/README.md) | A quick look at the definition of a class, struct, enum, union, trait or interface in Python, Go, Rust, C and C++ — a pane that follows the caret, hover and F12 — from a tree-sitter index of the project; needs editor 0.5.0 | [pstankiewicz](https://github.com/pstankiewicz) | `code_peek/v0.1.1` |
 
 The formatters run the **project's** tool as an external process (the project interpreter, its
 `.venv`, `PATH`, or `uvx`), so the project's tool version and configuration apply. They
@@ -53,9 +53,9 @@ The editor's **Plugins: Install from URL…** (`plugins.install_from_url`) accep
 repository URL plus the plugin's folder and tag:
 
 ```
-https://github.com/mstaniszczak/untitled3000-plugins path:black_format tag:black_format/v0.2.0
-https://github.com/mstaniszczak/untitled3000-plugins path:isort_format tag:isort_format/v0.2.0
-https://github.com/mstaniszczak/untitled3000-plugins path:sql_client tag:sql_client/v0.2.0
+https://github.com/mstaniszczak/untitled3000-plugins path:black_format tag:black_format/v0.3.0
+https://github.com/mstaniszczak/untitled3000-plugins path:isort_format tag:isort_format/v0.3.0
+https://github.com/mstaniszczak/untitled3000-plugins path:sql_client tag:sql_client/v0.3.0
 ```
 
 `<url>#black_format` is the short form. Without `tag:`, the newest tag with the folder's

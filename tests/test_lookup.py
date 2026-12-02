@@ -155,3 +155,54 @@ def test_project_python_forms(project: Path) -> None:
     assert project_python(project) is None
     write_project_json(project, "{broken")
     assert project_python(project) is None
+
+
+# -- an untrusted folder must not choose the program ---------------------------------------
+def test_untrusted_ignores_venv_and_project_interpreter(project: Path, tmp_path: Path) -> None:
+    make_exe(project / ".venv" / BIN / f"black{EXE}")
+    make_exe(project / "venv" / BIN / f"black{EXE}")
+    make_exe(project / "env" / BIN / f"black{EXE}")
+    make_exe(project / "env" / BIN / f"python{EXE}")
+    on_path = make_exe(tmp_path / "bin" / f"black{EXE}")
+    r = resolve_native(
+        "black", root=project, python="env", search_path=str(on_path.parent), trusted=False
+    )
+    assert (r.source, r.argv) == ("path", (str(on_path),))
+    r = resolve_native(
+        "black", root=project, python="env", search_path=str(on_path.parent), trusted=True
+    )
+    assert r.source == "project"
+
+
+def test_untrusted_falls_back_to_uvx(project: Path, tmp_path: Path) -> None:
+    make_exe(project / ".venv" / BIN / f"black{EXE}")
+    uvx = make_exe(tmp_path / "bin" / f"uvx{EXE}")
+    r = resolve_native("black", root=project, search_path=str(uvx.parent), trusted=False)
+    assert (r.source, r.argv) == ("uvx", (str(uvx), "black"))
+
+
+def test_untrusted_nothing_but_the_venv_is_not_found(project: Path, empty_path: str) -> None:
+    make_exe(project / ".venv" / BIN / f"black{EXE}")
+    with pytest.raises(ToolNotFound):
+        resolve_native("black", root=project, search_path=empty_path, trusted=False)
+
+
+def test_untrusted_relative_tool_path_is_not_resolved_in_the_project(
+    project: Path, empty_path: str
+) -> None:
+    make_exe(project / "tools" / f"fmt{EXE}")
+    with pytest.raises(ConfigError):
+        resolve_native(
+            "black", root=project, tool_path=("tools/fmt",), search_path=empty_path, trusted=False
+        )
+
+
+def test_find_program_never_looks_in_the_current_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from shared.formatkit.lookup import find_program
+
+    here = make_exe(tmp_path / "work" / f"black{EXE}")
+    monkeypatch.chdir(here.parent)
+    assert find_program("black", os.pathsep.join(["", ".", "work"])) is None
+    assert find_program("black", str(here.parent)) == str(here)
