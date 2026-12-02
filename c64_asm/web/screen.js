@@ -5,7 +5,7 @@
 // sends {kind: "insert", chars, colors, border, background} (Into code) and {kind: "load"}.
 import {
   CELLS, COLS, NAMES, PALETTE, ROWS, blankCharset, copyBlock, drawChar, floodFill, isByteList,
-  linePoints, pasteBlock, rectPoints, screenCode,
+  linePoints, pasteBlock, rectPoints, restoreScreen, screenCode,
 } from "./gfx_logic.js";
 
 const $ = (id) => document.getElementById(id);
@@ -17,15 +17,15 @@ const EDGE = 32; // border pixels around the 320 x 200 screen
 const MAX_UNDO = 100;
 canvas.height = 200 + 2 * EDGE;
 
-const saved = u3k.state || {};
-let chars = isByteList(saved.chars, CELLS) ? saved.chars : new Array(CELLS).fill(32);
-let colors = isByteList(saved.colors, CELLS, 15) ? saved.colors : new Array(CELLS).fill(14);
-let border = Number.isInteger(saved.border) ? saved.border & 15 : 14;
-let background = Number.isInteger(saved.background) ? saved.background & 15 : 6;
-let pen = Number.isInteger(saved.pen) ? saved.pen & 15 : 14;
-let code = Number.isInteger(saved.code) ? saved.code & 255 : 81; // a ball
-let source = ["upper", "lower", "edited"].includes(saved.source) ? saved.source : "upper";
-let label = typeof saved.label === "string" ? saved.label : "";
+const saved = restoreScreen(u3k.state);
+let chars = saved.chars;
+let colors = saved.colors;
+let border = saved.border;
+let background = saved.background;
+let pen = saved.pen;
+let code = saved.code;
+let source = saved.source;
+let label = saved.label;
 let tool = "draw";
 let reverse = false;
 let rom = null; // {upper, lower} or {error}

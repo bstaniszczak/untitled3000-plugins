@@ -98,8 +98,14 @@ def test_hand_written_acme_block_with_labels_and_comments() -> None:
     assert found.values[8:16] == [0x3C, 0x66, 102, 0x6E, 0x60, 0x62, 0x3C, 0]
     edits, count = gfx.charset_edits(found, [0xFF] * 2048)
     out = apply(text, edits)
-    assert count == 5 and out.startswith("*= $2000\nfont    !byte $ff")  # the label stays
-    assert out.endswith("\nafter\n        rts\n")
+    # the label, the comments and the comment lines stay; the numbers keep the first's format
+    assert count == 5
+    row = "!byte " + ",".join(["255"] * 8)
+    assert out == (
+        f"*= $2000\nfont    {row} ; first\n; a comment\n\n"
+        + "\n".join(f"        {row}  ; char {i}" for i in range(4))
+        + "\nafter\n        rts\n"
+    )
     # the caret on the label line: the data below
     assert charset_at(text, text.index("font") + 1, "acme") is not None
 
@@ -121,9 +127,67 @@ def test_ca65_byt_and_kickassembler_comments() -> None:
     text = "font:\n    .byt $01,$02,$03,$04,$05,$06,$07,$08 ; one\n"
     found = charset_at(text, len(text) - 3, "ca65")
     assert found is not None and found.values == [1, 2, 3, 4, 5, 6, 7, 8]
+    edits, _ = gfx.charset_edits(found, [0] * 2048)
+    assert apply(text, edits) == "font:\n    .byt $00,$00,$00,$00,$00,$00,$00,$00 ; one\n"
     kick = "font:\n    .byte $01,$02,$03,$04,$05,$06,$07,$08 // one\n"
     edits, _ = gfx.charset_edits(charset_at(kick, len(kick) - 3, "kickass"), [0] * 2048)  # type: ignore[arg-type]
-    assert "// $00" in apply(kick, edits) and ".byte $00" in apply(kick, edits)
+    assert apply(kick, edits) == "font:\n    .byte $00,$00,$00,$00,$00,$00,$00,$00 // one\n"
+
+
+def test_an_unmarked_dotted_file_keeps_its_directive() -> None:
+    """A 64tass data file with only .byte lines (no .cpu, no *=): the assembler is not
+    known, the dialect is guessed from the directives, and writing back keeps ``.byte``
+    even when the dialect said ACME (each block keeps the directive it was read with)."""
+    text = "font\n        .byte $3c,$66,$6e,$6e,$60,$62,$3c,$00\n        .byte 1,2,3,4,5,6,7,8\n"
+    assert gfx.guess_dialect(text) == "ca65"  # .byte, ; comments, name: labels (64tass too)
+    assert gfx.guess_dialect("x\n  .byte 1 // a\n") == "kickass"
+    assert gfx.guess_dialect("x\n  !by 1 ; a\n") == "acme"
+    assert gfx.guess_dialect("  lda #1\n") == "acme"
+    for dialect in ("acme", gfx.guess_dialect(text)):
+        found = charset_at(text, text.index("$66"), dialect)
+        assert found is not None
+        edits, _ = gfx.charset_edits(found, [0xAA] * 2048)
+        out = apply(text, edits)
+        assert "!byte" not in out and out.count(".byte $aa,$aa") == 2, dialect
+    # a new block in such a file: ".byte" with a colon label
+    assert gfx.new_charset(gfx.guess_dialect(text), [0] * 2048, "set").split("\n")[1:3] == [
+        "set:", "        .byte $00,$00,$00,$00,$00,$00,$00,$00  ; $00",
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("line", "written"),
+    [
+        ("!byte %00111100,%01100110", "!byte %10101010,%10101010"),
+        ("!BYTE $3C,$66", "!BYTE $AA,$AA"),
+        ("!8 60, 102", "!8 170, 170"),
+        ("!by\t$03,$0f", "!by\t$aa,$aa"),
+    ],
+)
+def test_the_number_format_is_kept(line: str, written: str) -> None:
+    rows = "\n".join(f"        {line}" for _ in range(4))  # 8 bytes
+    found = charset_at(rows, 10, "acme")
+    assert found is not None
+    edits, _ = gfx.charset_edits(found, [0xAA] * 2048)
+    assert apply(rows, edits) == "\n".join(f"        {written}" for _ in range(4))
+
+
+def test_the_values_a_line_are_kept() -> None:
+    """A charset of 16 bytes a line stays 16 a line (no notes added: it had none)."""
+    text = "\n".join("    .byte " + ",".join(["$00"] * 16) for _ in range(4)) + "\n"
+    found = charset_at(text, 5, "64tass")
+    assert found is not None and len(found.values) == 64
+    out = apply(text, gfx.charset_edits(found, [1] * 2048)[0])
+    assert out == "\n".join("    .byte " + ",".join(["$01"] * 16) for _ in range(4)) + "\n"
+    # C: decimal, 4 a line, the trailing comments stay
+    c = "unsigned char f[] = {\n  1, 2, 3, 4, // a\n  // between\n  5, 6, 7, 8 /* b */\n};\n"
+    found = charset_at(c, c.index("2,"), "c")
+    assert found is not None
+    out = apply(c, gfx.charset_edits(found, [9] * 2048)[0])
+    assert (
+        out
+        == "unsigned char f[] = {\n  9, 9, 9, 9, // a\n  // between\n  9, 9, 9, 9, /* b */\n};\n"
+    )
 
 
 def test_one_segment_screens() -> None:
@@ -143,7 +207,30 @@ def test_one_segment_screens() -> None:
     found = screen_at(only, 5, "64tass")
     assert found is not None and gfx.screen_of(found.values).colors == [14] * 1000
     edits, _ = gfx.screen_edits(found, SCREEN)
-    assert len(screen_at(apply(only, edits), 5, "64tass").values) == 2002  # type: ignore[union-attr]
+    grown = apply(only, edits)
+    assert len(screen_at(grown, 5, "64tass").values) == 2002  # type: ignore[union-attr]
+    assert grown.count("; colours") == 1 and grown.endswith("$02,$00  ; border, background")
+    # written again: the block keeps its lines, comment lines are not repeated
+    again = screen_at(grown, 5, "64tass")
+    assert again is not None
+    twice = apply(grown, gfx.screen_edits(again, SCREEN)[0])
+    assert twice == grown
+
+
+def test_screen_comments_stay() -> None:
+    rows = [f"    .byte {','.join(['$20'] * 40)}  ; row {r}" for r in range(25)]
+    rows.insert(10, "; the middle")
+    text = "scr:\n" + "\n".join(rows) + "\ncol:\n" + "\n".join(
+        "    .byte " + ",".join(["$0e"] * 40) for _ in range(25)
+    ) + "\n"  # fmt: skip
+    found = screen_at(text, 10, "64tass")
+    assert found is not None and len(found.segments) == 2
+    out = apply(text, gfx.screen_edits(found, SCREEN)[0])
+    assert "; row 0\n" in out and "; row 24\n" in out and "\n; the middle\n" in out
+    assert out.count("; row") == 25 and "\ncol:\n" in out
+    assert out.rstrip("\n").endswith("$02,$00  ; border, background")
+    again = screen_at(out, 10, "64tass")
+    assert again is not None and gfx.screen_of(again.values) == SCREEN
 
 
 def test_c_arrays() -> None:

@@ -178,3 +178,82 @@ def test_insert_command_offers_the_choices(tmp_path: Path, no_vice: None) -> Non
         "loop    lda ($fb),y\n        bne loop\n"
     )
     assert out.index("charset") < out.index("loop    lda")
+
+
+def test_an_unmarked_dotted_file_stays_dotted(tmp_path: Path, no_vice: None) -> None:
+    """A .asm data file for 64tass with only .byte lines (assembler auto, no .cpu, no *=):
+    the plugin cannot tell the assembler, Into code keeps ``.byte`` and its number format."""
+    text = "font\n" + "".join(
+        f"        .byte $3C,$66,$6E,$6E,$60,$62,$3C,${i:02X}\n" for i in range(2)
+    )
+    ctx, window, view = start(tmp_path, text)
+    c64 = plugin.PLUGIN
+    assert c64 is not None and c64.kind_of(view) is None
+    caret(view, text.index("$66"))
+    run(ctx, window, view, "edit_charset")
+    ctx.panes["charset"].send({"kind": "insert", "bytes": [0xAB] * 2048})
+    assert view.text() == "font\n" + "        .byte $AB,$AB,$AB,$AB,$AB,$AB,$AB,$AB\n" * 2
+    # a new screen in it: .byte too, with colon labels (64tass reads them)
+    caret(view, 0)
+    run(ctx, window, view, "edit_screen")
+    ctx.panes["screen"].send({"kind": "insert", "chars": [1] * 1000, "colors": [2] * 1000,
+                              "border": 0, "background": 11})  # fmt: skip
+    out = view.text()
+    assert "!byte" not in out and "\nscreen:\n        .byte $01" in out
+
+
+def test_of_two_identical_blocks_the_one_read_is_written(tmp_path: Path, no_vice: None) -> None:
+    block = gfx.new_charset("acme", [0] * gfx.CHARSET_BYTES, "a").split("\n", 2)[2]
+    text = "a\n" + block + "        rts\nb\n" + block + "        rts\n"
+    ctx, window, view = start(tmp_path, text)
+    second = text.index("\nb\n") + 10
+    caret(view, second)
+    run(ctx, window, view, "edit_charset")
+    view.replace(api.Region(0, 0), "; moved\n")  # both blocks move
+    ctx.panes["charset"].send({"kind": "insert", "bytes": [0xEE] * 2048})
+    out = view.text()
+    head, tail = out.split("\nb\n")
+    assert "$ee,$ee" not in head and "$ee,$ee" in tail and head.count("!byte $00,") == 256
+
+
+def test_rom_read_again_when_vice_changes_or_was_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A c64_asm.vice change while the ROM is being read starts the read over (the old
+    answer is dropped); a read that found nothing is tried again when a pane asks."""
+    vice = tmp_path / "vice"
+    (vice / "bin").mkdir(parents=True)
+    (vice / "C64").mkdir()
+    fake = bytes(range(256)) * 16
+    (vice / "C64" / "chargen").write_bytes(fake)
+    installed: set[str] = set()
+    asked: list[str] = []
+
+    def find(name: str) -> str | None:
+        asked.append(name)
+        return str(vice / "bin" / name) if name in installed else None
+
+    monkeypatch.setattr(plugin.asm, "find_program", find)
+    ctx, _, _ = start(tmp_path, vice="x64")
+    pane = ctx.panes["screen"]
+    pane.send({"kind": "ready"})  # a read of "x64" starts
+    ctx._settings.own["vice"] = "x64sc"
+    installed.add("x64sc")
+    ctx.events.emit(api.Event("settings_changed", keys=frozenset({"c64_asm.vice"})))
+    ctx.drain()  # the "x64" answer: dropped, "x64sc" is read
+    assert not [m for m in pane.posted if m["kind"] == "rom"]
+    ctx.drain()
+    roms = [m for m in pane.posted if m["kind"] == "rom"]
+    assert asked == ["x64", "x64sc"] and roms[-1]["upper"] == list(fake[:2048])
+    assert all("error" not in m for m in roms)
+    # VICE missing, then installed: the next ask reads again
+    ctx._settings.own["vice"] = "x128"
+    ctx.events.emit(api.Event("settings_changed", keys=frozenset({"c64_asm.vice"})))
+    ctx.drain()
+    assert "not found" in pane.posted[-1]["error"]
+    installed.add("x128")
+    pane.send({"kind": "ready"})
+    ctx.drain()
+    assert pane.posted[-1]["kind"] == "rom" and pane.posted[-1]["lower"] == list(fake[2048:])
+    pane.send({"kind": "ready"})  # found: not read again
+    assert asked == ["x64", "x64sc", "x128", "x128"]

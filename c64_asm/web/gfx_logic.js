@@ -219,3 +219,48 @@ export function drawChar(g, set, code, px, py, scale, fg, multi = false, colors 
     }
   }
 }
+
+// -- the pages' saved state (u3k.state): checked like a message, field by field ----------------
+const MAX_LABEL = 200;
+
+function intIn(v, low, high, fallback) {
+  return Number.isInteger(v) && v >= low && v <= high ? v : fallback;
+}
+
+function labelOf(v) {
+  return typeof v === "string" ? v.slice(0, MAX_LABEL) : "";
+}
+
+function asObject(v) {
+  return v !== null && typeof v === "object" && !Array.isArray(v) ? v : {};
+}
+
+// The charset editor's state from `saved` (anything): a bad field gets its default.
+export function restoreCharset(saved) {
+  const s = asObject(saved);
+  const c = asObject(s.colors);
+  return {
+    set: isByteList(s.set, CHARSET_BYTES) ? s.set.slice() : blankCharset(),
+    cur: intIn(s.cur, 0, 255, 1),
+    multi: s.multi === true,
+    colors: { bg: intIn(c.bg, 0, 15, 6), fg: intIn(c.fg, 0, 15, 14), mc1: intIn(c.mc1, 0, 15, 2),
+              mc2: intIn(c.mc2, 0, 15, 7) },
+    count: intIn(s.count, 1, 256, 256),
+    label: labelOf(s.label),
+  };
+}
+
+// The screen editor's state from `saved` (anything): a bad field gets its default.
+export function restoreScreen(saved) {
+  const s = asObject(saved);
+  return {
+    chars: isByteList(s.chars, CELLS) ? s.chars.slice() : new Array(CELLS).fill(32),
+    colors: isByteList(s.colors, CELLS, 15) ? s.colors.slice() : new Array(CELLS).fill(14),
+    border: intIn(s.border, 0, 15, 14),
+    background: intIn(s.background, 0, 15, 6),
+    pen: intIn(s.pen, 0, 15, 14),
+    code: intIn(s.code, 0, 255, 81), // a ball
+    source: ["upper", "lower", "edited"].includes(s.source) ? s.source : "upper",
+    label: labelOf(s.label),
+  };
+}

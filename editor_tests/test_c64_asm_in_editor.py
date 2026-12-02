@@ -415,3 +415,38 @@ def test_charset_and_screen_editors(frame: Any, tmp_path: Path) -> None:
     assert "\nscreen\n        !byte $08,$05,$0c,$0c,$0f,$20" in text
     assert "\nscreen_colors\n        !byte $01,$01" in text
     assert "        !byte $00,$00  ; border, background\nstart   inc $d020\n" in text
+
+
+DOTTED_SRC = """\
+font
+        .byte $3C,$66,$6E,$6E,$60,$62,$3C,$00  ; A
+        ; the next one
+        .byte $18,$3C,$66,$7E,$66,$66,$66,$00  ; B
+"""
+
+
+def test_an_unmarked_dotted_file_keeps_its_directive(frame: Any, tmp_path: Path) -> None:
+    """A 64tass data file with only .byte lines (no .cpu, no *=, the assembler setting on
+    auto): Into code keeps .byte, the upper case hex, the comments and the comment line."""
+    path = tmp_path / "font.asm"
+    path.write_text(DOTTED_SRC, encoding="utf-8", newline="\n")
+    frame.open_file(path)
+    assert pump(lambda: frame.find_view(path.resolve()) is not None, timeout=TIMEOUT)
+    view = frame.find_view(path.resolve())
+    frame.focus_view(view)
+    assert pump(lambda: frame.context_keys().get("c64_asm.file") is True, timeout=TIMEOUT)
+    plugin = sys.modules["u3k_plugins.c64_asm.main"].PLUGIN
+    gfx = plugin.graphics
+    posted: list[Any] = []
+    real = gfx.charset_pane.post
+    gfx.charset_pane.post = lambda msg: (posted.append(msg), real(msg))
+    view.GotoPos(DOTTED_SRC.index("$18"))
+    assert frame.run_command("c64_asm.edit_charset")
+    sent = next(m for m in posted if m.get("kind") == "charset")
+    assert sent["count"] == 2
+    edited = list(sent["bytes"])
+    edited[8:16] = [0xFF] * 8
+    gfx.from_charset_pane({"kind": "insert", "bytes": edited})
+    assert view.GetText() == DOTTED_SRC.replace(
+        "$18,$3C,$66,$7E,$66,$66,$66,$00", ",".join(["$FF"] * 8)
+    )

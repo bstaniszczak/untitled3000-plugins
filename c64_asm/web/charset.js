@@ -5,7 +5,7 @@
 // {kind: "current", bytes} for the screen editor.
 import {
   NAMES, PALETTE, blankCharset, charOf, drawChar, flipH, flipV, getPixel, invert, isByteList,
-  putChar, rotate, setPixel, shift,
+  putChar, restoreCharset, rotate, setPixel, shift,
 } from "./gfx_logic.js";
 
 const $ = (id) => document.getElementById(id);
@@ -15,13 +15,13 @@ const g = grid.getContext("2d");
 const s = setCanvas.getContext("2d");
 const MAX_UNDO = 100;
 
-const saved = u3k.state || {};
-let set = isByteList(saved.set, 2048) ? saved.set : blankCharset();
-let cur = Number.isInteger(saved.cur) && saved.cur >= 0 && saved.cur < 256 ? saved.cur : 1;
-let multi = !!saved.multi;
-let colors = saved.colors || { bg: 6, fg: 14, mc1: 2, mc2: 7 };
-let count = Number.isInteger(saved.count) ? saved.count : 256; // characters in the code
-let label = typeof saved.label === "string" ? saved.label : "";
+const saved = restoreCharset(u3k.state);
+let set = saved.set;
+let cur = saved.cur;
+let multi = saved.multi;
+let colors = saved.colors;
+let count = saved.count; // characters in the code
+let label = saved.label;
 let pen = 3; // multicolor: 1 = 01 ($d022), 2 = 10 ($d023), 3 = 11 (colour RAM)
 let clip = null;
 let rom = null; // {upper, lower} or {error}

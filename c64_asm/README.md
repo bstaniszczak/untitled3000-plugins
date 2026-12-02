@@ -132,10 +132,17 @@ greeting printed with the KERNAL and raster bars in the border).
    **Invert**, flip, rotate (hires), roll by a pixel, **Copy** / **Paste** a character,
    **Undo** (Ctrl+Z). **Start from** replaces the whole set with the ROM's upper or lower
    case set (when VICE and its `C64/chargen` ROM are installed; otherwise only **Blank**)
-   or a blank one. **Into code** writes the set back into the lines it came from, one
-   line per character with its number, as one undo step (`!byte` for ACME, `.byte` for
-   64tass / KickAssembler / ca65, `0x..` in C); as many characters as were there (a C
-   array's declared size wins). **From caret** reads the set at the caret again.
+   or a blank one. **Into code** writes the set back into the lines it came from as one
+   undo step, as many characters as were there (a C array's declared size wins), and it
+   looks like the original: the directive the block was read with (`!byte`, `!8`,
+   `.byte`, `.byt` ...), the number format of its first value (`$3c`, `$3C`, `%00111100`,
+   `60`, `0x3c`), the values on each line, each line's indent and trailing comment, and
+   the comment-only and blank lines between the data lines stay where they were. A file
+   whose assembler is not known (no setting, no marker such as `*=` or `.cpu`) keeps its
+   directive too. A new set is written one line per character with its number (`!byte`
+   for ACME, `.byte` for 64tass / KickAssembler / ca65, `0x..` in C). In a C array, a
+   comment in front of a line's values or across lines is not kept (the number format and
+   the values a line are). **From caret** reads the set at the caret again.
 7. **Draw a screen.** Put the caret in a screen block (1000 screen codes, then 1000
    colours and the border and background colour; the insert command writes `screen` and
    `screen_colors` this way) and run **C64: Edit Screen at Caret**. The **C64 Screen**
@@ -152,10 +159,13 @@ greeting printed with the KERNAL and raster bars in the border).
    (drag), then **Copy** (Ctrl+C) and **Paste** (Ctrl+V, then click where the block
    goes). **Border** and **Background** set the frame's colours, **Undo** (Ctrl+Z) takes
    back a step, **Clear** fills the screen with spaces. **Into code** writes the screen
-   back as one undo step: 25 lines of 40 screen codes, 25 lines of colours and a line with
-   the border and background colour (a block of 2000 bytes stays 2000; a C array of
-   exactly 1000 gets the screen codes only, and the status bar says so). Without a screen
-   at the caret, **Into code** writes a new block above the caret's line.
+   back as one undo step, keeping the block's layout and comments like the charset editor:
+   the screen codes, the colours and the border and background colour (a block of 2000
+   bytes stays 2000). A block of only the 1000 screen codes grows: in assembly a
+   `; colours` line, 25 lines of colours and a line with the border and background colour
+   are added after it; a C array of exactly 1000 gets the screen codes only, and the
+   status bar says so. Without a screen at the caret, **Into code** writes a new block
+   above the caret's line.
 8. **Make a disk image.** **C64: Build Disk Image (.d64)** (command palette) builds the
    program and writes `build/main.d64` with it on (VICE's `c1541`); the status bar gives
    the line to load it, `LOAD"main",8,1`. Attach the image in VICE (or start
@@ -431,18 +441,22 @@ compiles as you type (on older editors only once you open it, by command).
   copy / paste, undo; start from the ROM's upper / lower case set or a blank one. Reads
   the run of byte lines at the caret (label lines and comments may sit between them;
   literal values only: `$3c`, `%00111100`, `0x3c`, `60`) or the C array there, and
-  writes it back into the same place. The ROM set is read from your VICE install, next to
+  writes it back into the same place in the block's own directive, number format and
+  values a line, with its comments. The ROM set is read from your VICE install, next to
   the emulator `c64_asm.vice` names (user settings only, found on PATH):
   `share/vice/C64/chargen-901225-01.bin` (Homebrew, Linux, the macOS app), `C64/chargen`
   (the Windows zip) and the like. It is never copied into the plugin; without it the
-  editors offer a blank set (some Linux packages leave the ROMs out).
+  editors offer a blank set (some Linux packages leave the ROMs out). It is looked for
+  again when `c64_asm.vice` changes and each time an editor opens while none was found,
+  so installing VICE needs no restart.
 - **PETSCII screen editor** (**C64: Edit Screen at Caret**, pane **C64 Screen**): 40 × 25
   screen codes with a colour each, border and background, drawn with the ROM's set or the
   charset editor's; draw, colour, text, line, rectangle, fill, select / copy / paste,
   undo. A screen block is 1000 screen codes, then 1000 colours, then the border and
   background colour (2002 bytes): one run of byte lines, two runs with a label between
   (`screen` and `screen_colors`), or two C arrays declared one after the other; 1000 or
-  2000 bytes are read too.
+  2000 bytes are read too (an assembly block of 1000 gets the colours, border and
+  background added when written back).
 - **C64: Insert New Charset / Screen**: a blank set, the ROM's upper or lower case set,
   or a blank screen above the caret's line, labelled (`charset`, `screen`; a free name
   when taken) in the file's syntax or as C arrays, then opened in its editor.

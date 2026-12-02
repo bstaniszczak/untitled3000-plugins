@@ -7,8 +7,12 @@
   may be ``screen`` + 1000 screen codes and ``colors`` + 1000 colours. Only literal values
   (``$3c``, ``%00111100``, ``0x3c``, ``60``) are read; a line with anything else ends the run.
 * **Writing it back** (:func:`charset_edits`, :func:`screen_edits`): replacements of each
-  segment's text in the file's dialect (label lines between segments and the label on a
-  segment's first line stay), and new blocks (:func:`new_charset`, :func:`new_screen`).
+  segment's text in the segment's own :class:`Layout` (the directive it was read with, the
+  number format of its first value, the values on each line, each line's indent and
+  trailing comment, the comment-only lines between data lines; label lines between
+  segments and the label on a segment's first line stay), and new blocks
+  (:func:`new_charset`, :func:`new_screen`) in the file's dialect (:func:`guess_dialect`
+  when the assembler is not known).
 * **The ROM character set** (:func:`find_chargen`): read from the user's VICE install, next
   to the resolved emulator (VICE ships ``C64/chargen-901225-01.bin`` or ``C64/chargen``);
   never copied into the plugin.
@@ -25,7 +29,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import opcodes as op
@@ -53,16 +57,44 @@ _IDENT = re.compile(r"[A-Za-z_]\w*")
 
 
 @dataclass(frozen=True)
+class Layout:
+    """How a block was written, so that writing it back looks like the original: the
+    directive as written (``!byte``, ``.BYTE``, ``!8``; "" for C), the number format of its
+    first value, the separator, the values on each data line, each data line's indent and
+    trailing comment, and the blank / comment-only lines between data lines."""
+
+    directive: str = ""
+    after: str = " "  # between the directive and the first value
+    radix: str = "$"  # "$", "%", "0x", "0X", "0b", "0B" or "" (decimal)
+    upper: bool = False  # hex digits in upper case
+    width: int = 2  # digits, zero-padded
+    sep: str = ","
+    counts: tuple[int, ...] = ()  # values on each data line
+    indents: tuple[str, ...] = ()  # the text before each data line's directive / values
+    tails: tuple[str, ...] = ()  # the text after each data line's values (its comment)
+    between: tuple[tuple[str, ...], ...] = ()  # lines after data line i, before line i + 1
+    comment: str = ""  # the comment mark used in the block, "" if none
+
+
+def fresh_layout(dialect: str) -> Layout:
+    """The layout of a new block: lower case hex, ``$`` (``0x`` in C)."""
+    if dialect == "c":
+        return Layout(radix="0x", sep=", ")
+    return Layout(directive=directive(dialect))
+
+
+@dataclass(frozen=True)
 class Segment:
     """Data lines between labels (or one C array): ``start`` / ``end`` are the offsets of
     the text that is replaced when writing back (from the first line's directive to the end
-    of the last data line; for C the inside of the braces)."""
+    of the last data line, its comment included; for C the inside of the braces)."""
 
     start: int
     end: int
     values: tuple[int, ...]
     indent: str = "        "
     declared: int | None = None  # C: the array's size in its declaration ([] or none: None)
+    layout: Layout | None = None  # None: a new block's layout
 
 
 @dataclass(frozen=True)
@@ -120,6 +152,36 @@ def _is_digits(s: str, base: int) -> bool:
     return bool(s) and all(ch in _DIGITS[base] for ch in s)
 
 
+def number_style(tokens: list[str], *, c: bool = False) -> tuple[str, bool, int]:
+    """The format of the first of ``tokens`` (the values of a block's first line):
+    ``(radix, upper case hex, width)``. A C octal or suffixed value gives ``0x``."""
+    first = tokens[0].strip() if tokens else ""
+    radix, digits = ("0x", "") if c else ("$", "")
+    for prefix in ("$", "%", "0x", "0X", "0b", "0B"):
+        if first.startswith(prefix) and not (c and prefix in ("$", "%")):
+            radix, digits = prefix, first[len(prefix) :]
+            break
+    else:
+        if _is_digits(first, 10) and not (c and len(first) > 1 and first[0] == "0"):
+            return "", False, 0
+    if radix[-1:] in "xX$":
+        letters = "".join(ch for t in tokens for ch in t.strip()[len(radix) :] if ch.isalpha())
+        upper = bool(letters) and letters.isupper()
+        width = len(digits) if _is_digits(digits, 16) else 2
+    else:
+        upper, width = False, len(digits) if _is_digits(digits, 2) else 8
+    return radix, upper, max(1, min(width, 8))
+
+
+def _format(v: int, lay: Layout) -> str:
+    if lay.radix == "":
+        return str(v)
+    if lay.radix in ("%", "0b", "0B"):
+        return f"{lay.radix}{v:0{lay.width}b}"
+    digits = f"{v:0{lay.width}x}"
+    return lay.radix + (digits.upper() if lay.upper else digits)
+
+
 # -- assembly --------------------------------------------------------------------------------
 def _code_of(line: str, dialect: str) -> str:
     """The line without its comment (``;``, and ``//`` for KickAssembler)."""
@@ -172,6 +234,35 @@ class _Open:
     end: int
     values: list[int]
     indent: str  # "" until a line without a label gives one
+    first: str  # the first data line (its directive and number format)
+    counts: list[int] = field(default_factory=list)
+    indents: list[str] = field(default_factory=list)
+    tails: list[str] = field(default_factory=list)
+    between: list[tuple[str, ...]] = field(default_factory=list)
+    pending: list[str] = field(default_factory=list)  # lines since the last data line
+    mark: str = ""
+
+
+def _mark_of(text: str) -> str:
+    """The comment mark that starts a comment in ``text`` (the part after the code)."""
+    semi, slash = text.find(";"), text.find("//")
+    if slash >= 0 and (semi < 0 or slash < semi):
+        return "//"
+    return ";" if semi >= 0 else ""
+
+
+def _asm_layout(cur: _Open, dialect: str) -> Layout:
+    code = _code_of(cur.first, dialect)
+    m = _DIRECTIVE.search(code)
+    if m is None:  # cannot happen: the line was read as data
+        return fresh_layout(dialect)
+    rest = code[m.end() :]
+    after = rest[: len(rest) - len(rest.lstrip())] or " "
+    tokens = rest.split(",")
+    radix, upper, width = number_style(tokens)
+    sep = ", " if any(t.startswith(" ") for t in tokens[1:]) else ","
+    return Layout(m.group(0), after, radix, upper, width, sep, tuple(cur.counts),
+                  tuple(cur.indents), tuple(cur.tails), tuple(cur.between), cur.mark)  # fmt: skip
 
 
 def find_asm(
@@ -217,25 +308,40 @@ def find_asm(
         nonlocal cur
         if cur is not None:
             indent = cur.indent or "        "
-            segments.append(Segment(base + cur.start, base + cur.end, tuple(cur.values), indent))
+            layout = _asm_layout(cur, dialect)
+            segments.append(
+                Segment(base + cur.start, base + cur.end, tuple(cur.values), indent, None, layout)
+            )
             cur = None
 
     for i, (off, line) in enumerate(lines):
         kind, col, values = _classify(line, dialect)
         if kind in ("label", "labeled"):
             close()
+        if kind == "blank" and cur is not None:
+            cur.pending.append(line)
+            cur.mark = cur.mark or _mark_of(line)
         if kind in ("data", "labeled"):
             total += len(values)
             if total > MAX_VALUES:
                 return None
             plain = kind == "data"
+            code = _code_of(line, dialect).rstrip()
+            tail = line[len(code) :]
             if cur is None:
-                cur = _Open(off + col, off + len(line), list(values), line[:col] if plain else "")
+                cur = _Open(off + col, off + len(line), list(values),
+                            line[:col] if plain else "", line[col:])  # fmt: skip
             else:
                 cur.end = off + len(line)
                 cur.values.extend(values)
                 if plain and not cur.indent:
                     cur.indent = line[:col]
+                cur.between.append(tuple(cur.pending))
+                cur.pending = []
+            cur.counts.append(len(values))
+            cur.indents.append(line[:col] if plain else "")
+            cur.tails.append(tail)
+            cur.mark = cur.mark or _mark_of(tail)
         if i == len(above):
             caret_segment = len(segments)
     close()
@@ -330,7 +436,63 @@ def _c_array(text: str, brace: int) -> tuple[Segment, int] | None:
     values = _c_values(text[brace + 1 : close])
     if values is None:
         return None
-    return Segment(brace + 1, close, values, "    ", header[1]), header[0]
+    layout = _c_layout(text[brace + 1 : close])
+    return Segment(brace + 1, close, values, "    ", header[1], layout), header[0]
+
+
+def _c_tail(line: str) -> int:
+    """Where the comment that ends ``line`` starts (with the blanks before it), or
+    ``len(line)`` when the line does not end in a comment."""
+    slash = line.find("//")
+    if slash < 0:
+        end = line.rstrip()
+        if not end.endswith("*/"):
+            return len(line)
+        slash = end.rfind("/*", 0, len(end) - 2)
+        if slash < 0 or "*/" in end[slash + 2 : -2]:
+            return len(line)
+    return len(line[:slash].rstrip())
+
+
+def _c_layout(body: str) -> Layout:
+    """The layout of a C initializer: the number format, the values on each line, each
+    line's indent and trailing comment, comment-only lines between them. A comment in front
+    of a line's values or across lines is not kept (the format and the counts still are)."""
+    counts: list[int] = []
+    indents: list[str] = []
+    tails: list[str] = []
+    between: list[tuple[str, ...]] = []
+    pending: list[str] = []
+    tokens: list[str] = []
+    keep = True
+    for raw in body.split("\n"):
+        line = raw.rstrip("\r")
+        code = _strip_c_comments(line)
+        if code is None:
+            keep = False
+            break
+        parts = [p for p in (q.strip() for q in code.split(",")) if p]
+        if not parts:
+            if line.strip() and counts:
+                pending.append(line)
+            continue
+        cut = _c_tail(line)
+        before = line[:cut]
+        if "/*" in before or "//" in before:
+            keep = False
+        if counts:
+            between.append(tuple(pending))
+            pending = []
+        tokens = tokens or parts
+        counts.append(len(parts))
+        indents.append(line[: len(line) - len(line.lstrip())])
+        tails.append(line[cut:])
+    radix, upper, width = number_style(tokens, c=True)
+    sep = ", " if ", " in body or not counts else ","
+    if not keep:
+        return Layout("", " ", radix, upper, width, sep, tuple(counts))
+    return Layout("", " ", radix, upper, width, sep, tuple(counts), tuple(indents),
+                  tuple(tails), tuple(between), "")  # fmt: skip
 
 
 def find_c(text: str, pos: int, base: int = 0) -> tuple[list[Segment], int] | None:
@@ -371,7 +533,8 @@ def find_c(text: str, pos: int, base: int = 0) -> tuple[list[Segment], int] | No
             if following is not None and following[1] == semi + 1:
                 arrays.append(following[0])
     shifted = [
-        Segment(s.start + base, s.end + base, s.values, s.indent, s.declared) for s in arrays
+        Segment(s.start + base, s.end + base, s.values, s.indent, s.declared, s.layout)
+        for s in arrays
     ]
     return shifted, caret_index
 
@@ -431,6 +594,20 @@ def directive(dialect: str) -> str:
     return "!byte" if dialect == "acme" else ".byte"
 
 
+def guess_dialect(text: str) -> str:
+    """The dialect to write in when the assembler is not known (no setting, no marker in
+    the file): ``!byte`` lines around give ACME; ``.byte`` lines give KickAssembler when the
+    text has ``//`` comments and no ``;``, else ca65's way (``.byte``, ``;`` comments,
+    ``name:`` labels), which 64tass reads too. No data directive at all: ACME, the
+    plugin's default."""
+    m = _DIRECTIVE.search(text)
+    if m is None or m.group(0).startswith("!"):
+        return "acme"
+    if "//" in text and ";" not in text:
+        return "kickass"
+    return "ca65"
+
+
 def comment(dialect: str) -> str:
     return "//" if dialect in ("kickass", "c") else ";"
 
@@ -439,54 +616,86 @@ def _hex(v: int, dialect: str) -> str:
     return f"0x{v:02x}" if dialect == "c" else f"${v:02x}"
 
 
-def _rows(values: list[int], per_line: int, dialect: str, indent: str,
-          notes: list[str] | None = None) -> list[str]:  # fmt: skip
-    """``values`` as lines of ``per_line`` (a C row ends with ``,``), each with a note."""
+# what a block is written from: data (values, values a line, a note for each line) or a
+# comment line
+Row = tuple[list[int], int, list[str]] | str
+
+
+def _lines(rows: list[Row], dialect: str, indent: str, lay: Layout) -> list[str]:
+    """The lines of ``rows`` in the layout ``lay``: data line *i* has the original line
+    *i*'s count of values, indent and comment (a line past the original ones: the row's
+    values a line, ``indent`` and its note), and the original's comment lines between data
+    lines stay between the same data lines."""
+    c = dialect == "c"
+    mark = lay.comment or comment(dialect)
     out: list[str] = []
-    for i in range(0, len(values), per_line):
-        chunk = values[i : i + per_line]
-        if dialect == "c":
-            line = f"{indent}" + ", ".join(_hex(v, dialect) for v in chunk) + ","
-        else:
-            line = f"{indent}{directive(dialect)} " + ",".join(_hex(v, dialect) for v in chunk)
-        note = notes[i // per_line] if notes is not None else ""
-        if note:
-            line += f"  {comment(dialect)} {note}" if dialect != "c" else f"  /* {note} */"
-        out.append(line)
+    i = 0  # data line
+    for row in rows:
+        if isinstance(row, str):
+            if i < len(lay.counts):
+                continue  # inside the original lines: their own comment lines stay
+            out.append(f"{indent}/* {row} */" if c else f"{indent}{mark} {row}")
+            continue
+        values, per, notes = row
+        k = 0
+        local = 0
+        while k < len(values):
+            n = max(1, lay.counts[i] if i < len(lay.counts) else per)
+            chunk = values[k : k + n]
+            k += n
+            if 0 < i <= len(lay.between):
+                out.extend(lay.between[i - 1])
+            text = lay.sep.join(_format(v, lay) for v in chunk)
+            line_indent = lay.indents[i] if i < len(lay.indents) else indent
+            if c:
+                line = f"{line_indent or indent}{text},"
+            else:
+                line = f"{line_indent}{lay.directive or directive(dialect)}{lay.after}{text}"
+            if i < len(lay.tails):
+                line += lay.tails[i]
+            elif local < len(notes) and notes[local]:
+                line += f"  /* {notes[local]} */" if c else f"  {mark} {notes[local]}"
+            out.append(line)
+            i += 1
+            local += 1
     return out
 
 
-def _segment_text(seg: Segment, lines: list[str], dialect: str, eol: str) -> str:
+def _segment_text(seg: Segment, rows: list[Row], dialect: str, eol: str) -> str:
     """The replacement of ``seg``: asm starts at the first directive (no indent on the first
     line), C fills the braces with one line each."""
+    lines = _lines(rows, dialect, seg.indent, seg.layout or fresh_layout(dialect))
     if dialect == "c":
         return eol + eol.join(lines) + eol
-    first = lines[0][len(seg.indent) :] if lines and lines[0].startswith(seg.indent) else lines[0]
-    return eol.join([first.lstrip(), *lines[1:]])
+    return eol.join([lines[0].lstrip(), *lines[1:]])
+
+
+def _charset_row(data: list[int], dialect: str) -> Row:
+    notes = [_hex(i, dialect) for i in range(len(data) // CHAR_BYTES)]
+    return (data, CHAR_BYTES, notes)
 
 
 def charset_lines(data: list[int], dialect: str, indent: str) -> list[str]:
-    notes = [_hex(i, dialect) for i in range(len(data) // CHAR_BYTES)]
-    return _rows(data, CHAR_BYTES, dialect, indent, notes)
+    return _lines([_charset_row(data, dialect)], dialect, indent, fresh_layout(dialect))
 
 
 def charset_edits(
     found: Found, data: list[int], eol: str = "\n"
 ) -> tuple[list[tuple[int, int, str]], int]:
     """The replacement for a charset read from ``found`` with the 2048 bytes ``data``: as
-    many characters as were there (a C array's declared size wins). Returns the edits
-    (start, end, text) and the number of characters written."""
+    many characters as were there (a C array's declared size wins), in the block's layout.
+    Returns the edits (start, end, text) and the number of characters written."""
     seg = found.segments[0]
     count = len(seg.values) // CHAR_BYTES
     if seg.declared and seg.declared % CHAR_BYTES == 0 and 0 < seg.declared <= CHARSET_BYTES:
         count = seg.declared // CHAR_BYTES
     count = max(1, min(count, MAX_CHARS))
-    lines = charset_lines(data[: count * CHAR_BYTES], found.dialect, seg.indent)
-    return [(seg.start, seg.end, _segment_text(seg, lines, found.dialect, eol))], count
+    row = _charset_row(data[: count * CHAR_BYTES], found.dialect)
+    return [(seg.start, seg.end, _segment_text(seg, [row], found.dialect, eol))], count
 
 
 def screen_rows(values: list[int], dialect: str, indent: str) -> list[str]:
-    return _rows(values, COLS, dialect, indent)
+    return _lines([(values, COLS, [])], dialect, indent, fresh_layout(dialect))
 
 
 def screen_edits(
@@ -494,39 +703,37 @@ def screen_edits(
 ) -> tuple[list[tuple[int, int, str]], str]:
     """The replacements for a screen read from ``found``: two segments get the screen codes
     and the colours (+ border and background unless a C array holds exactly 1000); one gets
-    all 2002 bytes (2000 if it held 2000, the screen codes alone if it is a C array of 1000).
-    Returns the edits (last first) and a note on what was left out ("" if nothing)."""
+    all 2002 bytes (2000 if it held 2000, the screen codes alone if it is a C array of 1000;
+    an assembly block of the 1000 screen codes alone grows by a comment line, the colours
+    and the border and background). Returns the edits (last first) and a note on what was
+    left out ("" if nothing)."""
     d = found.dialect
-    tail = [screen.border, screen.background]
+    tail: Row = ([screen.border, screen.background], 2, ["border, background"])
     edits: list[tuple[int, int, str]] = []
     note = ""
     first = found.segments[0]
-    rows = screen_rows(screen.chars, d, first.indent)
+    chars: Row = (list(screen.chars), COLS, [])
+    colors: Row = (list(screen.colors), COLS, [])
     if len(found.segments) == 2:
         second = found.segments[1]
-        crow = screen_rows(screen.colors, d, second.indent)
         keep_tail = len(second.values) == CELLS + 2 or second.declared is None
         if second.declared == CELLS:
             keep_tail = False
-        if keep_tail:
-            crow += _rows(tail, 2, d, second.indent, ["border, background"])
-        edits.append((second.start, second.end, _segment_text(second, crow, d, eol)))
-        edits.append((first.start, first.end, _segment_text(first, rows, d, eol)))
+        crows: list[Row] = [colors, tail] if keep_tail else [colors]
+        edits.append((second.start, second.end, _segment_text(second, crows, d, eol)))
+        edits.append((first.start, first.end, _segment_text(first, [chars], d, eol)))
         return edits, note
     size = len(first.values)
     if first.declared in SCREEN_SIZES:
         size = first.declared or size
-    lines = list(rows)
+    rows: list[Row] = [chars]
     if size == CELLS and first.declared == CELLS:
         note = "colours not written: the array holds 1000 screen codes only"
     else:
-        lines.append(
-            f"{first.indent}{comment(d)} colours" if d != "c" else f"{first.indent}/* colours */"
-        )
-        lines += screen_rows(screen.colors, d, first.indent)
+        rows += ["colours", colors]
         if size != 2 * CELLS:
-            lines += _rows(tail, 2, d, first.indent, ["border, background"])
-    edits.append((first.start, first.end, _segment_text(first, lines, d, eol)))
+            rows.append(tail)
+    edits.append((first.start, first.end, _segment_text(first, rows, d, eol)))
     return edits, note
 
 
@@ -562,7 +769,8 @@ def new_screen(dialect: str, screen: Screen, name: str, eol: str = "\n") -> str:
     indent = "    " if dialect == "c" else "        "
     chars = screen_rows(screen.chars, dialect, indent)
     colors = screen_rows(screen.colors, dialect, indent)
-    colors += _rows([screen.border, screen.background], 2, dialect, indent, ["border, background"])
+    colors += _lines([([screen.border, screen.background], 2, ["border, background"])], dialect,
+                     indent, fresh_layout(dialect))  # fmt: skip
     if dialect == "c":
         lines = [f"/* {title} */", f"const unsigned char {name}[{CELLS}] = {{", *chars, "};"]
         lines += [f"const unsigned char {name}_colors[{CELLS + 2}] = {{", *colors, "};"]

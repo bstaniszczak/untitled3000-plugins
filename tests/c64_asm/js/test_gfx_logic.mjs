@@ -5,7 +5,7 @@ import test from "node:test";
 
 import {
   CELLS, COLS, copyBlock, flipH, flipV, floodFill, getPixel, invert, isByteList, linePoints,
-  pasteBlock, rectPoints, rotate, screenCode, setPixel, shift,
+  pasteBlock, rectPoints, restoreCharset, restoreScreen, rotate, screenCode, setPixel, shift,
 } from "../../../c64_asm/web/gfx_logic.js";
 
 const ARROW = [0x18, 0x3c, 0x7e, 0x18, 0x18, 0x18, 0x18, 0x00]; // an up arrow
@@ -88,4 +88,45 @@ test("checking lists from the plugin", () => {
   assert.ok(!isByteList([0], 2));
   assert.ok(!isByteList([16], 1, 15));
   assert.ok(!isByteList("ab", 2));
+});
+
+test("saved state: every field is checked, a bad one gets its default", () => {
+  const charsetDefaults = restoreCharset(undefined);
+  assert.equal(charsetDefaults.set.length, 2048);
+  assert.deepEqual(
+    { ...charsetDefaults, set: undefined },
+    { set: undefined, cur: 1, multi: false, colors: { bg: 6, fg: 14, mc1: 2, mc2: 7 }, count: 256,
+      label: "" },
+  );
+  for (const bad of [null, 1, "x", [], { set: [1, 2], cur: 256, multi: "yes", count: 0 }]) {
+    assert.deepEqual(restoreCharset(bad), charsetDefaults);
+  }
+  const set = new Array(2048).fill(7);
+  const good = { set, cur: 255, multi: true, colors: { bg: 0, fg: 15, mc1: 1, mc2: 3 }, count: 1,
+                 label: "font.asm, line 2" };
+  const back = restoreCharset(good);
+  assert.deepEqual(back, good);
+  assert.notEqual(back.set, set); // a copy
+  const colours = restoreCharset({ colors: { bg: 16, fg: -1, mc1: 1.5, mc2: "2" } }).colors;
+  assert.deepEqual(colours, { bg: 6, fg: 14, mc1: 2, mc2: 7 });
+  assert.deepEqual(restoreCharset({ colors: [1, 2] }).colors, charsetDefaults.colors);
+  assert.equal(restoreCharset({ cur: 1.5 }).cur, 1);
+  assert.equal(restoreCharset({ count: 257 }).count, 256);
+  assert.equal(restoreCharset({ label: "x".repeat(500) }).label.length, 200);
+  assert.equal(restoreCharset({ set: [...set.slice(1), 256] }).set[2047], 0);
+
+  const screenDefaults = restoreScreen({});
+  assert.equal(screenDefaults.chars.length, CELLS);
+  assert.deepEqual(
+    { ...screenDefaults, chars: undefined, colors: undefined },
+    { chars: undefined, colors: undefined, border: 14, background: 6, pen: 14, code: 81,
+      source: "upper", label: "" },
+  );
+  for (const bad of [null, [], { border: 16, background: -1, pen: "1", code: 256, source: "x",
+                                 label: 3, chars: [1], colors: new Array(CELLS).fill(16) }]) {
+    assert.deepEqual(restoreScreen(bad), screenDefaults);
+  }
+  const screen = { chars: new Array(CELLS).fill(255), colors: new Array(CELLS).fill(15), border: 0,
+                   background: 15, pen: 1, code: 0, source: "edited", label: "s.c, line 1" };
+  assert.deepEqual(restoreScreen(screen), screen);
 });

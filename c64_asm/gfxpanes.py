@@ -6,10 +6,11 @@ A command reads the data block at the caret (:mod:`gfx`: the run of byte lines o
 array there, from a slice of the text around the caret — bounded work, so on the GUI
 thread) and sends it to its pane; the pane's **Into code** writes it back into the same
 block as one undo step (the block's old text must still be there, else a new block goes in
-at the caret). The ROM character set is read from VICE's install in a worker, once, from
-the emulator the user settings name (``c64_asm.vice``, user layer only, found on PATH);
-without it the editors offer a blank set. Every message from a page is checked (kinds,
-lengths, ranges) before anything is written.
+at the caret). The ROM character set is read from VICE's install in a worker, from the
+emulator the user settings name (``c64_asm.vice``, user layer only, found on PATH): once
+when found, again when that setting changes (also while a read is running) or when a pane
+asks after a read found none; without it the editors offer a blank set. Every message from
+a page is checked (kinds, lengths, ranges) before anything is written.
 """
 
 from __future__ import annotations
@@ -52,6 +53,8 @@ class Graphics:
         # the ROM sets: None (not read yet), (upper, lower), or why there are none
         self.rom: tuple[list[int], list[int]] | str | None = None
         self.rom_waiting: list[Any] = []  # callbacks for the ROM being read
+        self.rom_read_for: int | None = None  # the generation being read, None: no read
+        self.rom_generation = 0  # one up for each c64_asm.vice change: older reads are dropped
         self.edited: list[int] | None = None  # the charset pane's set, for the screen pane
 
     def register(self) -> None:
@@ -64,8 +67,11 @@ class Graphics:
         self.ctx.events.on("settings_changed", self.on_settings)
 
     def on_settings(self, e: api.Event) -> None:
-        if "c64_asm.vice" in e.keys and not self.rom_waiting:
-            self.rom = None  # another emulator: read its ROM when asked
+        if "c64_asm.vice" in e.keys:
+            # another emulator: read its ROM again (a read in flight is for the old one, its
+            # answer is dropped and the read starts over)
+            self.rom_generation += 1
+            self.rom = None
             self.with_rom(self.post_rom)
 
     # -- the source tab ---------------------------------------------------------------------
@@ -87,11 +93,14 @@ class Graphics:
                 view = active
         return view
 
-    def dialect(self, view: api.View) -> str:
+    def dialect(self, view: api.View, near: str) -> str:
+        """The file's dialect: C, the assembler of the settings or the file's markers, else
+        a guess from the data directives in ``near`` (the text around the caret). Writing
+        back keeps each block's own directive and number format whatever this says."""
         if is_c(view):
             return "c"
         kind = self.c64.kind_of(view)
-        return kind if kind in gfx.DIALECTS else "acme"
+        return kind if kind in gfx.DIALECTS else gfx.guess_dialect(near)
 
     @staticmethod
     def eol(view: api.View) -> str:
@@ -103,7 +112,7 @@ class Graphics:
         :data:`gfx.WINDOW` of it, a run of at most :data:`gfx.MAX_LINES` lines a side)."""
         a = max(0, pos - gfx.WINDOW)
         text = view.substr(api.Region(a, min(view.length(), pos + gfx.WINDOW)))
-        dialect = self.dialect(view)
+        dialect = self.dialect(view, text)
         hit = (
             gfx.find_c(text, pos - a, a)
             if dialect == "c"
@@ -211,11 +220,11 @@ class Graphics:
         """Insert a new block above the caret's line, then edit it in its pane."""
         if not view.is_alive:
             return
-        dialect = self.dialect(view)
         eol = self.eol(view)
         pos = self.caret(view)
         at = view.line_region(view.line_of(pos)).a
         near = view.substr(api.Region(max(0, at - gfx.WINDOW), min(view.length(), at + gfx.WINDOW)))
+        dialect = self.dialect(view, near)
         if what == "charset":
             text = gfx.new_charset(dialect, data or [0] * gfx.CHARSET_BYTES,
                                    gfx.unique_name(near, "charset"), eol)  # fmt: skip
@@ -231,13 +240,19 @@ class Graphics:
 
     # -- the ROM ----------------------------------------------------------------------------
     def with_rom(self, then: Any) -> None:
-        """Call ``then()`` once the ROM sets are known (read in a worker the first time)."""
-        if self.rom is not None:
+        """Call ``then()`` once the ROM sets are known: read in a worker the first time, and
+        again when the last read found none (VICE may have been installed since)."""
+        if isinstance(self.rom, tuple):
             then()
             return
-        self.rom_waiting.append(then)
-        if len(self.rom_waiting) > 1:
-            return
+        if then not in self.rom_waiting:
+            self.rom_waiting.append(then)
+        if self.rom_read_for is None:
+            self.read_rom()
+
+    def read_rom(self) -> None:
+        generation = self.rom_generation
+        self.rom_read_for = generation
         vice = str(self.c64.get("vice", "x64sc"))  # user settings only
 
         def work() -> tuple[list[int], list[int]] | str:
@@ -251,6 +266,10 @@ class Graphics:
             return sets if sets is not None else f"{path} could not be read"
 
         def done(result: tuple[list[int], list[int]] | str) -> None:
+            self.rom_read_for = None
+            if generation != self.rom_generation:
+                self.read_rom()  # c64_asm.vice changed meanwhile: read the new one's
+                return
             self.rom = result
             waiting, self.rom_waiting = self.rom_waiting, []
             for fn in waiting:
@@ -345,7 +364,8 @@ class Graphics:
 
     def located(self, view: api.View, target: Target | None) -> gfx.Found | None:
         """The block ``target`` read, where it is now: at the same place, or moved by edits
-        above it (its text found once more in the file), else None."""
+        (its text found again in the file: the occurrence nearest to where it was, so of two
+        identical blocks the one that was read), else None."""
         if target is None or target.view_id != view.id:
             return None
         found = target.found
@@ -353,12 +373,20 @@ class Graphics:
             return found
         if view.length() > 8 * gfx.WINDOW:
             return None
-        at = view.text().find(target.text)
+        text = view.text()
+        at = -1
+        hit = text.find(target.text)
+        while hit >= 0:
+            if at < 0 or abs(hit - found.start) < abs(at - found.start):
+                at = hit
+            elif hit > found.start:
+                break  # further away from here on
+            hit = text.find(target.text, hit + 1)
         if at < 0:
             return None
         shift = at - found.start
         segments = tuple(
-            gfx.Segment(s.start + shift, s.end + shift, s.values, s.indent, s.declared)
+            gfx.Segment(s.start + shift, s.end + shift, s.values, s.indent, s.declared, s.layout)
             for s in found.segments
         )
         return gfx.Found(segments, found.dialect)

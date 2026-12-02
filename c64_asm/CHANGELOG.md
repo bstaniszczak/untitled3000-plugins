@@ -16,18 +16,23 @@ All notable changes to this plugin are documented here. The format follows
   byte lines at the caret (`!byte` / `!by` / `!8` for ACME, `.byte` / `.byt` for 64tass,
   KickAssembler and ca65; label and comment lines between them) or a C array
   (`unsigned char charset[] = {...};`) and writes the set back into the same place as one
-  undo step, in the file's syntax.
+  undo step, looking like the original: the directive it was read with (also when the
+  file's assembler is not known), the number format, the values a line, trailing comments
+  and the comment lines between data lines. Of two identical blocks, the one read is
+  written (the nearest when the text moved).
 - **PETSCII screen editor** (**C64: Edit Screen at Caret**, pane **C64 Screen**): 40 x 25
   screen codes with colours, border and background, drawn with the ROM's set or the
   charset editor's; draw, colour, text typing (reverse too), line, rectangle, fill,
   select / copy / paste blocks, undo. A screen block is 1000 screen codes, 1000 colours,
   border and background (one run of byte lines, two with a label between, or two C
-  arrays); written back as one undo step.
+  arrays); written back as one undo step (an assembly block of the 1000 screen codes only
+  grows by the colours, border and background).
 - **C64: Insert New Charset / Screen**: a blank or ROM character set, or a blank screen,
   above the caret's line in the file's syntax or as C arrays, opened in its editor.
   Every message from the pages is checked (kinds, lengths, ranges); reading a block is
   bounded (256 K characters around the caret, 2600 lines and 8192 values a run), the ROM
-  is read in a worker.
+  is read in a worker (again when `c64_asm.vice` changes, also during a read, and when a
+  pane asks after a read found none). The pages check their saved state field by field.
 
 - **C64: Show 6502 Code** (Ctrl+K, 6 in a C64 `.c` file; a preview provider, **6502**): the
   6502 assembly cc65 makes of the buffer (unsaved text too) next to it, compiled in the
