@@ -83,14 +83,17 @@ connections get less than yours:
   connections (ignoring case) is not used; the Problems pane asks to rename it. A project's
   `default_connection` may pick only one of the project's own connections.
 - **Their own passwords.** A project connection's password is kept under a key bound to the
-  project folder and the server (dialect, host, port, user; the SQLite file) — never under
+  project folder and the server (dialect, host, port, user, the TLS options; the SQLite
+  file) — so a project file that later weakens the encryption gets a new key — never under
   your connection's key, so a project cannot borrow your saved `prod` password by naming a
   connection `prod`. The password dialog says "(project connection)" and names the folder.
 - **No credentials of your machine.** No `MYSQL_PWD`, no `~/.my.cnf`, no `PGPASSWORD`, no
   `~/.pgpass`, no libpq service (`PGSERVICE` set refuses the connection), no client
-  certificate and no Windows / Kerberos single sign-on — only a password you type for it.
-  (This uses libpq's `require_auth` and `sslcertmode`: libpq 16 or newer, which psycopg's
-  binary package brings.)
+  certificate, no Kerberos handshake (`gssencmode=disable`) and no Windows / Kerberos single
+  sign-on — only a password you type for it. (This uses libpq's `require_auth` and
+  `sslcertmode`: libpq 16 or newer, which psycopg's binary package brings.) A PostgreSQL /
+  MySQL project connection needs an explicit `host` and `user`, so the driver never fills in
+  the local server or your login name.
 - **Harmless options only**: PostgreSQL `sslmode`, `sslrootcert` (a file inside the project
   or `system`), `sslcrl`, `sslcrldir`, `sslsni`, `ssl_min_protocol_version`,
   `ssl_max_protocol_version`, `connect_timeout`, `application_name`, `client_encoding`,

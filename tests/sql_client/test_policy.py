@@ -208,7 +208,9 @@ def test_a_project_connection_is_refused_for_a_bad_host_or_path(tmp_path: Path) 
     )
     assert c is None and "network path" in problems[-1]
     c, problems = cx.parse(
-        {"name": "x", "dialect": "postgresql", "host": "/tmp"}, source="project", root=tmp_path
+        {"name": "x", "dialect": "postgresql", "host": "/tmp", "user": "u"},
+        source="project",
+        root=tmp_path,
     )
     assert c is None and '"host"' in problems[-1]
     # the user's own settings may (their file, their machine)
@@ -219,7 +221,13 @@ def test_a_project_connection_is_refused_for_a_bad_host_or_path(tmp_path: Path) 
 def test_options_as_written_stay_for_the_form_and_the_driver_gets_the_checked_ones(
     tmp_path: Path,
 ) -> None:
-    entry = {"name": "x", "dialect": "mysql", "options": {"local_infile": 1, "ssl_ca": "ca.pem"}}
+    entry = {
+        "name": "x",
+        "dialect": "mysql",
+        "host": "db",
+        "user": "app",
+        "options": {"local_infile": 1, "ssl_ca": "ca.pem"},
+    }
     c, problems = cx.parse(entry, source="project", root=tmp_path)
     assert c is not None and len(problems) == 1
     assert c.to_settings()["options"] == {"local_infile": 1, "ssl_ca": "ca.pem"}  # as written
@@ -361,6 +369,7 @@ def test_postgres_project_connections_get_no_credentials_of_this_machine(
     assert params["passfile"] == dialects.NO_PASSFILE and not Path(dialects.NO_PASSFILE).exists()
     assert params["require_auth"] == "!gss,!sspi"
     assert params["sslcertmode"] == "disable"
+    assert params["gssencmode"] == "disable"  # no Kerberos handshake before authentication
     assert params["sslmode"] == "require" and "service" not in params
     assert dialects.Postgres().params(cfg, "typed")["password"] == "typed"
     # a user connection: libpq's own sources as before
@@ -419,6 +428,7 @@ class PgHandshake:
     def __init__(self, code: int) -> None:
         self.code = code
         self.got: list[bytes] = []
+        self.codes: list[int] = []  # the startup packets' codes
         self.sock = socket.socket()
         self.sock.bind(("127.0.0.1", 0))
         self.sock.listen(4)
@@ -445,6 +455,7 @@ class PgHandshake:
             size, code = struct.unpack("!ii", head)
             if size > 8:
                 conn.recv(size - 8)
+            self.codes.append(code)
             if code in (80877103, 80877104):  # SSLRequest / GSSENCRequest: no
                 conn.sendall(b"N")
                 continue
@@ -483,6 +494,7 @@ def test_libpq_sends_nothing_of_this_machine_to_a_project_server(
         with pytest.raises(ConnectError):
             dialects.Postgres().connect(cfg, None)
         assert server.got == []  # no PGPASSWORD, no pgpass, no NTLM / Kerberos token
+        assert 80877104 not in server.codes  # never asked for GSSAPI encryption
         if code == 3:  # the user's own connection of the same server: as before
             with pytest.raises(ConnectError):
                 user = {k: v for k, v in cfg.items() if k not in ("layer", "root")}
@@ -490,3 +502,46 @@ def test_libpq_sends_nothing_of_this_machine_to_a_project_server(
             assert server.got == [b"from-env\x00"]
     finally:
         server.close()
+
+
+# -- review follow-ups --------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"dialect": "postgresql", "host": "db"},  # no user: libpq would send the OS login
+        {"dialect": "mysql", "user": "app"},  # no host: the local server
+        {"dialect": "postgresql", "host": "", "user": "app"},
+    ],
+)
+def test_a_project_server_connection_needs_an_explicit_host_and_user(
+    tmp_path: Path, entry: dict[str, Any]
+) -> None:
+    c, problems = cx.parse({"name": "x", **entry}, source="project", root=tmp_path)
+    assert c is None and "needs an explicit" in problems[-1]
+    # the user's own settings may leave them to the driver
+    assert cx.parse({"name": "x", **entry})[0] is not None
+
+
+def test_the_password_key_follows_the_tls_options(tmp_path: Path) -> None:
+    plain = project_conn(tmp_path).secret_key
+    required = project_conn(tmp_path, options={"sslmode": "require"}).secret_key
+    assert required != plain
+    for weaker in ("disable", "allow", "prefer"):
+        assert project_conn(tmp_path, options={"sslmode": weaker}).secret_key != required
+    # options that do not touch encryption keep the key
+    timeout = project_conn(tmp_path, options={"sslmode": "require", "connect_timeout": 5})
+    assert timeout.secret_key == required
+    verified = {"ssl_ca": "ca.pem", "ssl_verify_cert": True}
+    mysql = project_conn(tmp_path, dialect="mysql", options=verified).secret_key
+    for weaker_mysql in ({"ssl_ca": "ca.pem", "ssl_verify_cert": False}, {"ssl_disabled": True}):
+        assert project_conn(tmp_path, dialect="mysql", options=weaker_mysql).secret_key != mysql
+
+
+@pytest.mark.skipif(IS_WINDOWS, reason="a drive letter means a drive on Windows")
+def test_a_colon_is_a_plain_name_outside_windows(tmp_path: Path) -> None:
+    assert policy.project_path("a:b.db", tmp_path) == (str(tmp_path / "a:b.db"), None)
+
+
+@pytest.mark.skipif(not IS_WINDOWS, reason="Windows drives")
+def test_a_drive_is_never_inside_the_project_on_windows(tmp_path: Path) -> None:
+    assert policy.project_path("a:b.db", tmp_path)[0] is None

@@ -432,7 +432,10 @@ def test_moving_a_connection_to_the_project_removes_it_from_the_user_settings(
     ctx.run_cmd("sql.edit_connection", None, name="pg")
     ctx.run_all()
     window.dialogs[-1].close(
-        {"connection": {"name": "pg", "dialect": "postgresql", "host": "h"}, "layer": "project"}
+        {
+            "connection": {"name": "pg", "dialect": "postgresql", "host": "h", "user": "u"},
+            "layer": "project",
+        }
     )
     ctx.run_all()
     assert [(s, k) for s, k, _v in ctx.settings.writes] == [

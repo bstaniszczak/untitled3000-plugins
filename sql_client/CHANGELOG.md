@@ -35,12 +35,19 @@ What changed:
   trusted)" for a tab that used one. Trusting / untrusting a folder takes effect at once (a
   tab whose connection goes closes its database session). Both settings are declared
   `"scope": "machine"`, so the editor itself holds them back in an untrusted folder too.
+  Without a known project folder a project's connections are never used.
+  *SQL: Choose Connection…* and *SQL: New Console* with the name of a connection that is
+  not used say so instead of opening a tab for it.
 - **No shadowing**: a project connection with the name of one of your connections
   (compared ignoring case) is **not used** — a Problems entry asks to rename it. A tab or
   `default_connection` that named it now gets your connection. A project's
   `default_connection` may only pick one of the project's own connections.
 - **Passwords of project connections** are kept under their own keys, bound to the project
-  folder, dialect, host, port and user (and SQLite file) — never your key of the same name.
+  folder, dialect, host, port, user, SQLite file and TLS options (`sslmode`,
+  `sslrootcert`, `ssl_ca`, `ssl_verify_cert`, `ssl_disabled` …) — never your key of the
+  same name. A project file that later points a connection elsewhere or weakens its
+  encryption (say `sslmode: disable` after a pull) gets a new key, so the saved password
+  is not sent; you are asked again.
   The password dialog says "(project connection)" and names the folder.
 - **Options of project connections**: only an allow-list per dialect (PostgreSQL: TLS
   settings `sslmode`, `sslrootcert`, `sslcrl`, … , `connect_timeout`, `application_name`,
@@ -48,13 +55,16 @@ What changed:
   `connect_timeout`, `read_timeout`, `write_timeout`, `ssl_ca`, `ssl_verify_cert`,
   `ssl_verify_identity`, `ssl_disabled`; SQLite: `create`, `timeout`); timeouts are clamped,
   certificate paths must lie inside the project. Anything else is dropped with a Problems
-  entry naming the key. A project connection's `host` must be a host name or address.
+  entry naming the key. A PostgreSQL / MySQL project connection needs an explicit `host`
+  (a host name or address) and `user` — the drivers would otherwise fill in the local
+  server and your operating-system login name.
 - **`local_infile` is refused everywhere**, your own settings included (PyMySQL never gets it,
   nor the `LOCAL_FILES` client flag); so is `autocommit` (the plugin sets it).
 - **No ambient credentials for project connections**: no `MYSQL_PWD` or `~/.my.cnf`; libpq
   gets an explicit empty password (not `PGPASSWORD`), a password file that does not exist
-  (not `~/.pgpass` / `PGPASSFILE`), `require_auth=!gss,!sspi` (no Windows / Kerberos sign-on)
-  and `sslcertmode=disable` (no client certificate); with `PGSERVICE` set in the environment a
+  (not `~/.pgpass` / `PGPASSFILE`), `require_auth=!gss,!sspi` (no Windows / Kerberos sign-on),
+  `gssencmode=disable` (no Kerberos handshake for GSSAPI encryption) and
+  `sslcertmode=disable` (no client certificate); with `PGSERVICE` set in the environment a
   project connection is refused. This needs libpq 16 or newer (psycopg's binary package has
   it). Your own connections keep using these sources as documented.
 - **SQLite paths of project connections** must lie inside the project: network paths
@@ -67,8 +77,9 @@ What changed:
 What you need to do:
 
 - Trust the folders whose connections you use (*Project: Trust This Folder*).
-- Rename project connections that have the name of one of yours (the Problems pane lists
-  them).
+- Rename project connections that have the name of one of yours, and give every
+  PostgreSQL / MySQL project connection a `host` and a `user` (the Problems pane lists
+  what is not used).
 - **Project connections ask for their password once more** after the update (their keys
   changed); your own connections keep their saved passwords.
 - Project connections that relied on removed options, on `PGPASSWORD` / `~/.pgpass` /

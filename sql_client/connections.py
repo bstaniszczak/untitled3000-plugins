@@ -225,7 +225,17 @@ def parse(
         problems.append(f'{where}a SQLite connection needs a "path" (the database file)')
         return None, problems
     host = _str(obj, "host", problems, where)
+    user = _str(obj, "user", problems, where)
     if project and dialect != "sqlite":
+        # explicit, so the driver never fills in this machine's login name or the local
+        # server (a socket where the OS identity signs in)
+        for key, value in (("host", host), ("user", user)):
+            if not value:
+                return None, [
+                    *problems,
+                    f'{where}a project connection needs an explicit "{key}"; the connection '
+                    "is not used",
+                ]
         why = policy.project_host_problem(host)
         if why is not None:
             return None, [*problems, f"{where}{why}; the connection is not used"]
@@ -239,7 +249,7 @@ def parse(
         host=host,
         port=port if dialect != "sqlite" else None,
         database=_str(obj, "database", problems, where),
-        user=_str(obj, "user", problems, where),
+        user=user,
         path=path,
         read_only=flags["read_only"],
         confirm_risky=flags["confirm_risky"],
@@ -353,10 +363,11 @@ UNTRUSTED = (
 def effective(layers: Layers, *, trusted: bool) -> tuple[list[Connection], list[str]]:
     """The connections to offer — the user's, then the project's when the folder is
     ``trusted`` and none has a user connection's name (:func:`merge`) — and the problems
-    of the project's part (the folder is not trusted, a name is taken)."""
+    of the project's part (the folder is not trusted, a name is taken). A project layer
+    read without its folder (``root``) is never used: nothing could be checked against it."""
     if not layers.project:
         return list(layers.user or []), []
-    if not trusted:
+    if not trusted or any(not c.root for c in layers.project):
         return list(layers.user or []), [UNTRUSTED]
     return merge(layers.user or [], layers.project)
 
@@ -411,9 +422,12 @@ def _norm_root(root: str) -> str:
 
 def project_secret_key(conn: Connection) -> str:
     """The key of a project connection's password: a hash of the project folder, the
-    dialect, the host, the port, the user and the SQLite file — not the name. A project
-    file that points a connection at another server gets another key (an empty one: the
+    dialect, the host, the port, the user, the SQLite file and the TLS options
+    (:data:`backend.policy.TLS_OPTIONS`) — not the name. A project file that points a
+    connection at another server, or weakens its encryption (``sslmode`` ``disable``,
+    ``ssl_disabled`` …, also by removing a TLS option), gets another key (an empty one: the
     user is asked again), and a password typed for one folder never serves another."""
+    tls = sorted((k, v) for k, v in conn.driver_options.items() if k in policy.TLS_OPTIONS)
     data = json.dumps(
         [
             _norm_root(conn.root),
@@ -422,8 +436,10 @@ def project_secret_key(conn: Connection) -> str:
             conn.port,
             conn.user,
             conn.path if conn.dialect == "sqlite" else "",
+            tls,
         ],
         ensure_ascii=True,
+        default=str,
     )
     return PROJECT_SECRET_PREFIX + hashlib.sha256(data.encode("utf-8")).hexdigest()
 

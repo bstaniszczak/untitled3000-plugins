@@ -310,7 +310,8 @@ class SqlClient:
         and the status bar; the project's also to the Problems pane (on its project.json)."""
         root = self.project_root()
         layers = self.layers()
-        trusted = self.is_trusted(root)
+        # no project folder: a project layer cannot be checked — never trusted
+        trusted = root is not None and self.is_trusted(root)
         conns, project_extra = cx.effective(layers, trusted=trusted)
         self.connections[self._key(root)] = conns
         # an untrusted folder: one notice, not the details of what is not used anyway
@@ -453,7 +454,9 @@ class SqlClient:
         s = self.ctx.settings.inspect("default_connection")
         if value and s.has_project and isinstance(s.project, str) and s.project.strip() == value:
             conn = self.find_connection(value)
-            if not (self.is_trusted() and conn is not None and conn.from_project):
+            root = self.project_root()
+            trusted = root is not None and self.is_trusted(root)
+            if not (trusted and conn is not None and conn.from_project):
                 user = s.user if s.has_user else ""
                 return user.strip() if isinstance(user, str) else ""
         return value
@@ -1110,6 +1113,13 @@ class SqlClient:
             self.open_console(name)
 
         if connection is not None:
+            if self.find_connection(connection) is None:
+                trusted = self.is_trusted()
+                window.show_error(
+                    f"SQL: no connection named {connection!r}"
+                    + ("" if trusted else " (this folder is not trusted: its own are not used)")
+                )
+                return
             open_for(connection)
             return
         known = self.known_connections()

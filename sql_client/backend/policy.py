@@ -77,6 +77,24 @@ PROJECT_OPTIONS: dict[str, frozenset[str]] = {
 """The driver options a project connection may set, per dialect."""
 
 PATH_OPTIONS = frozenset({"sslrootcert", "sslcrl", "sslcrldir", "ssl_ca"})
+TLS_OPTIONS = frozenset(
+    {
+        "sslmode",
+        "sslrootcert",
+        "sslcrl",
+        "sslcrldir",
+        "sslsni",
+        "ssl_min_protocol_version",
+        "ssl_max_protocol_version",
+        "ssl_ca",
+        "ssl_verify_cert",
+        "ssl_verify_identity",
+        "ssl_disabled",
+    }
+)
+"""Options that decide how (and whether) the connection is encrypted: part of the key of a
+project connection's password, so a project file that weakens them gets a new key."""
+IS_WINDOWS = os.name == "nt"
 """Options that name a file or folder (a project's must lie inside the project)."""
 
 CLAMPED: dict[str, tuple[int, int]] = {
@@ -146,11 +164,12 @@ def project_path(raw: str, root: str | os.PathLike[str] | None) -> tuple[str | N
         return None, f"{text!r} is a network path (only files inside the project are allowed)"
     if "://" in text or text.lower().startswith("file:"):
         return None, f"{text!r} is a URI, not a file inside the project"
-    drive = ntpath.splitdrive(text)[0]
+    # a drive only on Windows ("a:b.db" is a plain relative name elsewhere)
+    drive = ntpath.splitdrive(text)[0] if IS_WINDOWS else ""
     if drive or text.startswith(("/", "\\")):
-        # absolute — or only half so ("C:x", a leading backslash on Windows, "C:" + a
+        # absolute — or only half so ("C:x", a leading backslash on Windows; a leading
         # backslash elsewhere): never inside the project then
-        if not os.path.isabs(text) or (drive and os.name != "nt"):
+        if not os.path.isabs(text):
             return None, outside
         full = os.path.normpath(text)
     else:
@@ -197,7 +216,7 @@ def escapes_root(path: str, root: str, *, max_links: int = 40) -> str | None:
         target = _strip_device_prefix(target)
         if _is_network(target):
             return f"{path!r}: the link {nxt!r} points to a network path"
-        if os.path.isabs(target) or ntpath.splitdrive(target)[0]:
+        if os.path.isabs(target) or (IS_WINDOWS and ntpath.splitdrive(target)[0]):
             if not _inside(target, root_n):
                 return f"{path!r}: the link {nxt!r} leads out of the project folder"
             rest = os.path.relpath(os.path.normpath(target), root_n)

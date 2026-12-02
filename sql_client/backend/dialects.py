@@ -19,7 +19,8 @@ rules of :mod:`policy` once more here — only its harmless options, files insid
 credentials**: no ``MYSQL_PWD`` or ``~/.my.cnf``; for libpq an explicit empty password (not
 ``PGPASSWORD``), a password file that does not exist (not ``~/.pgpass``), no service (a
 ``PGSERVICE`` in the environment refuses the connection), no client certificate
-(``sslcertmode=disable``) and no Windows / Kerberos single sign-on
+(``sslcertmode=disable``), no GSSAPI encryption (``gssencmode=disable``: a Kerberos
+handshake with the ticket cache) and no Windows / Kerberos single sign-on
 (``require_auth=!gss,!sspi``: libpq would answer a server's SSPI request with the Windows
 login's NTLM handshake). Its password is the one the editor sends, or none.
 """
@@ -195,6 +196,10 @@ class Postgres(Dialect):
             params["passfile"] = NO_PASSFILE  # not ~/.pgpass, not PGPASSFILE
             params["require_auth"] = PROJECT_REQUIRE_AUTH  # no SSPI / Kerberos sign-on
             params["sslcertmode"] = "disable"  # no client certificate of this machine
+            # no GSSAPI encryption either: it would start a Kerberos handshake (this
+            # machine's ticket cache, PGGSSENCMODE) with the project's host before any
+            # authentication request
+            params["gssencmode"] = "disable"
         return params
 
     def connect(self, cfg: Mapping[str, Any], password: str | None) -> Any:

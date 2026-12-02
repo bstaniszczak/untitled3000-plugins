@@ -281,3 +281,41 @@ def test_markdown_helpers() -> None:
     assert plugin.md_code("plain") == "`plain`"
     assert plugin.md_code("a``b") == "```a``b```"
     assert plugin.md_text("*x* <b>") == r"\*x\* \<b\>"
+
+
+def test_without_a_project_folder_a_project_layer_is_never_used(root: Path) -> None:
+    ctx = start(root, trusted=True)
+    try:
+        c = client(ctx)
+        window = ctx.window
+        assert isinstance(window, SqlWindow)
+        layers = c.layers()  # read while the folder was known
+        window._root = None  # type: ignore[attr-defined]
+        c.layers = lambda: cx.layers_of(  # type: ignore[method-assign]
+            layers.user_raw, layers.project_raw, root=None
+        )
+        c.reload_connections()
+        assert names(ctx) == ["mine"]
+    finally:
+        ctx.discard()
+
+
+def test_commands_naming_a_project_connection_in_an_untrusted_folder(
+    untrusted: SqlContext,
+) -> None:
+    window = untrusted.window
+    assert isinstance(window, SqlWindow)
+    view = sql_view(untrusted)
+    tab = client(untrusted).tab(view)
+    before = tab.connection
+    untrusted.run_cmd("sql.choose_connection", view, name="team")
+    assert tab.connection == before
+    assert "no connection named 'team'" in window.errors[-1]
+    views = len(window.views())
+    untrusted.run_cmd("sql.new_console", view, connection="proj_db")
+    assert len(window.views()) == views  # no console opened
+    assert "no connection named 'proj_db'" in window.errors[-1]
+    assert "not trusted" in window.errors[-1]
+    untrusted.run_all()
+    sent = [p.get("connection") or {} for _m, p in untrusted.fake_backend.requests]
+    assert [c.get("name") for c in sent] == ["mine"]  # the warm-up of the user's own

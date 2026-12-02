@@ -102,16 +102,16 @@ def test_to_backend_resolves_a_relative_sqlite_path(tmp_path: Path) -> None:
 def test_merge_never_lets_a_project_entry_replace_a_user_one() -> None:
     user = [conn({"name": n, "dialect": "mysql", "host": "u"}) for n in ("a", "b", "c")]
     project = [
-        conn({"name": "b", "dialect": "mysql", "host": "p"}, "project", root="/p"),
-        conn({"name": "z", "dialect": "mysql"}, "project", root="/p"),
-        conn({"name": "A", "dialect": "mysql", "host": "p"}, "project", root="/p"),
+        conn({"name": "b", "dialect": "mysql", "host": "p", "user": "u"}, "project", root="/p"),
+        conn({"name": "z", "dialect": "mysql", "host": "q", "user": "u"}, "project", root="/p"),
+        conn({"name": "A", "dialect": "mysql", "host": "p", "user": "u"}, "project", root="/p"),
     ]
     merged, problems = cx.merge(user, project)
     assert [(c.name, c.host, c.source) for c in merged] == [
         ("a", "u", "user"),
         ("b", "u", "user"),
         ("c", "u", "user"),
-        ("z", "", "project"),
+        ("z", "q", "project"),
     ]
     # names compare ignoring case: "A" would look like the user's "a"
     assert len(problems) == 2
@@ -134,7 +134,7 @@ USER = [
     {"name": "shared", "dialect": "mysql", "host": "user-host"},
 ]
 PROJECT = [
-    {"name": "shared", "dialect": "mysql", "host": "project-host"},
+    {"name": "shared", "dialect": "mysql", "host": "project-host", "user": "app"},
     {"name": "local", "dialect": "sqlite", "path": "app.db"},
 ]
 
@@ -211,7 +211,7 @@ def test_plan_save_renames_in_place() -> None:
 def test_plan_save_moves_between_layers() -> None:
     layers = cx.layers_of(USER, PROJECT)
     original = conn({"name": "dev", "dialect": "postgresql"}, "user")
-    moved = conn({"name": "dev", "dialect": "postgresql", "host": "h"}, "project")
+    moved = conn({"name": "dev", "dialect": "postgresql", "host": "h", "user": "u"}, "project")
     writes = cx.plan_save(moved, layer="project", layers=layers, original=original)
     assert [s for s, _ in writes] == ["project", "user"]
     assert [c["name"] for c in writes[0][1] or []] == ["shared", "local", "dev"]
@@ -220,10 +220,16 @@ def test_plan_save_moves_between_layers() -> None:
     only = cx.layers_of([{"name": "x", "dialect": "mysql"}], None, has_project=False)
     x = conn({"name": "x", "dialect": "mysql"}, "user")
     writes = cx.plan_save(
-        conn({"name": "x", "dialect": "mysql"}, "project"), layer="project", layers=only, original=x
+        conn({"name": "x", "dialect": "mysql", "host": "h", "user": "u"}, "project"),
+        layer="project",
+        layers=only,
+        original=x,
     )
     assert writes == [
-        ("project", [{"name": "x", "dialect": "mysql", "port": 3306}]),
+        (
+            "project",
+            [{"name": "x", "dialect": "mysql", "host": "h", "port": 3306, "user": "u"}],
+        ),
         ("user", None),
     ]
 
@@ -269,3 +275,11 @@ def test_secret_keys_pass_the_editors_check(name: str) -> None:
     from untitled3000.core.secrets_naming import check_key
 
     assert check_key(cx.secret_key(name)) is None
+
+
+def test_a_project_layer_without_its_folder_is_never_used() -> None:
+    project = [{"name": "p", "dialect": "mysql", "host": "h", "user": "u"}]
+    layers = cx.layers_of(USER, project)  # no root
+    assert layers.project and not layers.project[0].root
+    merged, problems = cx.effective(layers, trusted=True)
+    assert [c.source for c in merged] == ["user", "user"] and problems == [cx.UNTRUSTED]
