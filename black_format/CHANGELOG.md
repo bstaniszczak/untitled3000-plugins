@@ -6,6 +6,23 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- A folder you had not trusted could choose the program run on save: `tool_path` and
+  `extra_args` from its `.untitled/project.json`, the `"python"` interpreter named there,
+  or a `.venv` / `venv` inside it (also in a WSL project) -- opening a cloned repository
+  and saving a file could run its code. Now `tool_path` and `extra_args` are
+  `"scope": "machine"` (user settings only), and in a folder the editor does not trust (or
+  an editor before 0.6.0, which has no trust) the project interpreter and `.venv` / `venv`
+  are skipped: black comes from `PATH` or `uvx`. This is said once in the status bar and
+  the log; trusting the folder restores the old lookup. `black_format.on_save` stays settable per
+  project.
+- `python -m black` ran in the project folder and could import a `black.py` / `click.py`
+  from it: every run now sets `PYTHONSAFEPATH=1`.
+- On Windows `black`, `uvx`, `wsl.exe` and `taskkill` were looked up in the current
+  (project) folder first; programs are now found in absolute `PATH` folders only and
+  `taskkill` / `wsl.exe` by their System32 path.
+
 ## [0.2.0] - 2026-11-30
 
 Needs Untitled 3000 0.3.0 (plugin API 1.1).

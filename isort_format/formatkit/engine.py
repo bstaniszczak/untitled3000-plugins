@@ -155,6 +155,7 @@ def plan_invocation(
     path: Path | None,
     root: Path | None,
     settings: ToolSettings,
+    trusted: bool = True,
     windows: bool = IS_WINDOWS,
     search_path: str | None = None,
     environ: Mapping[str, str] | None = None,
@@ -163,12 +164,14 @@ def plan_invocation(
 ) -> Invocation:
     """The command for one run. Raises :class:`lookup.ToolNotFound` /
     :class:`lookup.ConfigError`. ``is_file`` / ``read_python`` (the project.json
-    interpreter) are the file system accesses (tests)."""
+    interpreter) are the file system accesses (tests). ``trusted`` False (the folder is not
+    trusted): the project does not choose the program — no project.json ``python``, no
+    ``.venv`` / ``venv`` (:mod:`lookup`)."""
     base_env = dict(os.environ if environ is None else environ)
     wsl = wslrun.wsl_parts(path) if (windows and path is not None) else None
     if wsl is not None:
         assert path is not None
-        return _plan_wsl(spec, path, wsl, root, settings, base_env, is_file, read_python)
+        return _plan_wsl(spec, path, wsl, root, settings, trusted, base_env, is_file, read_python)
     in_root = root is not None and path is not None and path.is_relative_to(root)
     # the project root (or the file's folder when the file is not in the project)
     folder = root if path is None or in_root else path.parent
@@ -177,13 +180,16 @@ def plan_invocation(
         spec.tool,
         root=root,
         tool_path=settings.tool_path,
-        python=read_python(root),
+        python=read_python(root) if trusted else None,
         search_path=search_path,
         windows=windows,
+        trusted=trusted,
     )
     filename = _filename(spec, path, str(path) if path is not None else None, is_file)
     argv = (*resolved.argv, *spec.build_args(filename, settings.extra_args))
-    env = {**base_env, "PYTHONIOENCODING": "utf-8"}
+    # PYTHONSAFEPATH (Python 3.11+): `python -m black` / a script must not import the
+    # project's black.py / click.py from the current folder
+    env = {**base_env, "PYTHONIOENCODING": "utf-8", "PYTHONSAFEPATH": "1"}
     return Invocation(argv, cwd, env, shlex.join(argv), resolved.source)
 
 
@@ -203,6 +209,7 @@ def _plan_wsl(
     wsl: tuple[str, str],
     root: Path | None,
     settings: ToolSettings,
+    trusted: bool,
     base_env: dict[str, str],
     is_file: Callable[[Path], bool],
     read_python: Callable[[Path | None], str | None],
@@ -217,7 +224,7 @@ def _plan_wsl(
     if in_root:
         assert root_parts is not None
         linux_cwd = root_parts[1]
-        python = read_python(root) or ""
+        python = (read_python(root) if trusted else None) or ""
     else:
         linux_cwd = posixpath.dirname(linux_file) or "/"
         python = ""
@@ -230,6 +237,7 @@ def _plan_wsl(
         args,
         tool_path=settings.tool_path,
         python=python,
+        safe=not trusted,
     )
     display = wslrun.wsl_display(distro, linux_cwd, [*(settings.tool_path or (spec.tool,)), *args])
     env = {**base_env, **wslrun.WSL_EXE_ENV}
@@ -244,10 +252,11 @@ async def format_text(
     path: Path | None,
     root: Path | None,
     settings: ToolSettings,
+    trusted: bool = True,
     search_path: str | None = None,
 ) -> Outcome:
     """Format ``text`` (the buffer) with the project's tool; never raises for a failed
-    tool — see :class:`Failed`."""
+    tool — see :class:`Failed`. ``trusted``: see :func:`plan_invocation`."""
     if not text.strip():
         return Unchanged()
     coding = declared_encoding(text)
@@ -260,6 +269,7 @@ async def format_text(
             path=path,
             root=root,
             settings=settings,
+            trusted=trusted,
             search_path=search_path,
         )
     except lookup.ConfigError as e:

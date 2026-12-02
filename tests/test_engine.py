@@ -174,7 +174,7 @@ def test_plan_sets_utf8_io(project: Path) -> None:
         settings=ToolSettings(tool_path=tuple(fake_tool("echo"))),
         environ={},
     )
-    assert inv.env == {"PYTHONIOENCODING": "utf-8"}
+    assert inv.env is not None and inv.env["PYTHONIOENCODING"] == "utf-8"
     assert inv.cwd == str(project)
 
 
@@ -203,3 +203,51 @@ def test_is_python() -> None:
     assert is_python("plain", Path("x.pyi"))
     assert not is_python("markdown", Path("README.md"))
     assert not is_python("plain", None)
+
+
+def test_plan_sets_pythonsafepath(project: Path) -> None:
+    """`python -m black` in the project folder must not import the project's black.py."""
+    inv = plan_invocation(
+        BLACK,
+        path=None,
+        root=project,
+        settings=ToolSettings(tool_path=tuple(fake_tool("echo"))),
+        environ={},
+    )
+    assert inv.env is not None and inv.env["PYTHONSAFEPATH"] == "1"
+
+
+def _make_exe(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("", encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+@pytest.mark.parametrize("trusted", [True, False])
+def test_untrusted_root_never_runs_the_projects_program(
+    project: Path, tmp_path: Path, trusted: bool
+) -> None:
+    import sys
+
+    scripts = "Scripts" if sys.platform == "win32" else "bin"
+    ext = ".exe" if sys.platform == "win32" else ""
+    venv_black = _make_exe(project / ".venv" / scripts / f"black{ext}")
+    py_black = _make_exe(project / "env" / scripts / f"black{ext}")
+    _make_exe(project / "env" / scripts / f"python{ext}")
+    on_path = _make_exe(tmp_path / "bin" / f"black{ext}")
+    inv = plan_invocation(
+        BLACK,
+        path=None,
+        root=project,
+        settings=ToolSettings(),
+        trusted=trusted,
+        environ={},
+        search_path=str(on_path.parent),
+        read_python=lambda _root: "env",
+    )
+    if trusted:
+        assert inv.argv[0] == str(py_black)
+    else:
+        assert inv.argv[0] == str(on_path)
+        assert str(venv_black) not in inv.argv and str(py_black) not in inv.argv

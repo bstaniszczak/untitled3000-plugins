@@ -18,6 +18,15 @@ text (the editor applies it as a minimal edit and saves) or None — also for ev
 is. The coroutine runs on the editor's asyncio loop, where the API must not be called, so a
 failure is queued and written to the Plugins log (with a status bar message) on the GUI
 thread: when the file has been saved (``file_saved``), or at the next save / command.
+**Trust.** A folder's own files must not choose the program that runs on save. So in a
+folder the editor does not trust (``ctx.is_trusted``, plugin API 1.4 / editor 0.6.0; an
+older editor has no trust at all and counts as "not trusted") the plugin takes ``tool_path``
+and ``extra_args`` from the user's settings only (``settings.inspect``; the manifest also
+marks them ``"scope": "machine"``) and looks for the tool on ``PATH`` / ``uvx`` only — no
+project interpreter (project.json ``python``), no ``.venv`` / ``venv`` (see
+:mod:`lookup`). It says so once (log + status bar); ``trust_changed`` re-arms the message.
+Trust is asked at every run, never cached.
+
 Without ``on_will_save`` (an editor before 0.3.0) the plugin offers the command only —
 re-saving from a ``file_saved`` handler would loop and fight the user, so it is
 deliberately not done.
@@ -26,6 +35,7 @@ deliberately not done.
 from __future__ import annotations
 
 import collections
+import contextlib
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -96,6 +106,7 @@ class Formatter:
         # on-save failures, appended on the editor's loop, written on the GUI thread
         # (deque.append / popleft are thread-safe)
         self._notes: collections.deque[Failed] = collections.deque()
+        self._told_untrusted = False
 
     # -- lifecycle ----------------------------------------------------------------------------
     def activate(self) -> None:
@@ -103,6 +114,8 @@ class Formatter:
             self.spec.command_id, self.run_command, kind="text", when=PYTHON_WHEN
         )
         self.ctx.on_dispose(self._cancel_all)
+        with contextlib.suppress(Exception):  # an editor that does not know the event
+            self.ctx.events.on("trust_changed", self._on_trust_changed)
         hook: Callable[..., Any] | None = getattr(self.ctx, "on_will_save", None)
         if callable(hook):
             disposable = hook(
@@ -132,8 +145,71 @@ class Formatter:
             task.cancel()
         self._notes.clear()
 
+    def is_trusted(self, root: Path | None, path: Path | None = None) -> bool:
+        """Whether the folder may choose the program: ``ctx.is_trusted`` (plugin API 1.4);
+        an editor without it, or an error asking, counts as not trusted."""
+        ask: Callable[..., Any] | None = getattr(self.ctx, "is_trusted", None)
+        if not callable(ask):
+            return False
+        try:
+            return ask(root if root is not None else path) is True
+        except Exception:
+            return False
+
+    def _user_layer(self, key: str, default: Any) -> Any:
+        """The user's value (else the default) of one of the plugin's settings, never the
+        project's. An editor without ``settings.inspect`` (before 0.5.0) cannot tell the
+        layers apart: the default."""
+        try:
+            layers = self.ctx.settings.inspect(key)
+        except Exception:
+            return default
+        if layers.has_user:
+            return layers.user
+        return layers.default if layers.has_default else default
+
     def settings(self) -> ToolSettings:
         return ToolSettings.from_lookup(self.ctx.settings.get_own)
+
+    def run_settings(self, root: Path | None, path: Path | None) -> tuple[ToolSettings, bool]:
+        """The settings for a run in ``root`` (the folder of ``path`` when there is no
+        project) and whether the folder is trusted: untrusted → ``tool_path`` /
+        ``extra_args`` from the user layer only."""
+        trusted = self.is_trusted(root, path)
+        if trusted:
+            return self.settings(), True
+        get_own = self.ctx.settings.get_own
+
+        def get(key: str, default: Any) -> Any:
+            if key in ("tool_path", "extra_args"):
+                return self._user_layer(key, default)
+            return get_own(key, default)
+
+        return ToolSettings.from_lookup(get), False
+
+    def _tell_untrusted(self, window: api.Window | None, trusted: bool) -> None:
+        """Once (until ``trust_changed``): this run does not use the project's tool."""
+        if trusted or self._told_untrusted:
+            return
+        self._told_untrusted = True
+        label = self.spec.label
+        known = callable(getattr(self.ctx, "is_trusted", None))
+        why = (
+            "this folder is not trusted"
+            if known
+            else "this editor cannot tell if a folder is trusted"
+        )
+        msg = (
+            f"{label}: {why} — using {label} from PATH or uvx, not the project's "
+            f"interpreter or .venv (trust the folder, or set {self.spec.plugin}.tool_path "
+            "in your user settings)"
+        )
+        self.ctx.log.info(msg)
+        self._status(window, msg)
+
+    def _on_trust_changed(self, _event: Any) -> None:
+        self._told_untrusted = False
+        self.ctx.log.info(f"{self.spec.label}: trust changed; the tool is looked up again")
 
     # -- the command ----------------------------------------------------------------------
     def run_command(self, c: api.CommandContext) -> None:
@@ -148,10 +224,14 @@ class Formatter:
             return
         text = view.text()
         root = window.project_root if window is not None else None
+        settings, trusted = self.run_settings(root, view.path)
+        self._tell_untrusted(window, trusted)
         previous = self._tasks.pop(view.id, None)
         if previous is not None:
             previous.cancel()
-        coro = format_text(self.spec, text, path=view.path, root=root, settings=self.settings())
+        coro = format_text(
+            self.spec, text, path=view.path, root=root, settings=settings, trusted=trusted
+        )
         holder: list[api.Task] = []
 
         def done(outcome: Outcome) -> None:
@@ -214,8 +294,7 @@ class Formatter:
         ``reason``, ``project_root``). Called on the GUI thread: reads the settings here;
         the returned coroutine touches no editor object. None: nothing to do."""
         self.flush_notes()
-        settings = self.settings()
-        if not settings.on_save:
+        if not self.settings().on_save:  # on_save is only a switch: harmless from a project
             return None
         path = getattr(save, "path", None)
         path = Path(path) if path is not None else None
@@ -225,15 +304,24 @@ class Formatter:
         if root is None:
             window = self.ctx.window
             root = window.project_root if window is not None else None
-        return self.on_save(str(save.text), path, root, settings)
+        settings, trusted = self.run_settings(root, path)
+        self._tell_untrusted(self.ctx.window, trusted)
+        return self.on_save(str(save.text), path, root, settings, trusted)
 
     async def on_save(
-        self, text: str, path: Path | None, root: Path | None, settings: ToolSettings
+        self,
+        text: str,
+        path: Path | None,
+        root: Path | None,
+        settings: ToolSettings,
+        trusted: bool = True,
     ) -> str | None:
         """The new text, or None: unchanged or failed (queued for :meth:`flush_notes`).
         Never raises, except ``CancelledError`` when the editor gives up waiting."""
         try:
-            outcome = await format_text(self.spec, text, path=path, root=root, settings=settings)
+            outcome = await format_text(
+                self.spec, text, path=path, root=root, settings=settings, trusted=trusted
+            )
         except Exception as e:  # a bug, not a tool failure: still never block the save
             outcome = Failed("error", f"{type(e).__name__}: {e}")
         if isinstance(outcome, Failed):

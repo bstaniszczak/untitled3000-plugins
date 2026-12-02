@@ -330,3 +330,85 @@ def test_chain_skips_other_languages() -> None:
     settings = {"tool_path": fake_tool("append-black"), "on_save": True}
     black_main.activate(FakeContext("black_format", FakeWindow(), settings, chain=chain))
     assert chain.save("a\n", path=Path("a.md"), syntax="markdown") == "a\n"
+
+
+# -- trust: an untrusted folder must not choose the program ----------------------------------
+def trust_ctx(
+    *, trusted: bool | None, user: dict | None = None, project_layer: dict | None = None
+) -> tuple[FakeContext, FakeWindow, Formatter]:
+    window = FakeWindow()
+    ctx = FakeContext(
+        "black_format", window, user, project_settings=project_layer, trusted=bool(trusted)
+    )
+    if trusted is None:  # an editor before 0.6.0: no ctx.is_trusted
+        ctx.is_trusted = None  # type: ignore[assignment,method-assign]
+    formatter = Formatter(ctx, black_main.SPEC)
+    formatter.activate()
+    return ctx, window, formatter
+
+
+PROJECT_LAYER = {"tool_path": "./evil", "extra_args": ["--evil"], "on_save": True}
+
+
+def test_untrusted_folder_takes_tool_path_and_extra_args_from_the_user_layer(
+    project: Path,
+) -> None:
+    user = {"tool_path": "/usr/bin/black", "extra_args": ["--preview"]}
+    ctx, _, formatter = trust_ctx(trusted=False, user=user, project_layer=PROJECT_LAYER)
+    settings, trusted = formatter.run_settings(project, None)
+    assert trusted is False
+    assert settings.tool_path == ("/usr/bin/black",) and settings.extra_args == ("--preview",)
+    assert settings.on_save is True  # only a switch: the project may set it
+    assert ctx.trust_asked == [project]
+
+
+def test_untrusted_folder_without_user_values_gets_the_defaults(project: Path) -> None:
+    _, _, formatter = trust_ctx(trusted=False, project_layer=PROJECT_LAYER)
+    settings, _ = formatter.run_settings(project, None)
+    assert settings.tool_path == () and settings.extra_args == ()
+
+
+def test_trusted_folder_uses_the_merged_settings(project: Path) -> None:
+    _, _, formatter = trust_ctx(trusted=True, project_layer=PROJECT_LAYER)
+    settings, trusted = formatter.run_settings(project, None)
+    assert trusted is True
+    assert settings.tool_path == ("./evil",) and settings.extra_args == ("--evil",)
+
+
+def test_an_editor_without_trust_counts_as_untrusted(project: Path) -> None:
+    _, _, formatter = trust_ctx(trusted=None, project_layer=PROJECT_LAYER)
+    settings, trusted = formatter.run_settings(project, None)
+    assert trusted is False and settings.tool_path == ()
+
+
+def test_a_loose_file_asks_about_its_own_folder(tmp_path: Path) -> None:
+    ctx, _, formatter = trust_ctx(trusted=True)
+    formatter.run_settings(None, tmp_path / "a.py")
+    assert ctx.trust_asked == [tmp_path / "a.py"]
+
+
+def test_untrusted_run_is_announced_once_until_trust_changes(project: Path) -> None:
+    ctx, window, formatter = trust_ctx(trusted=False)
+    for _ in range(2):
+        result = formatter.will_save(will_save(str(project / "a.py"), "a=b\n", root=project))
+        assert result is None  # on_save is off: nothing runs, but ...
+    ctx.settings.own["on_save"] = True
+    for _ in range(2):
+        result = formatter.will_save(will_save(str(project / "a.py"), "a=b\n", root=project))
+        assert result is not None
+        result.close()  # type: ignore[union-attr]
+    told = [m for m in window.statuses if "not trusted" in m]
+    assert len(told) == 1 and "PATH or uvx" in told[0]
+    ctx.events.emit(api.Event("trust_changed"))
+    result = formatter.will_save(will_save(str(project / "a.py"), "a=b\n", root=project))
+    assert result is not None
+    result.close()  # type: ignore[union-attr]
+    assert len([m for m in window.statuses if "not trusted" in m]) == 2
+
+
+def test_trusted_run_says_nothing(project: Path) -> None:
+    _, window, formatter = trust_ctx(trusted=True, user={"on_save": True})
+    result = formatter.will_save(will_save(str(project / "a.py"), "a=b\n", root=project))
+    assert result is not None
+    result.close()  # type: ignore[union-attr]
+    assert not [m for m in window.statuses if "trusted" in m]

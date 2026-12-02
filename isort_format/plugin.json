@@ -27,10 +27,12 @@
         "description": "Seconds isort may run; after that it is stopped and nothing changes (the first uvx run downloads isort and may need more). On save the editor's save budget (plugins.save_budget_ms, 10 s) caps it too"
       },
       "extra_args": {
+        "scope": "machine",
         "default": [],
         "description": "Extra command-line arguments for isort, e.g. [\"--profile\", \"black\"] (a list, or one string split like a shell)"
       },
       "tool_path": {
+        "scope": "machine",
         "default": "",
         "description": "The isort to run instead of the lookup (project.json interpreter, .venv, PATH, uvx): a path (relative to the project), a command, or a list like [\"python\", \"-m\", \"isort\"]. In a WSL project: a path or command inside the distribution"
       }

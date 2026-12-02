@@ -56,6 +56,25 @@ The first match wins:
    installed. The first uvx run downloads black and may need more than the default
    timeout, so run it once by hand or raise `timeout_s`.
 
+### Trusted folders only
+
+A folder's own files must not choose which program runs when you save, so the project's
+interpreter and virtual environment are used **only in a trusted folder** (*Project: Trust
+This Folder*, Untitled 3000 0.6.0 or newer):
+
+- **Untrusted folder** (or an editor older than 0.6.0, which has no trust): steps 2 and 3
+  are skipped and black comes from `PATH` or `uvx` only. `black_format.tool_path` and
+  `black_format.extra_args` count from your **user** settings only (they are
+  `"scope": "machine"`: a project's `.untitled/project.json` cannot set them), and a
+  relative `tool_path` is not resolved against the project. The plugin says so once in the
+  status bar and the Plugins log, and again after the trust changes.
+- `black_format.on_save` may still be set per project: it only says *whether* to format, not
+  *what* runs.
+- Every run sets `PYTHONSAFEPATH=1` (Python 3.11 and newer), so a `black.py` or `click.py`
+  in the project cannot shadow the real modules of `python -m black`.
+- On Windows programs are found only in absolute `PATH` folders, never in the current
+  (project) folder.
+
 **Requirements:** black installed in the project (or on `PATH`), or uv for the fallback.
 The plugin itself needs nothing beyond the editor.
 
