@@ -1090,5 +1090,5 @@ def activate(ctx: api.PluginContext) -> None:
     ctx.on_dispose(c64.stop)
     window = ctx.window
     for v in window.views() if window is not None else []:
-        if c64.is_source(v):
+        if c64.is_source(v) or is_bas(v):  # a .bas file: its folder is looked at
             c64.decorate(v)

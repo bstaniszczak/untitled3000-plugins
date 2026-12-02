@@ -302,6 +302,7 @@ class _Compiler:
         self.items: list[Item] = []
         self.pending_labels: list[str] = []
         self.counter = 0
+        self.used: set[str] = set()  # the labels some jump goes to
         self.blocks: list[dict[str, object]] = []
 
     def problem(self, tok: Tok, msg: str, sev: basic.Severity = "error", code: str = "") -> None:
@@ -373,6 +374,7 @@ class _Compiler:
         self.pending_labels.append(label)
 
     def ref(self, label: str, tok: Tok) -> Tok:
+        self.used.add(label)
         return Tok("ref", label, tok.line, tok.col, tok.end, label)
 
     def line(self, toks: list[Tok]) -> None:
@@ -452,8 +454,9 @@ class _Compiler:
             if block.get("else"):
                 self.problem(head, "ELSE already came in this IF")
                 return
-            self.emit([Tok("kw", "goto", head.line, head.col), self.ref(end, head)], head.line,
-                      ends=True)  # fmt: skip
+            if not self.falls_out():
+                self.emit([Tok("kw", "goto", head.line, head.col), self.ref(end, head)],
+                          head.line, ends=True)  # fmt: skip
             self.place(str(block["next"]))
             cond = toks[1:]
             if word == "else" and cond and cond[0].text == "if":
@@ -476,6 +479,19 @@ class _Compiler:
         if block.get("next"):
             self.place(str(block["next"]))
         self.place(end)
+
+    def falls_out(self) -> bool:
+        """The branch so far ends with a GOTO / RETURN / END … that always runs (not under
+        an IF, no label in between): the jump past the rest of the IF block is not needed."""
+        if not self.items or self.pending_labels:
+            return False
+        toks = self.items[-1].toks
+        if any(t.kind == "kw" and t.text == "if" for t in toks):
+            return False
+        last = max((i for i, t in enumerate(toks) if t.kind == "colon"), default=-1)
+        first = toks[last + 1] if last + 1 < len(toks) else None
+        return first is not None and first.kind == "kw" and first.text in (
+            "goto", "return", "end", "run", "stop")
 
     def cond_jump(self, cond: list[Tok], label: str, at: Tok, negate: bool) -> None:
         """``IF (cond)=0 THEN label`` (negate) or ``IF cond THEN label``."""
@@ -612,7 +628,7 @@ class _Compiler:
                 out.append(t)
             elif t.text not in self.out.label_lines:
                 self.problem(t, f"there is no label {t.text}", code="label")
-                out.append(t)
+                out.append(Tok("bad", t.text, t.line, t.col, t.end))
             else:
                 ref = self.ref(t.text, t)
                 out.append(ref)
@@ -681,7 +697,7 @@ class _Compiler:
         prev = ""
         for t in toks:
             if t.kind == "ref":
-                s = str(numbers[t.label]) if numbers is not None else "9" * REF_WIDTH
+                s = str(numbers.get(t.label, 0)) if numbers is not None else "9" * REF_WIDTH
             elif t.kind == "name":
                 s = self.out.basic_name(t.text)
             else:
@@ -702,6 +718,11 @@ class _Compiler:
             prev = s or prev
         return out, cols
 
+    def landing(self, label: str) -> bool:
+        """A label that starts a new line: the user's own (a place to stop at, shown on hover)
+        and the generated ones some jump goes to; unused generated ones cost nothing."""
+        return not label.startswith("\0") or label in self.used
+
     def number(self) -> None:
         # group the items into numbered lines
         groups: list[list[Item]] = []
@@ -712,7 +733,7 @@ class _Compiler:
             new = (
                 not groups
                 or not self.pack
-                or bool(item.labels)
+                or any(self.landing(lab) for lab in item.labels)
                 or groups[-1][-1].ends_line
                 or REF_WIDTH + 1 + size + 1 + length > basic.SCREEN_LINE
             )
@@ -723,7 +744,7 @@ class _Compiler:
                 groups[-1].append(item)
                 size += 1 + length
         # labels at the very end: a line with END to land on
-        if self.pending_labels:
+        if any(self.landing(lab) for lab in self.pending_labels):
             groups.append([Item([Tok("kw", "end", 0, 0)], self.items[-1].line if self.items
                                 else 0, self.pending_labels)])  # fmt: skip
             self.pending_labels = []

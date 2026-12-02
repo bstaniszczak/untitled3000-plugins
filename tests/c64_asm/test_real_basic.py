@@ -27,13 +27,13 @@ PROGRAMS = [
     "10 for i=1 to 10 step 2:print i;:next i\n20 if a<>b then 10\n"
     '30 on x goto 10,20:on y gosub 10\n40 a$=chr$(147)+left$("abc",2):b=peek(197)\n',
     '10 rem a remark: with "quotes"\n20 data 1,2,"x:y",3:read a\n30 input "name";n$\n'
-    "40 get k$:if k$=\"\" then 40\n50 print tab(5)spc(2)fn a(3):def fn a(x)=x^2\n",
+    '40 get k$:if k$="" then 40\n50 print tab(5)spc(2)fn a(3):def fn a(x)=x^2\n',
     '10 a$="{rvon}{CBM-A}{SHIFT-A}{$41}{147}{2 down}{left}{home}{f1}{pur}\\^_~[]@"\n'
     "20 x=1e10:y=.5:z%=-3:print x;y;z%\n30 sys 49152:wait 198,1:end\n",
     "10 go to 20\n20 list 10-20\n30 run 10\n40 stop:cont:clr:new\n",
-    "10 a=val(\"12\")+asc(\"a\")+len(\"xyz\")+sgn(-1)+int(2.5)+abs(-1)+sqr(4)+rnd(1)\n"
+    '10 a=val("12")+asc("a")+len("xyz")+sgn(-1)+int(2.5)+abs(-1)+sqr(4)+rnd(1)\n'
     "20 b=log(1)+exp(0)+cos(0)+sin(0)+tan(0)+atn(0)+fre(0)+pos(0)+usr(0)\n"
-    "30 c$=str$(1)+right$(\"ab\",1)+mid$(\"abc\",2,1):open1,8,15:close1:print#1,a:input#1,a\n",
+    '30 c$=str$(1)+right$("ab",1)+mid$("abc",2,1):open1,8,15:close1:print#1,a:input#1,a\n',
 ]
 
 
@@ -95,6 +95,21 @@ main:
   if counter < 3 then
     goto main
   end if
+total = 0
+i = 0
+do while i < 10
+  i = i + 1
+  if i > 5 then
+    total = total + i * 2  ' 6 … 10: 80
+  else
+    total = total + i  ' 1 … 5: 15
+  end if
+loop
+n = 3
+while n > 0
+  total = total + 5  ' 15
+  n = n - 1
+wend
 done:
   goto done
 """
@@ -207,6 +222,7 @@ def test_structured_program_runs(tmp_path: Path) -> None:
         assert line == done
         long = {v["name"]: v["value"] for v in variables}
         assert long[out.basic_name("counter").upper()] == "3"
+        assert long[out.basic_name("total").upper()] == "110"
         st = s.methods["state"]({"memory_start": 0xD020, "memory_length": 1})
         assert int(st["memory"]["bytes"], 16) & 0x0F == 5
         time.sleep(0.1)

@@ -403,6 +403,10 @@ class BasicSupport:
         reg = api.Region(base + t.col, base + t.end)
         result = self.results.get(view.id)
         out = result.output if result is not None else None
+        nxt = toks[k + 1] if k + 1 < len(toks) else None
+        if t.text == "end" and nxt is not None and nxt.text == "if":
+            return api.Hover("**END IF** · structured BASIC (lowered to IF / GOTO)",
+                             api.Region(base + t.col, base + nxt.end))  # fmt: skip
         if t.kind == "kw":
             return api.Hover(keyword_markdown(basic.TOKENS[t.text], t.text), reg)
         if t.kind == "word":
@@ -440,9 +444,9 @@ class BasicSupport:
     def address_markdown(self, view: api.View, word: str, kw: int) -> str:
         from .main import number_markdown
 
-        try:
-            value = int(word)
-        except ValueError:
+        try:  # a structured file may write $d020 or %101
+            value = int(word[1:], {"$": 16, "%": 2}[word[0]]) if word[:1] in "$%" else int(word)
+        except (ValueError, KeyError, IndexError):
             return word
         md = number_markdown(word, value)
         if kw == 0x9E and view.path is not None:

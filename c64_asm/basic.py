@@ -18,6 +18,7 @@ Pure Python, standard library only, no editor API: the plugin calls it in worker
 
 from __future__ import annotations
 
+import bisect
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Literal
@@ -238,6 +239,9 @@ def keyword_bytes(kw: str) -> bytes:
 
 
 _KW_BYTES: tuple[bytes, ...] = tuple(keyword_bytes(kw) for kw in KEYWORDS)
+_BY_FIRST: dict[int, list[tuple[int, bytes]]] = {}
+for _t, _kw in enumerate(_KW_BYTES):
+    _BY_FIRST.setdefault(_kw[0], []).append((_t, _kw))
 
 
 def parse_brace(text: str, i: int) -> tuple[bytes, int] | str | None:
@@ -321,7 +325,8 @@ class Line:
 def _match_keyword(text: str, i: int) -> tuple[int, int] | None:
     """The keyword at ``text[i]`` as the C64 finds it (the first in token order; a shifted
     letter ends an abbreviation): (token, characters)."""
-    for t, kw in enumerate(_KW_BYTES):
+    first = char_byte(text[i])
+    for t, kw in _BY_FIRST.get(first or 0, ()):
         n = len(kw)
         for j in range(n):
             if i + j >= len(text):
@@ -877,8 +882,9 @@ def _keywords_in_names(line: Line) -> list[Problem]:
             at_start = False
     out: list[Problem] = []
     pieces = [p for p in line.pieces if p.kind in ("keyword", "variable")]
+    starts = [p.start for p in pieces]
     for a, b in _words(text, line):
-        inside = [p for p in pieces if a <= p.start < b]
+        inside = pieces[bisect.bisect_left(starts, a) : bisect.bisect_left(starts, b)]
         kws = [p for p in inside if p.kind == "keyword"]
         names = [p for p in inside if p.kind == "variable"]
         if not kws or not names:

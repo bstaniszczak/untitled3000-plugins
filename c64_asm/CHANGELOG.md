@@ -8,6 +8,34 @@ All notable changes to this plugin are documented here. The format follows
 
 ### Added
 
+- **Commodore BASIC V2** in `.bas` files (petcat's text form; `c64_asm.basic_files` picks
+  which `.bas` files: `auto` = a folder with other C64 files, or a `{clr}`-style control
+  code in the file). Colours, hovers (keywords with their tokens, control codes, the memory
+  map after POKE / PEEK / SYS / WAIT, the assembly label at a SYS address from the build
+  folder's VICE labels), completion of keywords and control code names, F12 to a jump
+  target, **C64: Find BASIC References** (Shift+F12), **C64: Go to BASIC Line**, and
+  diagnostics: missing targets, duplicate / out-of-order / missing line numbers, numbers
+  over 63999, lines over 80 characters or 255 bytes, variables that collide in their first
+  two letters, keywords inside names, unknown control codes.
+- A pure-Python BASIC tokenizer (the BASIC ROM's CRUNCH rules; bytes equal to `petcat -w2`
+  except where petcat differs from the C64), the build into `build/<name>.prg` at `$0801`,
+  and `petcat` as an option (`c64_asm.basic_tokenizer`, `c64_asm.petcat`: user settings
+  only, `"scope": "machine"`). **C64: Open BASIC PRG as Listing** detokenizes a `.prg`.
+- **C64: Renumber BASIC**: start and step from a dialog (or the command's arguments), every
+  GOTO / GOSUB / THEN / ON … GOTO / RUN / LIST / GO TO target renumbered, one undo.
+- Debugging BASIC in VICE: F9 breakpoints on BASIC lines (VICE checkpoints on the ROM's
+  line loop with a CURLIN condition), F10 / F11 to the next BASIC line, the line being run
+  lit up, a stop on BASIC errors with the error's name, and the BASIC variables (floats,
+  integers, strings, arrays) in the C64 Debug pane. The backend gained `basic_breakpoints`,
+  `basic_step` and `basic_memory`; the VICE client `set_condition`.
+- **Structured BASIC** in `.sbas` files: no line numbers; `name:` labels for GOTO / GOSUB /
+  THEN / ON … GOTO / RUN; free indentation, `'` comments, `\` continuation; long names
+  mapped to unique two-letter names (shown on hover and in the debugger); `const`; block
+  IF / ELSEIF / ELSE / END IF, DO / LOOP WHILE / UNTIL, WHILE / WEND, EXIT DO / WHILE;
+  statements packed into numbered lines up to 80 characters (`c64_asm.basic_start`,
+  `basic_step`, `basic_pack`, `basic_strip_rem`). **C64: Show Generated BASIC** (Ctrl+K, B)
+  shows the listing next to the source with the caret's line synchronised; diagnostics,
+  breakpoints, stepping and VICE errors map back to the source lines.
 - **C64: Show 6502 Code** (Ctrl+K, 6 in a C64 `.c` file; a preview provider, **6502**): the
   6502 assembly cc65 makes of the buffer (unsaved text too) next to it, compiled in the
   background a moment after typing pauses (one compile per tab, a newer one kills the
