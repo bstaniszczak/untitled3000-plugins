@@ -24,6 +24,7 @@ stops the scan between files; the next one carries on where it stopped.
 
 from __future__ import annotations
 
+import logging
 import os
 import stat
 import threading
@@ -71,6 +72,16 @@ def never() -> bool:
     return False
 
 
+def inside(path: str, root: str) -> bool:
+    """``path`` (a real path) is ``root`` (a real path) or lies under it."""
+    try:
+        return os.path.commonpath([os.path.normcase(path), os.path.normcase(root)]) == (
+            os.path.normcase(root)
+        )
+    except ValueError:  # another drive on Windows
+        return False
+
+
 def lang_of(path: str) -> str | None:
     return LANG_OF_EXT.get(os.path.splitext(path)[1].lower())
 
@@ -83,6 +94,7 @@ class Index:
         self.files: dict[str, tuple[float, int, str, FileSymbols]] = {}
         self.scanned = 0.0
         self.truncated = False
+        self.logged_failure = False
         self.lock = threading.Lock()
 
     def refresh(self, force: bool = False, cancelled: Callable[[], bool] = never) -> None:
@@ -92,6 +104,7 @@ class Index:
         if not force and time.monotonic() - self.scanned < RESCAN_S:
             return
         seen: set[str] = set()
+        real_root = os.path.realpath(self.root)
         count = 0
         truncated = False
         for dirpath, dirnames, filenames in os.walk(self.root):
@@ -103,6 +116,8 @@ class Index:
                 if cancelled():
                     raise Cancelled
                 path = os.path.realpath(os.path.join(dirpath, name))
+                if not inside(path, real_root):
+                    continue  # a symlink out of the project: not read
                 lang = lang_of(path)
                 if lang is None:
                     continue
@@ -128,7 +143,12 @@ class Index:
                     if len(data) > MAX_FILE:  # it grew since the stat
                         continue
                     symbols = extract(lang, data)
-                except (OSError, ValueError):
+                except OSError:
+                    continue
+                except Exception as e:  # a parser bug on one file must not stop the scan
+                    if not self.logged_failure:
+                        self.logged_failure = True
+                        logging.getLogger("code_peek").warning("cannot index %s: %r", path, e)
                     continue
                 self.files[path] = (st.st_mtime, st.st_size, lang, symbols)
             if truncated:
