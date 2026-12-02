@@ -6,8 +6,14 @@ Methods (params → result):
   listens (it starts a moment after its window).
 * ``autostart`` ``{path}``; ``breakpoints`` ``{addresses}`` → ``{numbers}`` (replaces the
   earlier ones); ``resume``; ``pause``; ``step`` ``{over}``; ``step_out``.
-* ``state`` ``{memory_start, memory_length, disasm_length}`` → ``{registers, memory,
-  code}`` — the registers, a memory window and the bytes from PC (for the disassembly).
+* ``state`` ``{memory_start, memory_length, disasm_length, variables?}`` → ``{registers,
+  memory, code, variables}`` — the registers, a memory window, the bytes from PC (for the
+  disassembly) and the bytes of each ``[address, size]`` of ``variables`` (hex).
+* ``lines`` ``{ranges, starts, functions}`` — a C program's line table (``cstep``);
+  ``c_step`` ``{mode: over|into|out}`` → ``{kind: stopped|running, pc}`` — a step by C
+  lines: no events while it runs, then one ``stopped`` (or ``resumed`` when it had to let
+  the program run with temporary breakpoints on the line starts; they go at the next
+  ``state`` / ``c_step`` / ``breakpoints`` / ``resume``).
 * ``quit`` — closes VICE.
 
 Notifications to the editor: ``event`` ``{kind: stopped|resumed|jam|closed, pc?}``.
@@ -15,10 +21,18 @@ Notifications to the editor: ``event`` ``{kind: stopped|resumed|jam|closed, pc?}
 
 from __future__ import annotations
 
+import threading
 import time
 from typing import Any
 
+from . import cstep
 from . import vicemon as vm
+
+# how long a single step may take before the CPU counts as running (a JSR stepped over that
+# does not return: waiting for a key, an endless loop)
+STEP_WAIT = 2.0
+MAX_VARIABLES = 64
+MAX_VARIABLE_BYTES = 256
 
 NOT_CONNECTED = 1001
 FAILED = 1002
@@ -30,6 +44,12 @@ class Debugger:
         self.client: vm.Client | None = None
         self.names: dict[int, str] = {}
         self.checkpoints: list[int] = []
+        self.addresses: set[int] = set()  # the user's breakpoints
+        self.temporary: list[int] = []  # a C step's checkpoints on the line starts
+        self.lines = cstep.Lines({})
+        self.quiet = False  # a C step runs: its stops are not the editor's business
+        self.stops = 0
+        self.cond = threading.Condition()
 
     def need(self) -> vm.Client:
         if self.client is None or self.client.closed:
@@ -38,8 +58,15 @@ class Debugger:
 
     def on_event(self, msg: vm.Message) -> None:
         info = vm.describe_event(msg, self.names)
-        if info is not None and info["kind"] != "registers":
-            self.server.notify("event", info)
+        if info is None:
+            return
+        if info["kind"] in ("stopped", "jam", "closed"):
+            with self.cond:
+                self.stops += 1
+                self.cond.notify_all()
+        if info["kind"] == "registers" or (self.quiet and info["kind"] != "closed"):
+            return
+        self.server.notify("event", info)
 
     def connect(self, params: dict[str, Any]) -> dict[str, Any]:
         host = str(params.get("host") or "127.0.0.1")
@@ -71,15 +98,29 @@ class Debugger:
 
     def breakpoints(self, params: dict[str, Any]) -> dict[str, Any]:
         c = self.need()
+        self.clear_temporary()
         for n in self.checkpoints:
             self.run(c.delete_checkpoint, n)
-        self.checkpoints = [
-            self.run(c.set_checkpoint, int(a) & 0xFFFF) for a in params.get("addresses", [])
-        ]
+        addresses = [int(a) & 0xFFFF for a in params.get("addresses", [])]
+        self.checkpoints = [self.run(c.set_checkpoint, a) for a in addresses]
+        self.addresses = set(addresses)
         return {"numbers": self.checkpoints}
+
+    def clear_temporary(self) -> None:
+        if self.temporary and self.client is not None and not self.client.closed:
+            for n in self.temporary:
+                self.run(self.client.delete_checkpoint, n)
+        self.temporary = []
+
+    def resume(self) -> dict[str, Any]:
+        c = self.need()
+        self.clear_temporary()
+        self.run(c.resume)
+        return {}
 
     def state(self, params: dict[str, Any]) -> dict[str, Any]:
         c = self.need()
+        self.clear_temporary()
         regs = self.run(c.registers, self.names)
         start = int(params.get("memory_start", 0)) & 0xFFFF
         length = max(1, min(int(params.get("memory_length", 256)), 1024))
@@ -87,13 +128,73 @@ class Debugger:
         mem = self.run(c.memory, start, end)
         pc = regs.get("PC", 0)
         code = self.run(c.memory, pc, min(pc + int(params.get("disasm_length", 48)), 0xFFFF))
+        variables = []
+        for item in list(params.get("variables") or [])[:MAX_VARIABLES]:
+            addr = int(item[0]) & 0xFFFF
+            size = max(1, min(int(item[1]), MAX_VARIABLE_BYTES))
+            variables.append(self.run(c.memory, addr, min(addr + size - 1, 0xFFFF)).hex())
         return {"registers": regs, "memory": {"start": start, "bytes": mem.hex()},
-                "code": {"start": pc, "bytes": code.hex()}}  # fmt: skip
+                "code": {"start": pc, "bytes": code.hex()}, "variables": variables}  # fmt: skip
+
+    def set_lines(self, params: dict[str, Any]) -> dict[str, Any]:
+        self.lines = cstep.Lines(params)
+        return {}
+
+    def c_step(self, params: dict[str, Any]) -> dict[str, Any]:
+        mode = str(params.get("mode", "over"))
+        if mode not in cstep.MODES:
+            raise self.server.Error(FAILED, f"unknown step: {mode}")
+        c = self.need()
+        self.clear_temporary()
+        machine = Machine(self, c)
+        self.quiet = True
+        try:
+            result = cstep.step(machine, self.lines, mode, frozenset(self.addresses))
+            if result.kind == "running":
+                # any monitor command stops the CPU: set the line starts' checkpoints, run on
+                pc, _ = machine.regs()
+                self.temporary = [
+                    self.run(c.set_checkpoint, a) for a in self.lines.checkpoints(mode, pc)
+                ]
+            c.call(vm.PING)  # the answer comes after every event of the steps above
+        finally:
+            self.quiet = False
+        if result.kind == "running":
+            self.run(c.resume)
+            return {"kind": "running", "pc": result.pc}
+        pc, _ = machine.regs()
+        self.server.notify("event", {"kind": "stopped", "pc": pc})
+        return {"kind": "stopped", "pc": pc}
 
     def close(self) -> None:
         if self.client is not None:
             self.client.close()
             self.client = None
+
+
+class Machine:
+    """:class:`cstep.Machine` on a VICE connection: a step waits for VICE's stop event."""
+
+    def __init__(self, dbg: Debugger, client: vm.Client) -> None:
+        self.dbg = dbg
+        self.client = client
+
+    def regs(self) -> tuple[int, int]:
+        regs = self.dbg.run(self.client.registers, self.dbg.names)
+        return int(regs.get("PC", 0)), int(regs.get("SP", 0))
+
+    def read(self, address: int, length: int) -> bytes:
+        address &= 0xFFFF
+        return self.dbg.run(self.client.memory, address, min(address + length - 1, 0xFFFF))
+
+    def advance(self, over: bool) -> bool:
+        cond = self.dbg.cond
+        with cond:
+            before = self.dbg.stops
+        self.dbg.run(self.client.step, over)
+        with cond:
+            return cond.wait_for(lambda: self.dbg.stops > before or self.client.closed,
+                                 timeout=STEP_WAIT) and not self.client.closed  # fmt: skip
 
 
 def setup(server: Any) -> Debugger:
@@ -105,11 +206,13 @@ def setup(server: Any) -> Debugger:
     method("connect", lambda p: dbg.connect(p or {}))
     method("autostart", lambda p: dbg.run(dbg.need().autostart, str((p or {}).get("path"))) or {})
     method("breakpoints", lambda p: dbg.breakpoints(p or {}))
-    method("resume", lambda p: dbg.run(dbg.need().resume) or {})
+    method("resume", lambda p: dbg.resume())
     method("pause", lambda p: dbg.run(dbg.need().pause) or {})
     method("step", lambda p: dbg.run(dbg.need().step, bool((p or {}).get("over"))) or {})
     method("step_out", lambda p: dbg.run(dbg.need().step_out) or {})
     method("state", lambda p: dbg.state(p or {}))
+    method("lines", lambda p: dbg.set_lines(p or {}))
+    method("c_step", lambda p: dbg.c_step(p or {}))
 
     def quit_vice(params: Any) -> dict[str, Any]:
         if dbg.client is not None:

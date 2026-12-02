@@ -2,7 +2,7 @@
   "name": "c64_asm",
   "display_name": "C64 Studio",
   "version": "0.1.0",
-  "description": "6502 assembly for the Commodore 64: colours, cycle counts in the gutter, hovers with opcodes and the C64's memory map, completion; build with ACME, 64tass or KickAssembler, run and debug in VICE (breakpoints, stepping, registers, memory, disassembly), a sprite editor and .d64 disk images.",
+  "description": "6502 assembly and C (cc65) for the Commodore 64: colours, cycle counts in the gutter, hovers with opcodes, the C64's memory map and the cc65 library, completion; build with ACME, 64tass, KickAssembler or cc65, run and debug in VICE (breakpoints, stepping by instructions or C lines, registers, memory, disassembly, C variables), a sprite editor and .d64 disk images.",
   "author": "Piotr Stankiewicz",
   "entry": "main:activate",
   "min_editor_version": "0.5.0",
@@ -14,12 +14,12 @@
       {
         "id": "c64_asm.build",
         "title": "C64: Build PRG",
-        "description": "Assemble the current file into build/<name>.prg with ACME, 64tass or KickAssembler (setting c64_asm.assembler); errors and warnings become diagnostics."
+        "description": "Build the current file into build/<name>.prg: assembly with ACME, 64tass or KickAssembler (setting c64_asm.assembler), C with cc65 (the folder's .c and .s files); errors and warnings become diagnostics."
       },
       {
         "id": "c64_asm.run",
         "title": "C64: Build and Run in VICE",
-        "description": "Assemble the current file and start the .prg in VICE (x64sc), with the labels loaded into its monitor; a VICE started before is closed first (c64_asm.restart_vice)."
+        "description": "Build the current file (assembly or C) and start the .prg in VICE (x64sc), with the labels loaded into its monitor; a VICE started before is closed first (c64_asm.restart_vice)."
       },
       {
         "id": "c64_asm.toggle_cycles",
@@ -29,7 +29,7 @@
       {
         "id": "c64_asm.debug",
         "title": "C64: Debug in VICE",
-        "description": "Build the current file and run it in VICE under the plugin's debugger: breakpoints on lines (F9), F5 continue, F6 pause, F10 / F11 / Shift+F11 step over / into / out, Shift+F5 stop; registers, memory and the disassembly in the C64 Debug pane. Needs ACME or 64tass (their listing maps lines to addresses)."
+        "description": "Build the current file and run it in VICE under the plugin's debugger: breakpoints on lines (F9), F5 continue, F6 pause, F10 / F11 / Shift+F11 step over / into / out (by C lines in a C program), Ctrl+F11 one instruction, Shift+F5 stop; registers, memory, the disassembly and C variables in the C64 Debug pane. Needs ACME, 64tass (their listing maps lines to addresses) or cc65 (ld65's debug file)."
       },
       {
         "id": "c64_asm.toggle_breakpoint",
@@ -44,17 +44,22 @@
       {
         "id": "c64_asm.step_over",
         "title": "C64: Step Over",
-        "description": "Run the next instruction; a JSR runs to its return."
+        "description": "Run the next instruction (a JSR runs to its return); in a C program, the current C line (calls run through)."
       },
       {
         "id": "c64_asm.step_into",
         "title": "C64: Step Into",
-        "description": "Run the next instruction."
+        "description": "Run the next instruction; in a C program, to the next C line, into a called C function."
       },
       {
         "id": "c64_asm.step_out",
         "title": "C64: Step Out",
-        "description": "Run to the RTS of the current subroutine."
+        "description": "Run to the RTS of the current subroutine; in a C program, until the current C function returns."
+      },
+      {
+        "id": "c64_asm.step_instruction",
+        "title": "C64: Step Instruction",
+        "description": "Run one instruction, also in a C program (where F10 / F11 step by C lines)."
       },
       {
         "id": "c64_asm.stop_debug",
@@ -75,6 +80,16 @@
         "id": "c64_asm.build_disk",
         "title": "C64: Build Disk Image (.d64)",
         "description": "Build the .prg and put it on a .d64 disk image next to it (VICE's c1541)."
+      },
+      {
+        "id": "c64_asm.setup_c_project",
+        "title": "C64: Set Up C Project",
+        "description": "Write compile_flags.txt into the project folder for clangd: cc65's include folder and predefined macros, cc65's keywords defined away (asks before replacing an existing file)."
+      },
+      {
+        "id": "c64_asm.new_c_program",
+        "title": "C64: New C Program",
+        "description": "Create main.c with a small C64 program in the project folder (in a new tab when main.c exists)."
       }
     ],
     "keymap": [
@@ -143,6 +158,13 @@
       },
       {
         "keys": [
+          "ctrl+f11"
+        ],
+        "command": "c64_asm.step_instruction",
+        "when": "c64_asm.stopped"
+      },
+      {
+        "keys": [
           "shift+f5"
         ],
         "command": "c64_asm.stop_debug",
@@ -176,7 +198,7 @@
       },
       "output_dir": {
         "default": "build",
-        "description": "Where the .prg, the VICE labels, the listing and the .d64 go, relative to the source file's folder; a project's value must stay inside that folder (no absolute path, no .. or symbolic link out of it), only your user settings may name another folder"
+        "description": "Where the .prg, the VICE labels, the listing (the debug file, map and object files for C) and the .d64 go, relative to the source file's folder; a project's value must stay inside that folder (no absolute path, no .. or symbolic link out of it), only your user settings may name another folder"
       },
       "extra_args": {
         "default": [],
@@ -213,6 +235,33 @@
         "default": "c1541",
         "description": "VICE's disk tool for C64: Build Disk Image (a name on PATH or a full path); read from the user settings only (a project's value is ignored)",
         "scope": "machine"
+      },
+      "cl65": {
+        "default": "cl65",
+        "description": "The cc65 suite's cl65 (a name on PATH or a full path); the plugin runs cc65, ca65 and ld65 from its folder. Read from the user settings only (a project's value is ignored)",
+        "scope": "machine"
+      },
+      "cc65_args": {
+        "default": [],
+        "description": "More arguments for cc65 (the C compiler), e.g. [\"-DDEBUG=1\"]; read from the user settings only (a project's value is ignored)",
+        "scope": "machine"
+      },
+      "ld65_args": {
+        "default": [],
+        "description": "More arguments for ld65 (the linker), e.g. [\"-C\", \"/full/path/my.cfg\"]; read from the user settings only (a project's value is ignored)",
+        "scope": "machine"
+      },
+      "cc65_optimize": {
+        "default": "-O",
+        "description": "cc65's optimisation: -O, -Oi (inline runtime helpers), -Or (register variables), -Os (inline known functions), combined (-Oirs), or none (the most exact stepping)"
+      },
+      "c_files": {
+        "default": "auto",
+        "description": "Which C files (.c / .h) get the C64 keys, hovers and completion: auto (a file including a cc65-only header such as c64.h, cbm.h or peekpoke.h, or in a folder set up by C64: Set Up C Project), always, or never"
+      },
+      "c_check_on_save": {
+        "default": true,
+        "description": "Run cc65 on a C file when it is saved (into a temporary folder) and show its errors and warnings"
       }
     },
     "panes": [

@@ -1,6 +1,8 @@
 """Debugging in VICE: breakpoints on source lines, run / pause / step, the registers, a
 memory window and the disassembly at PC — through VICE's binary monitor, spoken to by the
-``debugger`` backend.
+``debugger`` backend. Assembly programs map lines to addresses with the assembler's
+listing; C programs (cc65) with ld65's debug file, which also gives stepping by C lines
+(the backend's ``c_step``) and the global variables.
 
 The plugin API lets plugins start the editor's own debugger only for its adapters, so the
 C64 debugger has its own keys (F5 / F9 / F10 / F11 … in assembly files and while a session
@@ -17,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 from untitled3000 import api
 
 from . import assemblers as asm
-from . import disasm
+from . import dbgfile, disasm
 from .listing import SourceMap, norm_path, parse_acme_report, parse_tass_listing
 
 if TYPE_CHECKING:
@@ -32,6 +34,10 @@ HOST = "127.0.0.1"
 # The listing is read and parsed in a worker thread; a bigger one is refused (a program
 # fits in 64 K, so this is a generated data include gone wrong).
 MAX_LISTING = 32 * 1024 * 1024
+# a C step can run thousands of single steps before it stops
+C_STEP_TIMEOUT = 120.0
+# the variables read at each stop (the pane lists them)
+MAX_SHOWN_VARIABLES = 64
 
 
 def monitor_port(wanted: int) -> int | None:
@@ -47,10 +53,17 @@ def monitor_port(wanted: int) -> int | None:
 
 
 class Session:
-    def __init__(self, vice: subprocess.Popen[bytes], build: asm.Build, smap: SourceMap) -> None:
+    def __init__(
+        self,
+        vice: subprocess.Popen[bytes],
+        build: asm.Build,
+        smap: SourceMap,
+        info: dbgfile.DebugInfo | None = None,
+    ) -> None:
         self.vice = vice
         self.build = build
         self.smap = smap
+        self.info = info  # a C program's debug information: C stepping, variables
         self.armed = False  # the autostart's own stops are over: the next resume is ours
         self.running = False  # VICE resumed after that: stops now are the program's
         self.stopped = False
@@ -127,10 +140,14 @@ class Debugger:
 
     def launch(self, build: asm.Build) -> None:
         window = self.ctx.window
+        if build.kind == "cc65":
+            self.launch_c(build)
+            return
         if build.listing is None or not build.listing.exists():
             if window is not None:
                 window.show_error(
-                    "C64: debugging needs ACME or 64tass (a listing of addresses per line)"
+                    "C64: debugging needs ACME, 64tass or cc65 (a listing of addresses per "
+                    "line, or ld65's debug file)"
                 )
             return
         listing = build.listing
@@ -153,7 +170,32 @@ class Debugger:
         self.ctx.run_async(work, on_done=lambda smap: self.open_session(build, smap),
                            on_error=failed)  # fmt: skip
 
-    def open_session(self, build: asm.Build, smap: SourceMap) -> None:
+    def launch_c(self, build: asm.Build) -> None:
+        """A cc65 build: ld65's debug file read and parsed in a worker (lines of the
+        library's modules and of the build's generated assembly left out)."""
+        window = self.ctx.window
+        dbg = build.debug_info
+        if dbg is None or not dbg.exists():
+            if window is not None:
+                window.show_error("C64: the build wrote no debug file (ld65 --dbgfile)")
+            return
+        base = build.source.parent if build.source is not None else build.prg.parent
+        skip = build.prg.parent / "obj"
+
+        def work() -> tuple[SourceMap, dbgfile.DebugInfo]:
+            info = dbgfile.read(dbg, base, skip=skip)
+            return info.source_map(), info
+
+        def failed(exc: BaseException) -> None:
+            if window is not None:
+                window.show_error(f"C64: could not read the debug file: {exc}")
+
+        self.ctx.run_async(work, on_done=lambda r: self.open_session(build, r[0], r[1]),
+                           on_error=failed)  # fmt: skip
+
+    def open_session(
+        self, build: asm.Build, smap: SourceMap, info: dbgfile.DebugInfo | None = None
+    ) -> None:
         """Start VICE under the debugger for ``build`` (its lines mapped by ``smap``)."""
         window = self.ctx.window
         if self.session is not None:  # F5 pressed twice while building
@@ -190,18 +232,21 @@ class Debugger:
             if window is not None:
                 window.show_error(f"C64: VICE did not start: {e}")
             return
-        session = self.session = Session(proc, build, smap)
+        session = self.session = Session(proc, build, smap, info)
         self.ctx.set_context("c64_asm.debugging", True)
         self.pane.focus()
         self.post({"kind": "status", "text": "Starting VICE…", "running": True})
         backend = self.backend()
         addrs, _ = self.addresses(smap)
+        table = info.line_table() if info is not None else None
 
         async def go() -> None:
             await backend.request(
                 "connect", {"host": HOST, "port": port, "timeout": 20.0}, timeout=30.0
             )
             await backend.request("breakpoints", {"addresses": addrs}, timeout=10.0)
+            if table is not None:
+                await backend.request("lines", table, timeout=10.0)
             await backend.request("autostart", {"path": str(build.prg)}, timeout=20.0)
             # the autostart resets the machine and VICE reports stops in the KERNAL; the
             # answer to a ping comes after every event before it (one pipe, in order), so
@@ -219,13 +264,19 @@ class Debugger:
                                                                "running": True}),
                            on_error=failed)  # fmt: skip
 
-    def request(self, method: str, params: dict[str, Any] | None = None, then: Any = None) -> None:
+    def request(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+        then: Any = None,
+        timeout: float = 10.0,
+    ) -> None:
         if self.session is None:
             return
         backend = self.backend()
 
         async def call() -> Any:
-            return await backend.request(method, params, timeout=10.0)
+            return await backend.request(method, params, timeout=timeout)
 
         def failed(exc: BaseException) -> None:
             if self.ctx.window is not None:
@@ -251,8 +302,36 @@ class Debugger:
             self.clear_pc()
             self.post({"kind": "status", "text": "Running", "running": True})
 
+    def step(self, mode: str) -> None:
+        """Step ``over`` / ``into`` / ``out``: by C lines in a C program (the backend's
+        ``c_step``), else by instructions; ``instruction``: one instruction in both."""
+        session = self.session
+        if session is None or not session.stopped:
+            return
+        if mode == "instruction":
+            self.request("step", {"over": False})
+        elif session.info is not None and session.info.c_lines:
+            self.request("c_step", {"mode": mode}, timeout=C_STEP_TIMEOUT)
+        elif mode == "out":
+            self.request("step_out")
+        else:
+            self.request("step", {"over": mode == "over"})
+
+    def shown_variables(self) -> list[dbgfile.Variable]:
+        session = self.session
+        if session is None or session.info is None:
+            return []
+        return session.info.variables[:MAX_SHOWN_VARIABLES]
+
     def refresh(self, *, jam: bool = False) -> None:
-        params = {"memory_start": self.memory_start, "memory_length": 256, "disasm_length": 48}
+        params: dict[str, Any] = {
+            "memory_start": self.memory_start,
+            "memory_length": 256,
+            "disasm_length": 48,
+        }
+        shown = self.shown_variables()
+        if shown:
+            params["variables"] = [[v.address, v.size] for v in shown]
         self.request("state", params, then=lambda st: self.show_state(st, jam))
 
     def show_state(self, state: Any, jam: bool = False) -> None:
@@ -271,10 +350,24 @@ class Debugger:
             rows.append({"address": d.address, "bytes": d.bytes.hex(" "), "text": d.text,
                          "line": line[1] if line else None})  # fmt: skip
         mem = state.get("memory", {})
+        values = state.get("variables") or []
+        variables = []
+        for v, raw in zip(self.shown_variables(), values, strict=False):
+            data = bytes.fromhex(raw) if isinstance(raw, str) else b""
+            variables.append(
+                {
+                    "name": v.name,
+                    "address": v.address,
+                    "size": v.size,
+                    "bytes": data[:16].hex(" "),
+                    "value": dbgfile.format_value(data),
+                }
+            )
         self.post({
             "kind": "state", "registers": regs, "code": rows, "jam": jam,
             "memory": {"start": mem.get("start", self.memory_start), "bytes": mem.get("bytes", "")},
             "where": {"file": Path(where[0]).name, "line": where[1]} if where else None,
+            "variables": variables,
         })  # fmt: skip
         if where is not None:
             self.show_pc(Path(where[0]), where[1])
@@ -327,7 +420,7 @@ class Debugger:
         self.post(
             {
                 "kind": "status",
-                "text": "Not debugging (F5 in an assembly file starts)",
+                "text": "Not debugging (F5 in an assembly or C file starts)",
                 "running": False,
             }
         )
@@ -345,10 +438,14 @@ class Debugger:
                 self.end()
             elif self.session.stopped:
                 self.refresh()
-        elif kind in ("resume", "pause", "step_out"):
+        elif kind in ("resume", "pause"):
             self.request(kind)
+        elif kind == "step_out":
+            self.step("out")
         elif kind == "step":
-            self.request("step", {"over": bool(msg.get("over"))})
+            self.step("over" if msg.get("over") else "into")
+        elif kind == "instruction":
+            self.step("instruction")
         elif kind == "stop":
             self.stop()
         elif kind == "memory" and isinstance(msg.get("start"), int):

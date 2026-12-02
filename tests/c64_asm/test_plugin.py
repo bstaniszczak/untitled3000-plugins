@@ -346,7 +346,7 @@ def test_other_files_are_left_alone(tmp_path: Path) -> None:
     ctx.events.emit(api.Event("file_opened", view=other))  # type: ignore[attr-defined]
     assert other.lit == {} and other.markers == {}
     ctx._commands.registered["c64_asm.build"].fn(api.CommandContext(window, other, "palette"))
-    assert window.statuses[-1] == "C64: open a 6502 assembly file"
+    assert window.statuses[-1] == "C64: open a 6502 assembly or C file"
 
 
 def test_a_changed_file_is_saved_before_the_build(

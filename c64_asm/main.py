@@ -10,6 +10,8 @@
 * Completion: instructions, the assembler's directives, the file's labels and constants.
 * Build (ACME, 64tass or KickAssembler) with the errors as diagnostics, and run in VICE
   with the labels in its monitor.
+* C with cc65 (``csupport.py``): the same build / run / debug / .d64 commands for C files,
+  stepping by C lines, hovers and completion from the cc65 headers.
 
 Only ``untitled3000.api`` and the standard library are imported here.
 """
@@ -29,6 +31,7 @@ from untitled3000 import api
 from . import assemblers as asm
 from . import c64map, parse, sprite
 from . import opcodes as op
+from .csupport import C_GLOBS, CSupport, is_c
 from .debugger import PANE as DEBUG_PANE
 from .debugger import Debugger
 
@@ -56,7 +59,19 @@ MAX_LIVE_CHARS = 400_000
 # user settings only. A project's .untitled/project.json comes with a cloned repository, so
 # it must not choose what runs on the next build / run / debug.
 PROGRAM_KEYS = frozenset(
-    {"acme", "tass", "java", "kickass_jar", "vice", "c1541", "extra_args", "vice_args"}
+    {
+        "acme",
+        "tass",
+        "java",
+        "kickass_jar",
+        "vice",
+        "c1541",
+        "extra_args",
+        "vice_args",
+        "cl65",
+        "cc65_args",
+        "ld65_args",
+    }
 )
 DEFAULT_OUTPUT_DIR = "build"
 TRUST_COMMAND = "Project: Trust This Folder"
@@ -74,6 +89,28 @@ def wait_for_save(path: Path, text: str, timeout: float = 3.0) -> None:
         except OSError:
             pass
         time.sleep(0.05)
+
+
+def resolve_output_folder(
+    source: Path, out_dirs: tuple[str | None, str, bool], rejected: list[tuple[str, Path]]
+) -> Path | str:
+    """The build folder for ``source`` (in a worker: it resolves symbolic links) from
+    :meth:`C64.output_dirs`, or why there is none. A project value leading out of the
+    source's folder is noted in ``rejected`` (reported on the GUI thread)."""
+    project_dir, fallback_dir, any_folder = out_dirs
+    folder = None
+    if project_dir is not None:
+        folder = asm.output_folder(source, project_dir, any_folder=False)
+    if folder is None:
+        folder = asm.output_folder(source, fallback_dir, any_folder=any_folder)
+        if folder is None:
+            return (
+                f"the build folder {fallback_dir!r} (setting c64_asm.output_dir) leads "
+                "out of the source's folder (a symbolic link?); not built"
+            )
+        if project_dir is not None:
+            rejected.append((project_dir, folder))
+    return folder
 
 
 def is_asm(view: api.View | None) -> bool:
@@ -94,6 +131,7 @@ class C64:
         self.decorate_tokens: dict[int, int] = {}  # view id -> the latest scheduled update
         self.too_big: set[int] = set()  # views told they are over MAX_LIVE_CHARS
         self.ignored: set[tuple[str, str]] = set()  # (key, project value) reported once
+        self.c = CSupport(self)
 
     def get(self, key: str, default: Any) -> Any:
         if key in PROGRAM_KEYS:
@@ -186,7 +224,15 @@ class C64:
             self.parsed[view.id] = cached
         return cached[1], cached[2], cached[3]
 
+    def is_source(self, view: api.View | None) -> bool:
+        """An assembly file, or a C file (the commands build any C file they are run in;
+        the keys work in the C64 ones, :meth:`CSupport.is_c64`)."""
+        return is_asm(view) or is_c(view)
+
     def decorate(self, view: api.View) -> None:
+        if is_c(view):
+            self.c.decorate(view)
+            return
         if not is_asm(view) or not view.is_alive:
             return
         self.ctx.set_context(f"{NAME}.file", True, view=view)
@@ -276,8 +322,12 @@ class C64:
 
     # -- events -------------------------------------------------------------------------------
     def on_opened(self, e: api.Event) -> None:
-        if is_asm(e.view):
+        if self.is_source(e.view):
             self.decorate(e.view)  # type: ignore[arg-type]
+
+    def on_saved(self, e: api.Event) -> None:
+        if is_c(e.view):
+            self.c.on_saved(e.view)  # type: ignore[arg-type]
 
     def on_text(self, e: api.Event) -> None:
         if is_asm(e.view):
@@ -288,6 +338,8 @@ class C64:
             self.decorate(e.view)  # type: ignore[arg-type]
             self.status.set(self.selection_cycles(e.view))  # type: ignore[arg-type]
         else:
+            if is_c(e.view):
+                self.decorate(e.view)  # type: ignore[arg-type]
             self.status.set("")
 
     def on_caret(self, e: api.Event) -> None:
@@ -303,6 +355,8 @@ class C64:
         self.too_big &= alive
 
     def on_settings(self, e: api.Event) -> None:
+        if any(k in (f"{NAME}.cl65", f"{NAME}.c_files") for k in e.keys):
+            self.c.reset()
         if any(k.startswith(f"{NAME}.") for k in e.keys):
             window = self.ctx.window
             for v in window.views() if window is not None else []:
@@ -392,6 +446,9 @@ class C64:
 
     # -- build / run ------------------------------------------------------------------------------
     def build(self, view: api.View, then: Any = None) -> None:
+        if is_c(view):
+            self.c.build(view, then)
+            return
         window = self.ctx.window
         if view.path is None:
             if window is not None:
@@ -406,26 +463,14 @@ class C64:
         if saving:  # the assembler reads the file: save it first, like any IDE
             self.ctx.commands.execute("file.save")
 
-        project_dir, fallback_dir, any_folder = out_dirs
         rejected: list[tuple[str, Path]] = []  # (the project's output_dir, the folder used)
 
         def work() -> tuple[asm.Build | str, int, str]:
             if saving:
                 wait_for_save(source, text)
-            folder = None
-            if project_dir is not None:
-                folder = asm.output_folder(source, project_dir, any_folder=False)
-            if folder is None:
-                folder = asm.output_folder(source, fallback_dir, any_folder=any_folder)
-                if folder is None:
-                    return (
-                        f"the build folder {fallback_dir!r} (setting c64_asm.output_dir) leads "
-                        "out of the source's folder (a symbolic link?); not built",
-                        0,
-                        "",
-                    )
-                if project_dir is not None:
-                    rejected.append((project_dir, folder))
+            folder = resolve_output_folder(source, out_dirs, rejected)
+            if isinstance(folder, str):
+                return folder, 0, ""
             own = dataclasses.replace(settings, output_dir=str(folder))
             names = {settings.acme, settings.tass, settings.java}
             which = {n: asm.find_program(n) for n in names if n}
@@ -545,17 +590,17 @@ class C64:
     # -- commands -----------------------------------------------------------------------------
     def cmd_build(self, c: api.CommandContext) -> None:
         """Assemble the current file into a .prg."""
-        if is_asm(c.view):
+        if self.is_source(c.view):
             self.build(c.view)  # type: ignore[arg-type]
         elif c.window is not None:
-            c.window.status_message("C64: open a 6502 assembly file")
+            c.window.status_message("C64: open a 6502 assembly or C file")
 
     def cmd_run(self, c: api.CommandContext) -> None:
         """Assemble the current file and run the .prg in VICE."""
-        if is_asm(c.view):
+        if self.is_source(c.view):
             self.build(c.view, then=self.run)  # type: ignore[arg-type]
         elif c.window is not None:
-            c.window.status_message("C64: open a 6502 assembly file")
+            c.window.status_message("C64: open a 6502 assembly or C file")
 
     def cmd_toggle_cycles(self, c: api.CommandContext) -> None:
         """Show or hide the cycle counts in the gutter."""
@@ -565,14 +610,14 @@ class C64:
     # -- debugging ----------------------------------------------------------------------------
     def cmd_debug(self, c: api.CommandContext) -> None:
         """Build and debug the current file in VICE (or continue a stopped program)."""
-        if self.debugger.session is not None or is_asm(c.view):
+        if self.debugger.session is not None or self.is_source(c.view):
             self.debugger.start(c.view)  # type: ignore[arg-type]
         elif c.window is not None:
-            c.window.status_message("C64: open a 6502 assembly file")
+            c.window.status_message("C64: open a 6502 assembly or C file")
 
     def cmd_toggle_breakpoint(self, c: api.CommandContext) -> None:
         """Set or clear a breakpoint on the caret's line."""
-        if is_asm(c.view):
+        if self.is_source(c.view):
             self.debugger.toggle_breakpoint(c.view)  # type: ignore[arg-type]
 
     def cmd_pause(self, c: api.CommandContext) -> None:
@@ -580,16 +625,20 @@ class C64:
         self.debugger.request("pause")
 
     def cmd_step_over(self, c: api.CommandContext) -> None:
-        """Run the next instruction; a JSR runs to its return."""
-        self.debugger.request("step", {"over": True})
+        """Run the next instruction (a JSR runs to its return), or the C line."""
+        self.debugger.step("over")
 
     def cmd_step_into(self, c: api.CommandContext) -> None:
-        """Run the next instruction."""
-        self.debugger.request("step", {"over": False})
+        """Run the next instruction, or to the next C line (into a called C function)."""
+        self.debugger.step("into")
 
     def cmd_step_out(self, c: api.CommandContext) -> None:
-        """Run to the end of the current subroutine (its RTS)."""
-        self.debugger.request("step_out")
+        """Run to the end of the current subroutine (its RTS), or C function."""
+        self.debugger.step("out")
+
+    def cmd_step_instruction(self, c: api.CommandContext) -> None:
+        """Run one instruction (in C programs too)."""
+        self.debugger.step("instruction")
 
     def cmd_stop_debug(self, c: api.CommandContext) -> None:
         """Stop debugging and close VICE."""
@@ -659,10 +708,10 @@ class C64:
     # -- disk images ----------------------------------------------------------------------------
     def cmd_build_disk(self, c: api.CommandContext) -> None:
         """Build the .prg and put it on a .d64 disk image (VICE's c1541)."""
-        if is_asm(c.view):
+        if self.is_source(c.view):
             self.build(c.view, then=self.make_disk)  # type: ignore[arg-type]
         elif c.window is not None:
-            c.window.status_message("C64: open a 6502 assembly file")
+            c.window.status_message("C64: open a 6502 assembly or C file")
 
     def make_disk(self, build: asm.Build) -> None:
         window = self.ctx.window
@@ -817,7 +866,10 @@ def activate(ctx: api.PluginContext) -> None:
     ctx.commands.register(f"{NAME}.toggle_cycles", c64.cmd_toggle_cycles)
     ctx.hover_provider(c64.hover, globs=GLOBS)
     ctx.completion_provider(c64.complete, globs=GLOBS, trigger_characters=["!", "."])
+    ctx.hover_provider(c64.c.hover, globs=C_GLOBS)
+    ctx.completion_provider(c64.c.complete, globs=C_GLOBS, trigger_characters=["."])
     ctx.events.on("file_opened", c64.on_opened)
+    ctx.events.on("file_saved", c64.on_saved)
     ctx.events.on("text_changed", c64.on_text)
     ctx.events.on("view_activated", c64.on_activated)
     ctx.events.on("caret_moved", c64.on_caret)
@@ -834,6 +886,9 @@ def activate(ctx: api.PluginContext) -> None:
         "toggle_debug_pane": c64.cmd_toggle_debug_pane,
         "sprite_editor": c64.cmd_sprite_editor,
         "build_disk": c64.cmd_build_disk,
+        "step_instruction": c64.cmd_step_instruction,
+        "setup_c_project": c64.c.cmd_setup_project,
+        "new_c_program": c64.c.cmd_new_program,
     }
     for cid, fn in commands.items():
         ctx.commands.register(f"{NAME}.{cid}", fn)
@@ -841,5 +896,5 @@ def activate(ctx: api.PluginContext) -> None:
     ctx.on_dispose(c64.stop)
     window = ctx.window
     for v in window.views() if window is not None else []:
-        if is_asm(v):
+        if c64.is_source(v):
             c64.decorate(v)

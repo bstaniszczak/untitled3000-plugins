@@ -10,8 +10,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
 
-type Kind = Literal["acme", "64tass", "kickass"]
-KINDS: tuple[Kind, ...] = ("acme", "64tass", "kickass")
+type Kind = Literal["acme", "64tass", "kickass", "cc65"]
+KINDS: tuple[Kind, ...] = ("acme", "64tass", "kickass")  # the assemblers (cc65: C, cc65.py)
 
 
 @dataclass(frozen=True)
@@ -22,6 +22,11 @@ class Build:
     labels: Path  # VICE monitor labels (al C:0810 .start)
     listing: Path | None = None  # address per source line (ACME report, 64tass listing)
     source: Path | None = None  # its paths are relative to this file's folder
+    # C (cc65.py): the commands run one after the other (``argv`` is the first), ld65's
+    # debug file, and the other files and folders the build writes
+    steps: tuple[list[str], ...] = ()
+    debug_info: Path | None = None
+    extra_outputs: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -10,6 +10,47 @@ The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
 
 ### Added
 
+- **C with cc65**: C64 Studio builds, runs and debugs C programs. **C64: Build PRG**,
+  **Build and Run in VICE**, **Debug in VICE** and **Build Disk Image** work in `.c` / `.h`
+  files with the same keys: the file's folder (its `.c` and ca65 `.s` files, not
+  subfolders) is compiled with cc65, ca65 and ld65 (run from the folder of
+  `c64_asm.cl65`; not `cl65`, which writes temporary files next to the sources) into
+  `build/<main>.prg` with ld65's debug file, VICE labels and a map; object files in
+  `build/obj/`. cc65's library folder comes from `CC65_HOME`, the install's layout or
+  `cl65 --print-target-path`, never the project.
+- New settings `c64_asm.cl65`, `c64_asm.cc65_args`, `c64_asm.ld65_args` (programs and
+  arguments: user settings only, `"scope": "machine"`), `c64_asm.cc65_optimize` (`-O`,
+  `-Oi`, `-Or`, `-Os`, combined, or `none`), `c64_asm.c_files` (which C files are C64 code:
+  `auto` — a cc65-only header such as `c64.h` included, or a folder set up for cc65 —,
+  `always`, `never`) and `c64_asm.c_check_on_save`.
+- cc65's, ca65's and ld65's errors and warnings become diagnostics (both the `file(5):` and
+  the `file:5:` forms); ld65's unresolved externals and ca65's errors in cc65's generated
+  assembly point at the C line; messages without a place go on the file's first line.
+- **A cc65 check on save** (into a temporary folder, debounced) shows a C file's errors and
+  warnings without building.
+- **Debugging C**: breakpoints on C lines (and on lines of the folder's `.s` files) from
+  ld65's debug file (read in a worker, at most 32 MB), the stop shown on its C line, **F10 /
+  F11 / Shift+F11** stepping by C lines (over, into a called C function, out of the
+  function; single steps in the backend, then temporary breakpoints on the line starts for
+  a long-running line), **C64: Step Instruction** (Ctrl+F11, the pane's **Instr**) for one
+  instruction, and the program's **global and static variables** in the C64 Debug pane.
+  Locals are not shown yet.
+- **Hover and completion from the cc65 headers** of the user's install (read in a worker,
+  capped, cached): a function's prototype with the header's comment and the header's
+  name, constants with their values (`COLOR_BLUE`), register struct fields with their
+  address and the C64 memory map (`VIC.bordercolor` → $D020), numbers (`0xD020`) as in
+  assembly; completion of the library's names, of the register names after `VIC.` /
+  `SID.` / `CIA1.` / `CIA2.`, and snippets (`c64main`, `waitraster`, `border`, `poke`,
+  `joyread`).
+- **C64: Set Up C Project** writes `compile_flags.txt` for clangd (cc65's include folder,
+  `-nostdinc`, cc65's macros, its keywords defined away) — only on the command, asking
+  before replacing an existing file, never through a symbolic link. **C64: New C Program**
+  writes a starter `main.c` (never over an existing one).
+- README: requirements for C (cc65 versions, the Windows snapshot, Linux packages), a
+  step-by-step "Using it with C", what a C build compiles, the new settings and the
+  limitations (no locals, C64 target only, cc65's C dialect, optimisation and line
+  mapping).
+
 - 6502 assembly files (`*.asm`, `*.a`, `*.a65`, `*.s65`, `*.tas`, `*.inc`, `*.6502`,
   `*.65s`) in the syntax of ACME, 64tass and KickAssembler: **colours** for instructions,
   labels, numbers, directives, strings and comments.

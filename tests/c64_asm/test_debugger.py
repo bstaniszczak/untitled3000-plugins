@@ -173,7 +173,7 @@ def test_kickassembler_cannot_debug(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     _, window, _, c64 = setup(tmp_path, monkeypatch)
     b = build_for(tmp_path)
     c64.debugger.launch(asm.Build("kickass", [], b.prg, b.labels, None, b.source))
-    assert window.errors[-1].startswith("C64: debugging needs ACME or 64tass")
+    assert window.errors[-1].startswith("C64: debugging needs ACME, 64tass or cc65")
     assert c64.debugger.session is None
 
 
