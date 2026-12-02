@@ -1,10 +1,10 @@
-"""The SQL client inside the real editor (plugin API 1.3): its environment is created with
+"""The SQL client inside the real editor (plugin API 1.4): its environment is created with
 the editor's uv, a ``.sql`` file runs against SQLite through the backend process, the
 results panel and the toolbar, an error marked in the editor, cancel, a console that
 keeps its connection in the session, the Databases tree loading lazily, completion after
 ``alias.``, and the Results toggle.
 
-Run from an editor checkout with API 1.3 (editor 0.5.0);
+Run from an editor checkout with API 1.4 (editor 0.6.0: trusted folders);
 older editors skip it. The plugin's environment is installed from PyPI with the editor's
 uv (``uv`` on PATH on CI), which takes a while the first time."""
 
@@ -24,8 +24,8 @@ from conftest import pump
 from untitled3000 import api
 
 pytestmark = pytest.mark.skipif(
-    not hasattr(api.PluginContext, "tree_view"),
-    reason="sql_client 0.2.0 needs plugin API 1.3 (editor 0.5.0)",
+    not hasattr(api.PluginContext, "is_trusted"),
+    reason="sql_client needs plugin API 1.4 (editor 0.6.0)",
 )
 
 PLUGIN_SRC = Path(__file__).resolve().parent.parent / "sql_client"

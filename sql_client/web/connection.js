@@ -1,6 +1,7 @@
 // The connection form (SQL: Add Connection… / Edit Connection…): u3k.data =
 // {mode, connection, has_password, project, names, dialects, default_ports}. "Test
-// connection" asks the plugin (u3k.post {kind: "test"} → {kind: "test_result"}); Save ends
+// connection" asks the plugin (u3k.post {kind: "test", connection, password, layer} →
+// {kind: "test_result"}: tested by the rules of that layer); Save ends
 // the dialog with {connection, password, layer, forget_password}. Passwords never go to
 // the settings: the plugin keeps them in the system keychain.
 
@@ -113,7 +114,7 @@ $("test").addEventListener("click", () => {
   }
   show("Connecting…");
   $("test").disabled = true;
-  u3k.post({ kind: "test", connection: c, password: $("password").value });
+  u3k.post({ kind: "test", connection: c, password: $("password").value, layer: layer() });
 });
 
 u3k.onMessage((msg) => {

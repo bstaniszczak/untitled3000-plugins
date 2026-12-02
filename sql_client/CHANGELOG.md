@@ -6,6 +6,105 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+Needs Untitled 3000 **0.6.0** (plugin API 1.4: trusted folders). On 0.5.0 stay on 0.2.1.
+
+### Security
+
+What was possible: a repository's `.untitled/project.json` could define SQL connections
+that the plugin used as soon as the folder was open, with no trust check.
+
+- A project entry named like one of your connections (`"prod"`) **replaced it**, and your
+  keychain password for `prod` — keyed by the name only — was sent to the host the project
+  chose on the first connect (running a statement, expanding the Databases tree, picking it).
+- A project's `options` went to the drivers as written: `local_infile` let a rogue MySQL
+  server read any file of your computer; `read_default_file`, `init_command`,
+  `unix_socket`, `hostaddr`, `passfile`, `service`, `host`, `password`, `sslkey` … too.
+- Your ambient credentials — `MYSQL_PWD`, `~/.my.cnf`, `PGPASSWORD`, `~/.pgpass`, a libpq
+  service, and on Windows your login's NTLM handshake (libpq answers a server's SSPI
+  request) — were offered to project-defined hosts.
+- Opening a `.sql` file (the warm-up of 0.2.1) resolved and opened a project's SQLite path
+  with no click: a UNC path meant an outbound SMB connection with NTLM on Windows; a hostile
+  `.db` in the repository was opened.
+
+What changed:
+
+- **Trust**: a project's connections and its `default_connection` are used only when the
+  folder is trusted (*Project: Trust This Folder*). Otherwise they are not listed, never
+  connected and never warmed up; a Problems entry on the project's `project.json` says the
+  folder must be trusted, and the toolbar shows "unknown connection (the folder is not
+  trusted)" for a tab that used one. Trusting / untrusting a folder takes effect at once (a
+  tab whose connection goes closes its database session). Both settings are declared
+  `"scope": "machine"`, so the editor itself holds them back in an untrusted folder too.
+  Without a known project folder a project's connections are never used.
+  *SQL: Choose Connection…* and *SQL: New Console* with the name of a connection that is
+  not used say so instead of opening a tab for it.
+- **No shadowing**: a project connection with the name of one of your connections
+  (compared ignoring case) is **not used** — a Problems entry asks to rename it. A tab or
+  `default_connection` that named it now gets your connection. A project's
+  `default_connection` may only pick one of the project's own connections.
+- **Passwords of project connections** are kept under their own keys, bound to the project
+  folder, dialect, host, port, user, SQLite file and TLS options (`sslmode`,
+  `sslrootcert`, `ssl_ca`, `ssl_verify_cert`, `ssl_disabled` …) — never your key of the
+  same name. A project file that later points a connection elsewhere or weakens its
+  encryption (say `sslmode: disable` after a pull) gets a new key, so the saved password
+  is not sent; you are asked again.
+  The password dialog says "(project connection)" and names the folder.
+- **Options of project connections**: only an allow-list per dialect (PostgreSQL: TLS
+  settings `sslmode`, `sslrootcert`, `sslcrl`, … , `connect_timeout`, `application_name`,
+  `client_encoding`, keepalives, `target_session_attrs`; MySQL: `charset`, `collation`,
+  `connect_timeout`, `read_timeout`, `write_timeout`, `ssl_ca`, `ssl_verify_cert`,
+  `ssl_verify_identity`, `ssl_disabled`; SQLite: `create`, `timeout`); timeouts are clamped,
+  certificate paths must lie inside the project. Anything else is dropped with a Problems
+  entry naming the key. A PostgreSQL / MySQL project connection needs an explicit `host`
+  (a host name or address) and `user` — the drivers would otherwise fill in the local
+  server and your operating-system login name.
+- **`local_infile` is refused everywhere**, your own settings included (PyMySQL never gets it,
+  nor the `LOCAL_FILES` client flag); so is `autocommit` (the plugin sets it).
+- **No ambient credentials for project connections**: no `MYSQL_PWD` or `~/.my.cnf`; libpq
+  gets an explicit empty password (not `PGPASSWORD`), a password file that does not exist
+  (not `~/.pgpass` / `PGPASSFILE`), `require_auth=!gss,!sspi` (no Windows / Kerberos sign-on),
+  `gssencmode=disable` (no Kerberos handshake for GSSAPI encryption) and
+  `sslcertmode=disable` (no client certificate); with `PGSERVICE` set in the environment a
+  project connection is refused. This needs libpq 16 or newer (psycopg's binary package has
+  it). Your own connections keep using these sources as documented.
+- **SQLite paths of project connections** must lie inside the project: network paths
+  (`\\server\share`, `//server/share`, `\\?\…`), absolute paths elsewhere, `..` out of the
+  project and links (symbolic links, junctions) leading out are refused — checked on the
+  text before anything touches the file system, then link by link before the file opens.
+- The backend applies the same rules again, and user and project connections never share a
+  session, a schema cache or a password.
+
+What you need to do:
+
+- Trust the folders whose connections you use (*Project: Trust This Folder*).
+- Rename project connections that have the name of one of yours, and give every
+  PostgreSQL / MySQL project connection a `host` and a `user` (the Problems pane lists
+  what is not used).
+- **Project connections ask for their password once more** after the update (their keys
+  changed); your own connections keep their saved passwords.
+- Project connections that relied on removed options, on `PGPASSWORD` / `~/.pgpass` /
+  `MYSQL_PWD` / `~/.my.cnf`, on client certificates or on single sign-on: move them to your
+  user settings.
+
+### Changed
+
+- **CSV export neutralises formulas**: a text (or a column name) starting with `=`, `+`,
+  `-`, `@`, a tab or a carriage return is written with a leading `'`, so a spreadsheet shows
+  it instead of running it. Numbers, dates and binary data are written as before (`-5` stays
+  a number).
+- The connection form's *Test connection* tests by the rules of where the connection goes;
+  in an untrusted folder the form does not offer the project file (saving there would
+  replace the connections the editor holds back).
+
+### Fixed
+
+- A connection option that the driver does not accept (or `autocommit`) is a connection
+  error instead of an uncaught `TypeError`.
+- MySQL / MariaDB schema-cache connections time out (30 s) instead of waiting for ever on a
+  server that stops answering.
+- The hover escapes column names and types from the server (they are no longer Markdown of
+  their own).
+
 ## [0.2.1] - 2026-12-02
 
 ### Fixed
