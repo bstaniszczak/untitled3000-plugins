@@ -6,6 +6,8 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-02
+
 ### Security
 
 - Live mode ran `django.setup()` -- importing the project's settings, apps and models --
@@ -69,4 +71,5 @@ The first version. Needs Untitled 3000 0.4.0 (plugin API 1.2).
 - Paths of a backend in WSL map through the distribution's share; in Docker, files in the
   project folder map by themselves, others through `django_map.path_mappings`.
 
+[0.2.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/django_map/v0.2.0
 [0.1.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/django_map/v0.1.0
