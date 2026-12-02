@@ -271,7 +271,9 @@ def test_database_needs_a_trusted_folder(
         {"directory": str(tmp_path), "file": "a.c", "arguments": ["gcc", "-DX=1", "-c", "a.c"]},
     ]))  # fmt: skip
     ctx, _, surface, session = start(folder=tmp_path)
-    if trust is not None:  # None: an editor without is_trusted
+    if trust is None:
+        ctx.is_trusted = None  # type: ignore[assignment]  # an editor before 0.6.0
+    else:
         ctx.is_trusted = lambda path=None: trust  # type: ignore[attr-defined]
     session.shown()
     ctx.drain()

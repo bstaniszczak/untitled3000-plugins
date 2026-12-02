@@ -576,7 +576,9 @@ def test_kickassembler_needs_a_trusted_folder(
     jar = str(tmp_path / "KickAss.jar")
     ctx, window, view = start(tmp_path, text=KICK, kickass_jar=jar)
     asked: list[Any] = []
-    if trusted is not None:
+    if trusted is None:
+        ctx.is_trusted = None  # type: ignore[assignment]  # an editor before 0.6.0
+    else:
         ctx.is_trusted = lambda path=None: asked.append(path) or trusted  # type: ignore[attr-defined]
     ran = fake_acme(monkeypatch)
     build(ctx, window, view)

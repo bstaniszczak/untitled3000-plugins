@@ -308,7 +308,7 @@ def test_the_check_on_save_needs_a_trusted_folder(
     ctx, _, view, _ = start(tmp_path)
     asked: list[Any] = []
     if trusted is None:
-        del ctx.is_trusted  # type: ignore[attr-defined]  # an editor before 0.6.0
+        ctx.is_trusted = None  # type: ignore[assignment]  # an editor before 0.6.0
     else:
         ctx.is_trusted = lambda path=None: asked.append(path) or trusted  # type: ignore[attr-defined]
     fake_suite(tmp_path, monkeypatch)
