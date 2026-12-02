@@ -347,7 +347,8 @@ def test_stepping_in_an_s_file_of_a_c_program(
     ctx.drain()
     ctx.drain()
     backend = ctx.dbg
-    assert backend.calls[1] == ("breakpoints", {"addresses": [0x82C]})
+    assert backend.calls[1][0] == "breakpoints"
+    assert [i["address"] for i in backend.calls[1][1]["items"]] == [0x82C]
     backend.state_answer = {"registers": {"PC": 0x82C}, "memory": {}, "code": {}}
     backend.event({"kind": "resumed", "pc": 0xFD75})
     backend.event({"kind": "stopped", "pc": 0x82C})

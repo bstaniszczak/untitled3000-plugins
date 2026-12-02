@@ -8,22 +8,40 @@ body {
   min-height: 0;
 }
 #left {
-  flex: 1;
+  flex: 0.85;
   overflow: auto;
   padding: 6px 8px;
   border-right: 1px solid var(--u3k-border, #333);
+  min-width: 0;
 }
-#right {
-  flex: 1.3;
+#center {
+  flex: 1.8;
   display: flex;
   flex-direction: column;
   min-width: 0;
+  border-right: 1px solid var(--u3k-border, #333);
+}
+#points {
+  flex: 1.15;
+  overflow: auto;
+  padding: 4px 8px;
+  min-width: 0;
+}
+#hit {
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--u3k-border, #333);
+  color: var(--u3k-warning, #b26b00);
+  white-space: pre-wrap;
+}
+#cycles {
+  margin-left: auto;
 }
 #regs td {
   padding: 0 10px 0 0;
 }
-#regs td.k {
-  opacity: 0.7;
+#regs td.k,
+td.k {
+  opacity: 0.75;
 }
 #regs td.changed {
   color: var(--u3k-warning, #e5c07b);
@@ -50,14 +68,101 @@ body {
 #code .ln {
   opacity: 0.5;
 }
-#mem {
+.tabs .gap {
+  flex: 1;
+}
+#memory {
   margin: 0;
   padding: 6px 8px;
   overflow: auto;
   flex: 1;
+  white-space: pre;
 }
-.jam {
-  color: var(--u3k-error, #f14c4c);
+.mrow .maddr {
+  opacity: 0.7;
+  margin-right: 1ch;
+}
+.mrow .b {
+  display: inline-block;
+  width: 2ch;
+  margin-right: 1ch;
+  border-radius: 2px;
+}
+#memory.editable .mrow .b {
+  cursor: text;
+}
+#memory.editable .mrow .b:hover {
+  outline: 1px solid var(--u3k-accent, #0e639c);
+}
+.mrow .b.changed {
+  background: rgba(229, 192, 123, 0.45);
+  font-weight: 700;
+}
+.mrow .mtext {
+  margin-left: 1ch;
+  opacity: 0.85;
+}
+input.bedit {
+  width: 2.4ch;
+  padding: 0;
+  margin-right: 0.6ch;
+}
+#screen {
+  flex: 1;
+  display: flex;
+  gap: 10px;
+  padding: 6px 8px;
+  overflow: auto;
+  min-height: 0;
+}
+#screen[hidden],
+#memory[hidden],
+#memtools[hidden],
+#screentools[hidden] {
+  display: none;
+}
+#canvas {
+  width: 52%;
+  max-width: 768px;
+  min-width: 192px;
+  height: auto;
+  align-self: flex-start;
+  aspect-ratio: 384 / 272;
+  flex: none;
+  border: 1px solid var(--u3k-border, #444);
+}
+#canvas.pixelated {
+  image-rendering: pixelated; /* only at 2x and more: see debug.js */
+}
+#vicinfo {
+  overflow: auto;
+  min-width: 24ch;
+  flex: 1;
+}
+#vic td:last-child {
+  white-space: normal;
+}
+#vic td,
+#sprites td,
+#sprites th {
+  padding: 0 8px 0 0;
+  vertical-align: top;
+}
+#sprites {
+  margin-top: 6px;
+  border-collapse: collapse;
+}
+#sprites th {
+  text-align: left;
+  font-weight: normal;
+  opacity: 0.7;
+}
+#sprites tr.off {
+  opacity: 0.45;
+}
+.jam,
+.error {
+  color: var(--u3k-error, #d13438);
 }
 #vars {
   margin: 6px 0;
@@ -71,4 +176,44 @@ body {
 }
 #vars td {
   padding-right: 12px;
+}
+#points .head {
+  font-weight: 600;
+  margin: 6px 0 3px;
+}
+#points .form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+#wexpr {
+  width: 13ch;
+}
+#wcond {
+  width: 9ch;
+}
+table.list {
+  border-collapse: collapse;
+  margin-top: 4px;
+}
+table.list td {
+  padding: 1px 6px 1px 0;
+  white-space: nowrap;
+}
+input.cond {
+  width: 9ch;
+}
+input.ignore {
+  width: 4.5ch;
+}
+td.hits {
+  opacity: 0.75;
+}
+td.ops {
+  font-weight: 600;
+}
+button.x {
+  padding: 0 4px;
+  line-height: 1.2;
 }

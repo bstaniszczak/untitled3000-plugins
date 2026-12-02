@@ -60,6 +60,11 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+def stopped_at(event: dict[str, Any], pc: int) -> bool:
+    """A stop event at ``pc`` (with the ids of the checkpoints hit, if any)."""
+    return event.get("kind") == "stopped" and event.get("pc") == pc
+
+
 def wait(cond: Any, timeout: float = 15.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -93,7 +98,7 @@ def test_breakpoint_step_and_memory(tmp_path: Path) -> None:
         s.methods["breakpoints"]({"addresses": [sub]})
         s.methods["autostart"]({"path": str(b.prg)})
         s.methods["resume"](None)
-        assert wait(lambda: any(e == {"kind": "stopped", "pc": sub} for e in s.events))
+        assert wait(lambda: any(stopped_at(e, sub) for e in s.events))
         st = s.methods["state"]({"memory_start": 0xD020, "memory_length": 2})
         assert st["registers"]["PC"] == sub
         code = disasm.disassemble(bytes.fromhex(st["code"]["bytes"]), st["code"]["start"], 2)

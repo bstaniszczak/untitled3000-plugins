@@ -8,6 +8,32 @@ All notable changes to this plugin are documented here. The format follows
 
 ### Added
 
+- **Debugger: watchpoints** (**C64: Add Watchpoint**, or the Debug pane's field): stop on
+  reads, writes or execution of an address or range (`$D020`, `$0400-$07E7`, a label of the
+  VICE labels file, a C global with its size), with a condition and hits to ignore; VICE
+  checkpoints with load / store / exec operations. The pane names the access: the
+  instruction before PC that made it (through X, Y and zero page pointers), read / write /
+  read+write, and its source line. They are set when the program reaches its BASIC line's
+  `SYS` address, so the KERNAL's reset does not stop on them. A list with hits, enable,
+  remove.
+- **Debugger: breakpoint conditions and hit counts** (**C64: Breakpoint Condition and Hit
+  Count**, or the pane's breakpoint list): a condition VICE checks at each hit (`X ==
+  $20`, `@io:$d012 == $30`, `RL > $80 && A != 0` …; only VICE's grammar characters, at most
+  80, balanced parentheses; what VICE refuses is shown) and hits to ignore (counted by the
+  backend, which resumes at once). The condition shows under the breakpoint's line.
+- **Debugger: memory editor**: click a byte in the pane's memory view while stopped and type
+  hex (VICE's memory set); bytes changed since the previous stop are lit; the go-to field
+  takes labels and C variables; PETSCII or screen code text.
+- **Debugger: the Screen tab** (**C64: Show Screen and VIC State**): the C64's screen drawn
+  from memory at each stop in the debugger backend (text and bitmap modes, scroll, 24 / 38
+  borders, sprites with priority; character ROM read through VICE's `rom` bank) and sent as
+  checked palette indices to a canvas; the VIC-II's registers decoded (mode, bank, screen
+  and charset addresses, `$D011` / `$D016` / `$D018` / `$D01A` / `$D019`, colours, raster
+  line and cycle) and a sprite table.
+- **Debugger: cycle counts**: `+N cycles` since the previous stop in the pane, from VICE's
+  stopwatch (its text monitor on a second free local port, read only while stopped;
+  setting `c64_asm.cycle_counter`), and **C64: Run to Cursor (Count Cycles)** (Ctrl+F10).
+
 - **C64: Show 6502 Code** (Ctrl+K, 6 in a C64 `.c` file; a preview provider, **6502**): the
   6502 assembly cc65 makes of the buffer (unsaved text too) next to it, compiled in the
   background a moment after typing pauses (one compile per tab, a newer one kills the

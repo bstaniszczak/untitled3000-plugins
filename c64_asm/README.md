@@ -102,7 +102,46 @@ greeting printed with the KERNAL and raster bars in the border).
    the pane's buttons (Continue, Pause, Over, Into, Out, Stop) do the same. F9 works while
    the program runs too. **C64: Toggle Debug Pane** shows or hides the pane. Debugging needs
    ACME or 64tass: their listing maps lines to addresses.
-5. **Draw a sprite.** Select the 21 `!byte` / `.byte` lines of a sprite (63 bytes) and run
+5. **Watch memory, set conditions, edit bytes, look at the screen.** With the program
+   stopped (or before you start it):
+
+   ![The C64 Debug pane stopped by a watchpoint: the hit line names the write and its instruction, the Screen tab shows the C64's screen with the VIC-II's registers decoded, the watchpoint and breakpoint lists on the right](docs/images/debug-pro.png)
+
+   1. **A watchpoint.** Put the caret on an address or label in the code (`$d020`, `BORDER`,
+      a C global such as `counter`) or select a range, and run **C64: Add Watchpoint**:
+      pick **Write**, **Read**, **Read or write** or **Execute**. Or type it into the
+      *Watchpoints* field of the pane (`$D020`, `$0400-$07E7`, `$0400..$07E7`, `53280`,
+      `label`, `label+2`, a C variable: its whole size), tick R / W / X and press **Add**.
+      When the program touches it, it stops and the line under the buttons says what
+      happened: `Watchpoint $D020 ($D020): write of $D020 by STX $d020 at $0810
+      (main.asm:6)`, and the editor goes to that line. The list shows each watchpoint's
+      range, access, hits; untick one to switch it off, ✕ removes it.
+   2. **A conditional breakpoint.** Put the caret on a breakpoint's line and run **C64:
+      Breakpoint Condition and Hit Count** (or click the condition field of the breakpoint
+      in the pane's *Breakpoints* list). Type a condition and press Enter: `X == $20`,
+      `A != 0 && Y > $10`, `@io:$d012 == $30` (a memory byte; `@cpu:`, `@ram:` …), `RL >
+      $80` (the raster line), `CY > 10` (its cycle). VICE checks it at every hit, so a
+      condition costs no speed. **Numbers are hexadecimal** unless they start with `%`
+      (binary) — `$20` and `20` are the same. Next to it, *ignore* skips that many hits
+      first (for a loop: stop at the 100th pass). The condition shows under the line; the
+      list counts the hits.
+   3. **Edit memory.** In the **Memory** tab, click a byte, type the new value in hex and
+      press Enter (Escape cancels): it is written at once (`$D020` changes the border).
+      Bytes that changed since the previous stop are lit. The go-to field takes an address
+      or a label; the last column shows the bytes as PETSCII or as screen codes.
+   4. **The screen.** The **Screen** tab (or **C64: Show Screen and VIC State**) draws the
+      C64's screen from memory at every stop — text or bitmap mode, the border, the
+      sprites (with outlines and numbers: *sprite boxes*) — and decodes the VIC-II: the
+      mode, the bank (`$DD00`), where screen and character set are (`$D018`; the character
+      ROM or RAM), `$D011` / `$D016` (scroll, 24 / 25 rows, 38 / 40 columns, display on),
+      the interrupts (`$D01A` / `$D019`), the colours, the raster line and cycle, and a
+      table of the 8 sprites.
+   5. **Count cycles.** At every stop the pane shows `+N cycles` since the stop before
+      (VICE's stopwatch: interrupts and the VIC's stolen cycles included). To time a piece
+      of code, stop at its start, put the caret on the line after it and press
+      **Ctrl+F10** (**C64: Run to Cursor (Count Cycles)**): the status bar says `213 cycles
+      from $0810 to $0832`. F10 over a `JSR` gives the subroutine's cycles the same way.
+6. **Draw a sprite.** Select the 21 `!byte` / `.byte` lines of a sprite (63 bytes) and run
    **C64: Sprite Editor** from the command palette (without a selection, draw a new one).
    The **C64 Sprite** pane opens on the right:
 
@@ -115,7 +154,7 @@ greeting printed with the KERNAL and raster bars in the border).
    lines again; **Into code** writes the sprite back into the file, 21 lines of three bytes
    in binary, so the shape shows in the source: it replaces the selection, or goes above
    the caret's line when nothing is selected.
-6. **Make a disk image.** **C64: Build Disk Image (.d64)** (command palette) builds the
+7. **Make a disk image.** **C64: Build Disk Image (.d64)** (command palette) builds the
    program and writes `build/main.d64` with it on (VICE's `c1541`); the status bar gives
    the line to load it, `LOAD"main",8,1`. Attach the image in VICE (or start
    `x64sc build/main.d64`) to load it the way a real C64 would.
@@ -377,6 +416,31 @@ compiles as you type (on older editors only once you open it, by command).
     return), **F11** step into, **Shift+F11** step out (to the RTS), **Shift+F5** stop (closes
     VICE). The pane has the same buttons. They only apply in assembly files / while a C64
     session runs; elsewhere F5 … stay the editor's debugger keys.
+  - **Breakpoint conditions and hit counts**: a condition in VICE's monitor grammar
+    (registers `A X Y PC SP`, `RL` raster line, `CY` cycle, memory `@io:$d012`, numbers in
+    hex, `== != < > <= >=`, `&&`, `||`, parentheses — checked by VICE at every hit; the plugin
+    lets only those characters through, at most 80, and shows what VICE refuses) and a
+    number of hits to ignore (counted by the plugin: VICE's binary monitor has no ignore
+    count, so an ignored hit stops and resumes at once). The condition shows under the
+    line, the hits in the pane.
+  - **Watchpoints**: stop on reads, writes or execution of an address or range (an address,
+    a label from the VICE labels file, a C global from ld65's debug file), with a condition
+    and ignore count too. VICE stops after the instruction that made the access; the pane
+    finds it in the 3 bytes before PC (its address, text, the address it accessed — through
+    X, Y and zero page pointers — and read, write or read+write) and its source line. They
+    are set when the program reaches its start (the `SYS` of its BASIC line): the KERNAL's
+    reset writes the VIC's registers before that.
+  - **Memory editor**: click a byte while stopped, type hex, Enter: written through VICE's
+    monitor (the CPU's view, I/O included); changed bytes since the last stop lit; go to an
+    address or label; PETSCII or screen code text.
+  - **Screen and VIC state**: the picture is drawn in the debugger backend (another
+    process) from at most ~10 K of memory: text (standard, multicolour, extended
+    background) and bitmap (hires, multicolour) modes, scroll, 24 rows / 38 columns, the
+    border, sprites (multicolour, expanded, behind the foreground); the page gets 384 × 272
+    palette indices, checked, and draws them on a canvas. It is memory as it is at the stop,
+    not a raster emulation: splits and mid-frame changes do not show.
+  - **Cycles**: VICE's stopwatch through its text monitor (`-remotemonitor` on a second free
+    port of 127.0.0.1, read only while the CPU is stopped; `c64_asm.cycle_counter`).
 - **Sprite editor** (**C64: Sprite Editor**): a 24 × 21 grid, hires or multicolor (12 × 21
   double-wide pixels with the $D025 / sprite / $D026 colours), the C64 palette, clear /
   invert / flip / shift and a preview. Select the `!byte` / `.byte` lines of a sprite (63
@@ -419,6 +483,10 @@ start   inc BORDER
 | **C64: Step Out** (`c64_asm.step_out`) | Shift+F11 (until the C function returns) |
 | **C64: Stop Debugging** (`c64_asm.stop_debug`) | Shift+F5: stop and close VICE |
 | **C64: Toggle Debug Pane** (`c64_asm.toggle_debug_pane`) | Show or hide the C64 Debug pane |
+| **C64: Add Watchpoint** (`c64_asm.add_watchpoint`) | Stop on a read, write or execution of the address, range, label or C variable at the caret (or typed in the pane) |
+| **C64: Breakpoint Condition and Hit Count** (`c64_asm.edit_breakpoint`) | A condition and hits to ignore for the caret line's breakpoint (in the pane) |
+| **C64: Run to Cursor (Count Cycles)** (`c64_asm.run_to_cursor`) | Ctrl+F10 while stopped: run to the caret's line, show the cycles it took |
+| **C64: Show Screen and VIC State** (`c64_asm.show_screen`) | The Debug pane's Screen tab |
 | **C64: Sprite Editor** (`c64_asm.sprite_editor`) | Edit the selected sprite, or draw a new one |
 | **C64: Build Disk Image (.d64)** (`c64_asm.build_disk`) | The program on a `.d64` |
 | **C64: Step Instruction** (`c64_asm.step_instruction`) | Ctrl+F11: one instruction (in C programs too) |
@@ -441,6 +509,7 @@ start   inc BORDER
 | `c64_asm.vice_args` | `[]` | More VICE arguments. VICE runs at 100 % speed (the plugin passes `+warp +autostart-warp`); `["-warp"]` turns warp mode on, `["-autostart-warp"]` only for the load |
 | `c64_asm.restart_vice` | `true` | Close the VICE started before when running again |
 | `c64_asm.monitor_port` | `0` | The port of VICE's binary monitor while debugging (127.0.0.1); `0` picks a free port at each start, a port in use is reported (no attaching to another VICE) |
+| `c64_asm.cycle_counter` | `true` | Count the cycles between stops (VICE's stopwatch through its text monitor, on a second free local port) |
 | `c64_asm.c1541` | `"c1541"` | VICE's disk tool (for `.d64` images) |
 | `c64_asm.cl65` | `"cl65"` | cc65's `cl65`; `cc65`, `ca65` and `ld65` are run from its folder (user settings only) |
 | `c64_asm.cc65_args` | `[]` | More cc65 arguments, e.g. `["-DDEBUG=1"]` (user settings only) |
@@ -469,9 +538,12 @@ macros are not expanded (their lines get no cycles), `.include`d files are not r
 labels, go to label stays in the file, and `.proc` scopes do not hide names (`main::x` is
 not resolved).
 
-Debugging KickAssembler programs (no listing of addresses per line: Run works), memory
-writes and register edits from the pane, watchpoints, a character set editor, macro
-expansion and the undocumented opcodes. Cycle counts are per instruction; loops are summed
+Debugging KickAssembler programs (no listing of addresses per line: Run works), register
+edits from the pane, a character set editor, macro expansion and the undocumented opcodes.
+The Screen tab is drawn while the program is stopped only (no live view while it runs),
+from memory as it is then (no raster splits); a watchpoint's instruction is found in the 3
+bytes before PC, so an access by an interrupt that came in between shows as "the
+instruction before". Cycle counts are per instruction; loops are summed
 by selecting them. The editor's own Debug panes are for its debug adapters, which plugins
 cannot add, so the C64 debugger has its own pane and keys.
 
@@ -488,8 +560,11 @@ lines, functions, variables), `cheaders.py` indexes the installed headers, `csup
 is the editor side, and the backend's `cstep.py` steps by C lines. The 6502 Code pane:
 `cgen.py` runs cc65 on the buffer (killable, capped) and reads its assembly into rows with
 C lines, cycles and sums, `cview.py` is the preview provider and `web/cview.*` its page. The debugger backend (`dbg_backend/`, `env: "plugin"`, standard library
-only) talks to VICE's binary monitor (`vicemon.py`) and sends the stops as notifications;
-`debugger.py` is the editor side. The editor side uses
+only) talks to VICE's binary monitor (`vicemon.py`: checkpoints with conditions, memory
+get / set), reads the stopwatch from VICE's text monitor (`textmon.py`), draws the screen
+(`vic.py`) and sends the stops as notifications (with the checkpoints hit; it counts the
+ignored hits); `debugger.py` is the editor side, `watch.py` its watchpoint expressions,
+labels and the access a watchpoint stopped for. The editor side uses
 highlights, margin markers, a status field, hover, definition, completion and preview
 providers and diagnostics. Only `untitled3000.api` and the standard library are imported.
 
@@ -501,6 +576,11 @@ install checks; for C the build plan, cc65's messages, the debug file (a checked
 one cl65 writes when cc65 is installed), the header index and C stepping on a fake 6502;
 the 6502 Code pane's reader of cc65's assembly, cycle sums and runtime names, its compile
 with a stand-in cc65 (cancelled, timed out) and the pane on a fake editor; ca65's
-detection, syntax, go to label, build plan and its debugging. With ACME / 64tass / cc65 and
-VICE installed, real builds and debug sessions run too (the pane's compile, a pure ca65
-program and a breakpoint in a C program's `.s` file among them; skipped otherwise). `uv run pytest tests/c64_asm`.
+detection, syntax, go to label, build plan and its debugging; the debugger's extras
+(checkpoint and condition encoding, condition checks, ignored hits, the stopwatch, the VIC
+decoding and the screen drawn from synthetic memory, watchpoint expressions and the access
+found, the pane's messages checked). With ACME / 64tass / cc65 and VICE installed, real
+builds and debug sessions run too (the pane's compile, a pure ca65 program and a breakpoint
+in a C program's `.s` file among them; a write watchpoint on $D020, a conditional
+breakpoint, ignored hits, memory set changing the border, the screen showing HELLO, the
+cycles between stops; skipped otherwise). `uv run pytest tests/c64_asm`.
