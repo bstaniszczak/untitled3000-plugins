@@ -289,7 +289,7 @@ def test_database_folder_must_be_trusted_too(monkeypatch: Any, tmp_path: Path) -
     (tmp_path / "compile_commands.json").write_text(json.dumps([
         {"directory": str(tmp_path), "file": "src/a.c", "arguments": ["gcc", "-DX=1", "a.c"]},
     ]))  # fmt: skip
-    ctx, view, surface, session = start(folder=src)
+    ctx, _view, surface, session = start(folder=src)
     monkeypatch.setattr(Highlights, "project_root", property(lambda self: tmp_path))
     asked: list[Any] = []
 
