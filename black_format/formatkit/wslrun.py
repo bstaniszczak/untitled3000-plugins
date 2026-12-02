@@ -79,6 +79,22 @@ if [ "$n" -eq 0 ]; then
     exit 127
   fi
 fi
+if [ "$safe" = 1 ] && [ "$n" -gt 0 ]; then
+  # an untrusted folder: the user's tool_path must not resolve against the project folder
+  first=$1
+  case $first in
+    /*) ;;
+    */*) echo "u3k: not found: $first (tool_path must be absolute or a command on PATH)" >&2
+         exit 127 ;;
+    *) first=$(command -v "$first" 2>/dev/null) || first=
+       case $first in
+         /*) ;;
+         *) echo "u3k: not found: $1 (tool_path)" >&2; exit 127 ;;
+       esac ;;
+  esac
+  shift
+  set -- "$first" "$@"
+fi
 command -v setsid >/dev/null 2>&1 || exec "$@"
 exec 3<&0
 setsid "$@" <&3 3<&- &

@@ -412,3 +412,16 @@ def test_trusted_run_says_nothing(project: Path) -> None:
     assert result is not None
     result.close()  # type: ignore[union-attr]
     assert not [m for m in window.statuses if "trusted" in m]
+
+
+def test_a_file_outside_the_trusted_root_is_asked_about_on_its_own(tmp_path: Path) -> None:
+    """The tool runs in the file's folder there: a trusted root must not vouch for it."""
+    root = tmp_path / "proj"
+    outside = tmp_path / "other" / "a.py"
+    ctx, _, formatter = trust_ctx(trusted=True)
+    ctx.is_trusted = lambda path=None: path == root  # type: ignore[method-assign]
+    assert formatter.folder_trusted(root, root / "pkg" / "a.py", True) is True
+    assert formatter.folder_trusted(root, outside, True) is False
+    assert formatter.folder_trusted(root, None, True) is True
+    ctx.is_trusted = None  # type: ignore[assignment,method-assign]
+    assert formatter.folder_trusted(root, outside, True) is False

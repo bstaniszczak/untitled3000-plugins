@@ -75,6 +75,9 @@ This Folder*, Untitled 3000 0.6.0 or newer):
   status bar and the Plugins log, and again after the trust changes.
 - `isort_format.on_save` may still be set per project: it only says *whether* to format, not
   *what* runs.
+- In a WSL project, a file **outside** the project folder runs in its own folder, so that
+  folder's trust decides (not the project's); an untrusted one never gets its `.venv`. In an
+  untrusted folder a WSL `tool_path` must be an absolute path or a command on `PATH`.
 - Every run sets `PYTHONSAFEPATH=1` (Python 3.11 and newer), so a `isort.py` or `click.py`
   in the project cannot shadow the real modules of `python -m isort`.
 - On Windows programs are found only in absolute `PATH` folders, never in the current

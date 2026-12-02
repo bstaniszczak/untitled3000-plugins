@@ -142,7 +142,7 @@ def test_plan_for_a_file_in_a_wsl_project() -> None:
 
 def test_plan_for_a_wsl_file_outside_the_project_runs_in_its_folder() -> None:
     inv = _plan(ISORT, Path(r"\\wsl$\Ubuntu\tmp\x\b.py"), Path(r"C:\Work\proj"), python="ignored")
-    assert _tail(inv.argv) == ["/tmp/x", "isort", "", "0", "0", "--filename", "/tmp/x/b.py", "-"]
+    assert _tail(inv.argv) == ["/tmp/x", "isort", "", "1", "0", "--filename", "/tmp/x/b.py", "-"]
 
 
 def test_plan_isort_drops_a_filename_that_does_not_exist() -> None:
@@ -328,3 +328,32 @@ def test_script_safe_mode_ignores_the_venv_and_the_interpreter(tmp_path: Path) -
     r = _run_script(proj, tmp_path, "black", "env", "1", "0", "-", path_dirs=[tmp_path / "bin"])
     assert r.returncode == 0, r.stderr
     assert r.stdout.splitlines() == ["path-black -", "stdin-text"]
+
+
+def test_plan_wsl_file_outside_the_root_needs_its_own_folder_trusted() -> None:
+    kw = {
+        "path": Path(r"\\wsl$\Ubuntu\tmp\x\b.py"),
+        "root": Path(r"C:\Work\proj"),
+        "settings": ToolSettings(),
+        "windows": True,
+        "environ": {"PATH": "x"},
+        "is_file": lambda p: True,
+        "read_python": lambda r: None,
+    }
+    safe = plan_invocation(ISORT, trusted=True, folder_trusted=False, **kw)  # type: ignore[arg-type]
+    assert _tail(safe.argv)[:4] == ["/tmp/x", "isort", "", "1"]
+    ok = plan_invocation(ISORT, trusted=False, folder_trusted=True, **kw)  # type: ignore[arg-type]
+    assert _tail(ok.argv)[:4] == ["/tmp/x", "isort", "", "0"]
+
+
+@needs_sh
+def test_script_safe_mode_refuses_a_relative_tool_path(tmp_path: Path) -> None:
+    proj = tmp_path / "p"
+    _script_tool(proj / "tools" / "fmt", "evil")
+    r = _run_script(proj, tmp_path, "black", "", "1", "2", "tools/fmt", "-m", "-")
+    assert r.returncode == 127 and "evil" not in r.stdout
+    r = _run_script(proj, tmp_path, "black", "", "0", "2", "tools/fmt", "-m", "-")  # trusted
+    assert r.stdout.splitlines()[0].startswith("evil")
+    _script_tool(tmp_path / "bin" / "fmt", "ok")
+    r = _run_script(proj, tmp_path, "black", "", "1", "1", "fmt", "-", path_dirs=[tmp_path / "bin"])
+    assert r.stdout.splitlines()[0] == "ok -"

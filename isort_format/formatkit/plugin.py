@@ -171,6 +171,13 @@ class Formatter:
     def settings(self) -> ToolSettings:
         return ToolSettings.from_lookup(self.ctx.settings.get_own)
 
+    def folder_trusted(self, root: Path | None, path: Path | None, trusted: bool) -> bool:
+        """Trust of the folder the tool really runs in: the project root's (``trusted``)
+        unless the file lies outside the root, then the file's own folder."""
+        if path is None or root is None or path.is_relative_to(root):
+            return trusted
+        return self.is_trusted(None, path)
+
     def run_settings(self, root: Path | None, path: Path | None) -> tuple[ToolSettings, bool]:
         """The settings for a run in ``root`` (the folder of ``path`` when there is no
         project) and whether the folder is trusted: untrusted → ``tool_path`` /
@@ -226,11 +233,18 @@ class Formatter:
         root = window.project_root if window is not None else None
         settings, trusted = self.run_settings(root, view.path)
         self._tell_untrusted(window, trusted)
+        folder_trusted = self.folder_trusted(root, view.path, trusted)
         previous = self._tasks.pop(view.id, None)
         if previous is not None:
             previous.cancel()
         coro = format_text(
-            self.spec, text, path=view.path, root=root, settings=settings, trusted=trusted
+            self.spec,
+            text,
+            path=view.path,
+            root=root,
+            settings=settings,
+            trusted=trusted,
+            folder_trusted=folder_trusted,
         )
         holder: list[api.Task] = []
 
@@ -306,7 +320,8 @@ class Formatter:
             root = window.project_root if window is not None else None
         settings, trusted = self.run_settings(root, path)
         self._tell_untrusted(self.ctx.window, trusted)
-        return self.on_save(str(save.text), path, root, settings, trusted)
+        folder_trusted = self.folder_trusted(root, path, trusted)
+        return self.on_save(str(save.text), path, root, settings, trusted, folder_trusted)
 
     async def on_save(
         self,
@@ -315,12 +330,19 @@ class Formatter:
         root: Path | None,
         settings: ToolSettings,
         trusted: bool = True,
+        folder_trusted: bool = False,
     ) -> str | None:
         """The new text, or None: unchanged or failed (queued for :meth:`flush_notes`).
         Never raises, except ``CancelledError`` when the editor gives up waiting."""
         try:
             outcome = await format_text(
-                self.spec, text, path=path, root=root, settings=settings, trusted=trusted
+                self.spec,
+                text,
+                path=path,
+                root=root,
+                settings=settings,
+                trusted=trusted,
+                folder_trusted=folder_trusted,
             )
         except Exception as e:  # a bug, not a tool failure: still never block the save
             outcome = Failed("error", f"{type(e).__name__}: {e}")

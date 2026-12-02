@@ -156,6 +156,7 @@ def plan_invocation(
     root: Path | None,
     settings: ToolSettings,
     trusted: bool = True,
+    folder_trusted: bool = False,
     windows: bool = IS_WINDOWS,
     search_path: str | None = None,
     environ: Mapping[str, str] | None = None,
@@ -166,12 +167,16 @@ def plan_invocation(
     :class:`lookup.ConfigError`. ``is_file`` / ``read_python`` (the project.json
     interpreter) are the file system accesses (tests). ``trusted`` False (the folder is not
     trusted): the project does not choose the program — no project.json ``python``, no
-    ``.venv`` / ``venv`` (:mod:`lookup`)."""
+    ``.venv`` / ``venv`` (:mod:`lookup`). ``folder_trusted``: the folder of a WSL file that
+    lies *outside* the project root (the tool runs there, so its ``.venv`` would be used) is
+    trusted — asked for that folder, not for ``root``; False: that folder's venv is skipped."""
     base_env = dict(os.environ if environ is None else environ)
     wsl = wslrun.wsl_parts(path) if (windows and path is not None) else None
     if wsl is not None:
         assert path is not None
-        return _plan_wsl(spec, path, wsl, root, settings, trusted, base_env, is_file, read_python)
+        return _plan_wsl(
+            spec, path, wsl, root, settings, trusted, folder_trusted, base_env, is_file, read_python
+        )
     in_root = root is not None and path is not None and path.is_relative_to(root)
     # the project root (or the file's folder when the file is not in the project)
     folder = root if path is None or in_root else path.parent
@@ -210,6 +215,7 @@ def _plan_wsl(
     root: Path | None,
     settings: ToolSettings,
     trusted: bool,
+    folder_trusted: bool,
     base_env: dict[str, str],
     is_file: Callable[[Path], bool],
     read_python: Callable[[Path | None], str | None],
@@ -237,7 +243,7 @@ def _plan_wsl(
         args,
         tool_path=settings.tool_path,
         python=python,
-        safe=not trusted,
+        safe=not (trusted if in_root else folder_trusted),
     )
     display = wslrun.wsl_display(distro, linux_cwd, [*(settings.tool_path or (spec.tool,)), *args])
     env = {**base_env, **wslrun.WSL_EXE_ENV}
@@ -253,6 +259,7 @@ async def format_text(
     root: Path | None,
     settings: ToolSettings,
     trusted: bool = True,
+    folder_trusted: bool = False,
     search_path: str | None = None,
 ) -> Outcome:
     """Format ``text`` (the buffer) with the project's tool; never raises for a failed
@@ -270,6 +277,7 @@ async def format_text(
             root=root,
             settings=settings,
             trusted=trusted,
+            folder_trusted=folder_trusted,
             search_path=search_path,
         )
     except lookup.ConfigError as e:
