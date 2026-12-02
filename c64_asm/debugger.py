@@ -60,8 +60,10 @@ class Session:
         build: asm.Build,
         smap: SourceMap,
         info: dbgfile.DebugInfo | None = None,
+        basic: Any = None,
     ) -> None:
         self.vice = vice
+        self.basic = basic  # a BASIC program's lines (basicsupport.BasicInfo)
         self.build = build
         self.smap = smap
         self.info = info  # a C program's debug information: C stepping, variables
@@ -123,6 +125,9 @@ class Debugger:
         session = self.session
         if session is None:
             return
+        if session.basic is not None:
+            self.c64.basic.send_breakpoints(self, session.basic)
+            return
         addrs, missing = self.addresses(session.smap)
         self.request("breakpoints", {"addresses": addrs})
         if missing and self.ctx.window is not None:
@@ -141,6 +146,9 @@ class Debugger:
 
     def launch(self, build: asm.Build) -> None:
         window = self.ctx.window
+        if build.kind == "basic":  # stops on BASIC lines: no listing, see basicsupport
+            self.open_session(build, SourceMap(), basic=self.c64.basic.info_for(build))
+            return
         if build.kind in ("cc65", "ca65"):
             self.launch_c(build)
             return
@@ -195,7 +203,11 @@ class Debugger:
                            on_error=failed)  # fmt: skip
 
     def open_session(
-        self, build: asm.Build, smap: SourceMap, info: dbgfile.DebugInfo | None = None
+        self,
+        build: asm.Build,
+        smap: SourceMap,
+        info: dbgfile.DebugInfo | None = None,
+        basic: Any = None,
     ) -> None:
         """Start VICE under the debugger for ``build`` (its lines mapped by ``smap``)."""
         window = self.ctx.window
@@ -233,7 +245,7 @@ class Debugger:
             if window is not None:
                 window.show_error(f"C64: VICE did not start: {e}")
             return
-        session = self.session = Session(proc, build, smap, info)
+        session = self.session = Session(proc, build, smap, info, basic)
         self.ctx.set_context("c64_asm.debugging", True)
         self.pane.focus()
         self.post({"kind": "status", "text": "Starting VICE…", "running": True})
@@ -248,6 +260,9 @@ class Debugger:
             await backend.request("breakpoints", {"addresses": addrs}, timeout=10.0)
             if table is not None:
                 await backend.request("lines", table, timeout=10.0)
+            if basic is not None:
+                await backend.request("basic_breakpoints", self.c64.basic.breakpoint_params(
+                    self, basic), timeout=10.0)  # fmt: skip
             await backend.request("autostart", {"path": str(build.prg)}, timeout=20.0)
             # the autostart resets the machine and VICE reports stops in the KERNAL; the
             # answer to a ping comes after every event before it (one pipe, in order), so
@@ -311,6 +326,8 @@ class Debugger:
             return
         if mode == "instruction":
             self.request("step", {"over": False})
+        elif session.basic is not None:
+            self.c64.basic.step(self, mode)
         elif session.info is not None and session.info.c_lines and self.in_c(session):
             self.request("c_step", {"mode": mode}, timeout=C_STEP_TIMEOUT)
         elif mode == "out":
@@ -346,6 +363,9 @@ class Debugger:
     def show_state(self, state: Any, jam: bool = False) -> None:
         session = self.session
         if session is None or not isinstance(state, dict):
+            return
+        if session.basic is not None:
+            self.c64.basic.show_state(self, session, state, jam)
             return
         regs = state.get("registers", {})
         pc = int(regs.get("PC", session.pc or 0))

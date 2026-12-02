@@ -23,6 +23,7 @@ EVENT_ID = 0xFFFFFFFF
 # commands
 MEMORY_GET, MEMORY_SET = 0x01, 0x02
 CHECKPOINT_SET, CHECKPOINT_DELETE = 0x12, 0x13
+CONDITION_SET = 0x22
 REGISTERS_GET, REGISTERS_SET = 0x31, 0x32
 ADVANCE, EXECUTE_UNTIL_RETURN = 0x71, 0x73
 PING, REGISTERS_AVAILABLE = 0x81, 0x83
@@ -183,6 +184,12 @@ class Client:
         ).body
         (number,) = struct.unpack("<I", body[:4])
         return number
+
+    def set_condition(self, number: int, condition: str) -> None:
+        """A condition on a checkpoint, in the monitor's syntax: ``(@cpu:$39 == $0a) &&
+        (@cpu:$3a == $00)`` (VICE 3.10 needs the parentheses around each comparison)."""
+        text = condition.encode("ascii")[:255]
+        self.call(CONDITION_SET, struct.pack("<IB", number, len(text)) + text)
 
     def delete_checkpoint(self, number: int) -> None:
         self.call(CHECKPOINT_DELETE, struct.pack("<I", number))

@@ -113,7 +113,8 @@ function renderState(msg) {
   renderMemory(msg.memory);
   renderVariables(msg.variables || []);
   const where = msg.where ? ` at ${msg.where.file}:${msg.where.line}` : "";
-  statusEl.textContent = (msg.jam ? "CPU JAM" : "Stopped") + where;
+  const note = typeof msg.note === "string" && msg.note ? ` — ${msg.note}` : "";
+  statusEl.textContent = (msg.jam ? "CPU JAM" : "Stopped") + where + note;
   statusEl.className = msg.jam ? "jam" : "muted";
 }
 

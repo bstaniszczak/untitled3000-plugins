@@ -287,7 +287,7 @@ def test_hover_and_go_to_label(tmp_path: Path) -> None:
     [loc] = c64.definition(view, text.index("stx BORDER") + 5) or []
     assert loc.line == 2
     assert c64.definition(view, text.index("; a ca65") + 3) is None  # a comment
-    assert ctx.definitions == [c64.definition]
+    assert c64.definition in ctx.definitions
 
 
 def test_build_a_pure_ca65_program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

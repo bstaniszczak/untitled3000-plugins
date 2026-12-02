@@ -32,6 +32,7 @@ from untitled3000 import api
 from . import assemblers as asm
 from . import c64map, cc65, parse, sprite
 from . import opcodes as op
+from .basicsupport import BASIC_GLOBS, BasicSupport, is_bas, is_sbas
 from .csupport import C_GLOBS, CSupport, is_c, run_asm_build
 from .cview import CodeView
 from .debugger import PANE as DEBUG_PANE
@@ -77,6 +78,8 @@ PROGRAM_KEYS = frozenset(
         "cc65_args",
         "ld65_args",
         "c_check_on_save",
+        "petcat",
+        "basic_tokenizer",
     }
 )
 DEFAULT_OUTPUT_DIR = "build"
@@ -144,6 +147,7 @@ class C64:
         self.s_files: dict[int, tuple[int, str, bool, bool]] = {}  # view id -> s_file_is_6502
         self.c = CSupport(self)
         self.code_view = CodeView(self)
+        self.basic = BasicSupport(self)  # BASIC V2 (.bas) and structured BASIC (.sbas)
 
     def get(self, key: str, default: Any) -> Any:
         if key in PROGRAM_KEYS:
@@ -286,9 +290,12 @@ class C64:
     def is_source(self, view: api.View | None) -> bool:
         """An assembly file, or a C file (the commands build any C file they are run in;
         the keys work in the C64 ones, :meth:`CSupport.is_c64`)."""
-        return self.is_asm(view) or is_c(view)
+        return self.is_asm(view) or is_c(view) or self.basic.is_basic(view)
 
     def decorate(self, view: api.View) -> None:
+        if is_bas(view) or is_sbas(view):
+            self.basic.decorate(view)
+            return
         if is_c(view):
             self.c.decorate(view)
             return
@@ -402,7 +409,9 @@ class C64:
             self.c.on_saved(view)
 
     def on_text(self, e: api.Event) -> None:
-        if has_asm_suffix(e.view):
+        if is_bas(e.view) or is_sbas(e.view):
+            self.basic.on_text(e.view)  # type: ignore[arg-type]
+        elif has_asm_suffix(e.view):
             self.schedule_decorate(e.view)  # type: ignore[arg-type]
 
     def on_activated(self, e: api.Event) -> None:
@@ -410,7 +419,7 @@ class C64:
             self.decorate(e.view)  # type: ignore[arg-type]
             self.status.set(self.selection_cycles(e.view))  # type: ignore[arg-type]
         else:
-            if is_c(e.view):
+            if is_c(e.view) or is_bas(e.view) or is_sbas(e.view):
                 self.decorate(e.view)  # type: ignore[arg-type]
             self.status.set("")
 
@@ -427,6 +436,7 @@ class C64:
         for vid in [v for v in self.s_files if v not in alive]:
             del self.s_files[vid]
         self.too_big &= alive
+        self.basic.forget(alive)
 
     def on_settings(self, e: api.Event) -> None:
         if any(k in (f"{NAME}.cl65", f"{NAME}.c_files") for k in e.keys):
@@ -434,7 +444,9 @@ class C64:
         if any(k.startswith(f"{NAME}.") for k in e.keys):
             window = self.ctx.window
             for v in window.views() if window is not None else []:
-                if has_asm_suffix(v):
+                if is_bas(v) or is_sbas(v):
+                    self.basic.decorate(v)
+                elif has_asm_suffix(v):
                     if not self.get("colors", True):
                         for cls in COLORS:
                             v.clear_decorations(f"{NAME}.{cls}")
@@ -558,6 +570,9 @@ class C64:
 
     # -- build / run ------------------------------------------------------------------------------
     def build(self, view: api.View, then: Any = None) -> None:
+        if self.basic.is_basic(view):
+            self.basic.build(view, then)
+            return
         if is_c(view):
             self.c.build(view, then)
             return
@@ -1036,6 +1051,9 @@ def activate(ctx: api.PluginContext) -> None:
     ctx.definition_provider(c64.definition, globs=GLOBS)
     ctx.hover_provider(c64.c.hover, globs=C_GLOBS)
     ctx.completion_provider(c64.c.complete, globs=C_GLOBS, trigger_characters=["."])
+    ctx.hover_provider(c64.basic.hover, globs=BASIC_GLOBS)
+    ctx.completion_provider(c64.basic.complete, globs=BASIC_GLOBS, trigger_characters=["{"])
+    ctx.definition_provider(c64.basic.definition, globs=BASIC_GLOBS)
     ctx.events.on("file_opened", c64.on_opened)
     ctx.events.on("file_saved", c64.on_saved)
     ctx.events.on("text_changed", c64.on_text)
@@ -1058,10 +1076,16 @@ def activate(ctx: api.PluginContext) -> None:
         "setup_c_project": c64.c.cmd_setup_project,
         "new_c_program": c64.c.cmd_new_program,
         "show_c_code": c64.code_view.cmd_show,
+        "renumber_basic": c64.basic.cmd_renumber,
+        "basic_references": c64.basic.cmd_references,
+        "goto_basic_line": c64.basic.cmd_goto_line,
+        "open_basic_prg": c64.basic.cmd_open_prg,
+        "show_generated_basic": c64.basic.gen.cmd_show,
     }
     for cid, fn in commands.items():
         ctx.commands.register(f"{NAME}.{cid}", fn)
     c64.code_view.register()
+    c64.basic.gen.register()
     ctx.on_dispose(c64.debugger.end)
     ctx.on_dispose(c64.stop)
     window = ctx.window

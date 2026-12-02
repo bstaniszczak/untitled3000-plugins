@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
 
-type Kind = Literal["acme", "64tass", "kickass", "ca65", "cc65"]
+type Kind = Literal["acme", "64tass", "kickass", "ca65", "cc65", "basic"]
 # the assemblers c64_asm.assembler may name (ca65 and cc65 / C build through cc65.py)
 KINDS: tuple[Kind, ...] = ("acme", "64tass", "kickass", "ca65")
 

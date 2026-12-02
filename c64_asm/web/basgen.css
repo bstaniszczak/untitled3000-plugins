@@ -1,0 +1,47 @@
+/* C64: Show Generated BASIC (on top of common.css). */
+body {
+  display: flex;
+  flex-direction: column;
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#errors {
+  margin: 0;
+  padding: 6px 8px;
+  white-space: pre-wrap;
+  color: var(--u3k-error, #f14c4c);
+  border-bottom: 1px solid var(--u3k-border, #333);
+  max-height: 30%;
+  overflow: auto;
+}
+#rows {
+  flex: 1;
+  overflow: auto;
+  padding: 4px 0;
+}
+.row {
+  white-space: pre;
+  padding: 0 8px;
+  cursor: pointer;
+}
+.row:hover {
+  background: var(--u3k-hover, rgba(128, 128, 128, 0.15));
+}
+.row.cur {
+  background: var(--u3k-selection, rgba(38, 79, 120, 0.45));
+}
+.num {
+  display: inline-block;
+  min-width: 5ch;
+  color: var(--u3k-muted, #888);
+}
+.src {
+  float: right;
+  opacity: 0.5;
+  margin-left: 12px;
+}

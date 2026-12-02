@@ -14,6 +14,13 @@ Methods (params → result):
   lines: no events while it runs, then one ``stopped`` (or ``resumed`` when it had to let
   the program run with temporary breakpoints on the line starts; they go at the next
   ``state`` / ``c_step`` / ``breakpoints`` / ``resume``).
+* BASIC programs: ``basic_breakpoints`` ``{lines, errors}`` — checkpoints in the BASIC
+  interpreter where it starts a line ($A7D8, after it stored the line number in CURLIN
+  $39/$3A), one per line number with a condition on CURLIN, and with ``errors`` one in its
+  error routine ($A437, X = the error) while a program runs; ``basic_step`` — runs to the
+  start of the next BASIC line (a temporary checkpoint, gone at the next ``state`` /
+  ``resume``); ``basic_memory`` → ``{zp, start, bytes}`` — the zero page pointers
+  $2B-$3A and the memory from TXTTAB to MEMSIZ (the program, its variables and strings).
 * ``quit`` — closes VICE.
 
 Notifications to the editor: ``event`` ``{kind: stopped|resumed|jam|closed, pc?}``.
@@ -33,6 +40,11 @@ from . import vicemon as vm
 STEP_WAIT = 2.0
 MAX_VARIABLES = 64
 MAX_VARIABLE_BYTES = 256
+# BASIC V2 in the C64's ROM: where NEWSTT starts a line (CURLIN set), the error routine
+BASIC_LINE = 0xA7D8
+BASIC_ERROR = 0xA437
+MAX_BASIC_BREAKPOINTS = 256
+BASIC_END = 0xA000  # BASIC's RAM ends below the ROM
 
 NOT_CONNECTED = 1001
 FAILED = 1002
@@ -46,6 +58,7 @@ class Debugger:
         self.checkpoints: list[int] = []
         self.addresses: set[int] = set()  # the user's breakpoints
         self.temporary: list[int] = []  # a C step's checkpoints on the line starts
+        self.basic: list[int] = []  # the BASIC line checkpoints
         self.lines = cstep.Lines({})
         self.quiet = False  # a C step runs: its stops are not the editor's business
         self.stops = 0
@@ -166,6 +179,40 @@ class Debugger:
         self.server.notify("event", {"kind": "stopped", "pc": pc})
         return {"kind": "stopped", "pc": pc}
 
+    def basic_breakpoints(self, params: dict[str, Any]) -> dict[str, Any]:
+        c = self.need()
+        for n in self.basic:
+            self.run(c.delete_checkpoint, n)
+        self.basic = []
+        lines = sorted({int(x) & 0xFFFF for x in params.get("lines", [])})[:MAX_BASIC_BREAKPOINTS]
+        for line in lines:
+            n = self.run(c.set_checkpoint, BASIC_LINE)
+            self.basic.append(n)
+            lo, hi = line & 0xFF, line >> 8
+            self.run(c.set_condition, n, f"(@cpu:$39 == ${lo:02x}) && (@cpu:$3a == ${hi:02x})")
+        if params.get("errors"):
+            n = self.run(c.set_checkpoint, BASIC_ERROR)
+            self.basic.append(n)
+            self.run(c.set_condition, n, "@cpu:$3a != $ff")  # not in direct mode
+        return {"numbers": self.basic}
+
+    def basic_step(self) -> dict[str, Any]:
+        c = self.need()
+        self.clear_temporary()
+        self.temporary = [self.run(c.set_checkpoint, BASIC_LINE)]
+        self.run(c.resume)
+        return {}
+
+    def basic_memory(self) -> dict[str, Any]:
+        c = self.need()
+        zp = self.run(c.memory, 0x2B, 0x3A)
+        start = zp[0] | zp[1] << 8
+        top = min(zp[0x37 - 0x2B] | zp[0x38 - 0x2B] << 8, BASIC_END)
+        data = b""
+        if 0x0200 <= start < top:
+            data = self.run(c.memory, start, top - 1)
+        return {"zp": zp.hex(), "start": start, "bytes": data.hex()}
+
     def close(self) -> None:
         if self.client is not None:
             self.client.close()
@@ -213,6 +260,9 @@ def setup(server: Any) -> Debugger:
     method("state", lambda p: dbg.state(p or {}))
     method("lines", lambda p: dbg.set_lines(p or {}))
     method("c_step", lambda p: dbg.c_step(p or {}))
+    method("basic_breakpoints", lambda p: dbg.basic_breakpoints(p or {}))
+    method("basic_step", lambda p: dbg.basic_step())
+    method("basic_memory", lambda p: dbg.basic_memory())
 
     def quit_vice(params: Any) -> dict[str, Any]:
         if dbg.client is not None:

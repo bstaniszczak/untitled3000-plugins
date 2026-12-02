@@ -2,7 +2,7 @@
   "name": "c64_asm",
   "display_name": "C64 Studio",
   "version": "0.1.0",
-  "description": "6502 assembly and C (cc65) for the Commodore 64: colours, cycle counts in the gutter, hovers with opcodes, the C64's memory map and the cc65 library, completion; build with ACME, 64tass, KickAssembler, ca65 or cc65, run and debug in VICE (breakpoints, stepping by instructions or C lines, registers, memory, disassembly, C variables), the 6502 code of a C file with cycles per C line, a sprite editor and .d64 disk images.",
+  "description": "6502 assembly and C (cc65) for the Commodore 64: colours, cycle counts in the gutter, hovers with opcodes, the C64's memory map and the cc65 library, completion; build with ACME, 64tass, KickAssembler, ca65 or cc65, run and debug in VICE (breakpoints, stepping by instructions or C lines, registers, memory, disassembly, C variables), the 6502 code of a C file with cycles per C line, Commodore BASIC V2 (.bas, and structured BASIC .sbas without line numbers: tokenized without tools, renumbering, debugging on BASIC lines with the variables), a sprite editor and .d64 disk images.",
   "author": "Piotr Stankiewicz",
   "entry": "main:activate",
   "min_editor_version": "0.5.0",
@@ -95,6 +95,31 @@
         "id": "c64_asm.new_c_program",
         "title": "C64: New C Program",
         "description": "Create main.c with a small C64 program in the project folder (in a new tab when main.c exists)."
+      },
+      {
+        "id": "c64_asm.renumber_basic",
+        "title": "C64: Renumber BASIC",
+        "description": "Renumber a numbered BASIC file (.bas) from a start by a step (asked in a dialog): the line numbers and every GOTO, GOSUB, GO TO, THEN, ON … GOTO / GOSUB, RUN and LIST target, in one undoable edit."
+      },
+      {
+        "id": "c64_asm.basic_references",
+        "title": "C64: Find BASIC References",
+        "description": "List the lines that jump to the caret's BASIC line (or label in a .sbas file): GOTO, GOSUB, THEN, ON … GOTO, RUN, LIST."
+      },
+      {
+        "id": "c64_asm.goto_basic_line",
+        "title": "C64: Go to BASIC Line",
+        "description": "Pick a BASIC line number (the one of ?SYNTAX ERROR IN 120 in VICE) and go to its source line; in a .sbas file the numbered lines it compiles to."
+      },
+      {
+        "id": "c64_asm.open_basic_prg",
+        "title": "C64: Open BASIC PRG as Listing",
+        "description": "Open a tokenized BASIC .prg as a listing in a new tab (detokenized into petcat's text form, without petcat)."
+      },
+      {
+        "id": "c64_asm.show_generated_basic",
+        "title": "C64: Show Generated BASIC",
+        "description": "Show the numbered BASIC V2 a structured BASIC file (.sbas) compiles to, next to it: the caret's line lights up its BASIC line, a click on a BASIC line goes to its source."
       }
     ],
     "keymap": [
@@ -182,6 +207,21 @@
         ],
         "command": "c64_asm.stop_debug",
         "when": "c64_asm.debugging"
+      },
+      {
+        "keys": [
+          "shift+f12"
+        ],
+        "command": "c64_asm.basic_references",
+        "when": "editor_focus && c64_asm.basic_file"
+      },
+      {
+        "keys": [
+          "ctrl+k",
+          "b"
+        ],
+        "command": "c64_asm.show_generated_basic",
+        "when": "editor_focus && c64_asm.basic_file"
       }
     ],
     "settings": {
@@ -276,6 +316,36 @@
         "default": true,
         "description": "Run cc65 on a C file when it is saved (into a temporary folder) and show its errors and warnings; read from the user settings only, and with Untitled 3000 0.6.0 only in trusted folders",
         "scope": "machine"
+      },
+      "basic_files": {
+        "default": "auto",
+        "description": "Which .bas files are C64 BASIC (petcat's text form): auto (a .bas file in a folder with other C64 files — .prg, .d64, .t64, assembly, .sbas — or with a petcat control code such as {clr} in it), always, or never. .sbas files (structured BASIC) always are"
+      },
+      "basic_tokenizer": {
+        "default": "builtin",
+        "description": "How BASIC is tokenized into a .prg: builtin (the plugin's own tokenizer, no tool needed) or petcat (VICE's petcat -w2, setting c64_asm.petcat). Read from the user settings only (a project's value is ignored)",
+        "scope": "machine"
+      },
+      "petcat": {
+        "default": "petcat",
+        "description": "VICE's petcat for c64_asm.basic_tokenizer = petcat (a name on PATH or a full path); read from the user settings only (a project's value is ignored)",
+        "scope": "machine"
+      },
+      "basic_start": {
+        "default": 10,
+        "description": "Structured BASIC (.sbas): the first line number of the generated BASIC"
+      },
+      "basic_step": {
+        "default": 10,
+        "description": "Structured BASIC (.sbas): the step between the generated line numbers"
+      },
+      "basic_pack": {
+        "default": true,
+        "description": "Structured BASIC (.sbas): join the statements of several source lines into one numbered line (with :) up to 80 characters, except at a jump target and after IF, GOTO, RETURN, END, RUN, STOP, REM; false: one numbered line per source line (stepping by source lines)"
+      },
+      "basic_strip_rem": {
+        "default": false,
+        "description": "Structured BASIC (.sbas): leave REM statements out of the generated BASIC (saves memory; ' comments are always left out)"
       }
     },
     "panes": [
