@@ -15,11 +15,11 @@ NUMBER = re.compile(r"\$[0-9A-Fa-f]+|%[01]+|\b\d+\b|'[^']'")
 STRING = re.compile(r'"(?:\\.|[^"\\])*"')
 WORD = re.compile(r"[A-Za-z_.@!][\w.@]*")
 ASSIGN = re.compile(
-    r"^\s*(?:\.(?:const|var|label|equ)\s+)?([A-Za-z_.@][\w.@]*)\s*(?:=|\.?equ\b|:=)\s*(.+?)\s*$",
+    r"^\s*(?:\.(?:const|var|label|equ)\s+)?([A-Za-z_.@][\w.@]*)\s*(?:=|\.?equ\b|:=)\s*(.+)$",
     re.IGNORECASE,
 )
 LABEL = re.compile(r"^([A-Za-z_.@!][\w.@]*|[+-]+)(:?)")
-ORIGIN = re.compile(r"^\s*\*\s*=\s*(.+?)\s*$")
+ORIGIN = re.compile(r"^\s*\*\s*=\s*(.+)$")
 
 
 @dataclass
@@ -62,7 +62,10 @@ def parse_line(number: int, text: str) -> Line:
         line.comment = cut
         line.tokens.append((cut, len(text), "comment"))
     code = text[:cut] if cut is not None else text
-    m = ASSIGN.match(code)
+    # the patterns end in (.+)$ on the stripped text: a lazy (.+?)\s*$ is quadratic on a long
+    # run of spaces, and this runs on the GUI thread at file open
+    trimmed = code.rstrip()
+    m = ASSIGN.match(trimmed)
     if m and m.group(1).upper() not in op.INSTRUCTIONS:
         start = m.start(1)
         line.label = (start, m.end(1), m.group(1))
@@ -70,7 +73,7 @@ def parse_line(number: int, text: str) -> Line:
         line.tokens.append((start, m.end(1), "label"))
         _operand_tokens(line, m.start(2), m.group(2))
         return _sorted(line)
-    if ORIGIN.match(code):
+    if ORIGIN.match(trimmed):
         star = code.index("*")
         line.directive = (star, star + 1, "*=")
         line.tokens.append((star, star + 1, "directive"))

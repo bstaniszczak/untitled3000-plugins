@@ -118,3 +118,17 @@ def test_modes() -> None:
     assert m("STX", "unknown", {}) == op.ABS and m("JMP", "label", {}) == op.ABS
     assert m("LDA", "($20,x)", {}) == op.INDX and m("INX", "", {}) == op.IMP
     assert m("STA", "#1", {}) is None and m("XYZ", "", {}) is None
+
+
+def test_long_runs_of_spaces_parse_in_linear_time() -> None:
+    r"""ASSIGN / ORIGIN ended in a lazy (.+?)\s*$: quadratic on a long run of spaces, and a
+    file is parsed on the GUI thread when it opens."""
+    import time
+
+    n = 200_000
+    start = time.perf_counter()
+    for text in ("A =" + " " * n + "x" + " " * n, "* =" + " " * n, "A" + " " * n, " " * n + "="):
+        parse.parse_line(0, text)
+    assert time.perf_counter() - start < 2.0
+    line = parse.parse_line(0, "BORDER = $d020   ")
+    assert line.constant == ("BORDER", "$d020")
