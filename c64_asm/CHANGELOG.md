@@ -10,6 +10,39 @@ The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
 
 ### Added
 
+- **C64: Show 6502 Code** (Ctrl+K, 6 in a C64 `.c` file; a preview provider, **6502**): the
+  6502 assembly cc65 makes of the buffer (unsaved text too) next to it, compiled in the
+  background a moment after typing pauses (one compile per tab, a newer one kills the
+  older, a late answer is dropped; at most 30 s, 4 MB of assembly, 20 000 rows; into a
+  temporary folder). Every instruction with its cycles (`5+`, `2+` as in the gutter) and
+  bytes, every C line with its text and the sum of its instructions, every function with
+  its total; calls into cc65's runtime (`jsr pushax`, `jmp incsp2` …) count as the JSR /
+  JMP only and their tooltip says what the common routines do. The caret's C line lights
+  up its instructions, hovering a row lights up its C line, a click goes there; colour
+  bands per C line. The pane's optimisation (none, `-O`, `-Oi`, `-Or`, `-Os`) is kept per
+  tab and overrides `c64_asm.cc65_optimize` for the pane only. cc65 and its arguments come
+  from `c64_asm.cl65` / `c64_asm.cc65_args` (user settings only); cc65's errors show in the
+  pane.
+- **ca65** as an assembler (`c64_asm.assembler` = `ca65`, or picked from the syntax:
+  `.segment "CODE"`, `.proc` … `.endproc`, `.import` / `.export`, `.res`, `@local:` and
+  unnamed `:` labels …). `.s` files get the features when they are 6502 code: ca65's
+  syntax, or 6502 instructions in a folder with `.c` files (the GNU assembler's `.s` files
+  stay plain). Colours, cycles (zero page symbols from `.importzp` / `.zeropage`, the `z:` /
+  `a:` prefixes), hover, completion of ca65's directives, `.lobyte()` / `.hibyte()`.
+- A pure ca65 program (no `.c` in the folder) builds from the folder's `.s` files with
+  `ca65 -t c64 -g` and `ld65 -C c64-asm.cfg -u __EXEHDR__` (cc65's stock configuration with
+  its BASIC header, `10 SYS 2061`) into `build/<main>.prg` with the debug file, labels and
+  map; a `-C` in `c64_asm.ld65_args` replaces the configuration. A `.s` file in a folder
+  with `.c` files builds the folder's C program. ca65's errors become diagnostics.
+- Debugging ca65: breakpoints in `.s` files from ld65's debug file, in pure ca65 programs
+  and in the `.s` files of C programs; stopped in a `.s` file, F10 / F11 / Shift+F11 step
+  by instructions, on a C line by C lines.
+- **Go to label** (F12, *Go to Definition*) in assembly files: a label or constant's line,
+  for ca65 a cheap local label in its scope and the unnamed label `:+` / `:-` mean; hovers
+  on them too.
+- README: "6502 code for your C" in "Using it with C" (step by step), "Using it with ca65",
+  the assemblers' table, the new command and key, the settings' notes, the limitations; a
+  screenshot of the 6502 Code pane.
 - **C with cc65**: C64 Studio builds, runs and debugs C programs. **C64: Build PRG**,
   **Build and Run in VICE**, **Debug in VICE** and **Build Disk Image** work in `.c` / `.h`
   files with the same keys: the file's folder (its `.c` and ca65 `.s` files, not

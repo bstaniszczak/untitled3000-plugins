@@ -4,9 +4,10 @@
 
 6502 assembly and **C** for the **Commodore 64** in Untitled 3000: colours, cycle counts,
 hovers that know the C64's memory map, completion, build-and-run with **ACME**, **64tass**,
-**KickAssembler** or the **cc65** C compiler, **debugging in the VICE emulator**
+**KickAssembler**, **ca65** or the **cc65** C compiler, **debugging in the VICE emulator**
 (breakpoints, stepping by instructions or by C lines, registers, memory, disassembly, C
-variables), a **sprite editor** and **.d64 disk images**.
+variables), **the 6502 code of your C next to it with the cycles of every C line**, a
+**sprite editor** and **.d64 disk images**.
 
 Needs Untitled 3000 **0.5.0** or later (plugin API 1.3).
 
@@ -19,8 +20,8 @@ Install an assembler and VICE:
   [KickAssembler](http://theweb.dk/KickAssembler/) (a jar; set `c64_asm.kickass_jar`, needs
   Java);
 - [VICE](https://vice-emu.sourceforge.io/) (`x64sc`);
-- for C: [cc65](https://cc65.github.io/) (`cl65`, `cc65`, `ca65`, `ld65` and its library
-  folder with `include/`, `lib/`, `cfg/`).
+- for C and for ca65 assembly: [cc65](https://cc65.github.io/) (`cl65`, `cc65`, `ca65`,
+  `ld65` and its library folder with `include/`, `asminc/`, `lib/`, `cfg/`).
 
 - macOS (Homebrew): `brew install acme tass64 vice cc65`; Linux: the distribution's `acme`,
   `64tass`, `vice` and `cc65` packages; Windows: the projects' downloads (VICE's GTK3 build,
@@ -31,9 +32,18 @@ Put them on PATH or name them in the settings below. A bare name is looked up on
 absolute folders of PATH (never the current or the source's folder); a name with a folder
 must be a full path. On Windows only `.exe` / `.com` programs run (not `.bat` / `.cmd`, which
 go through `cmd.exe`). `c64_asm.kickass_jar` must be a full path too. Files ending in `.asm`, `.a`, `.a65`,
-`.s65`, `.tas`, `.inc`, `.6502` or `.65s` get the features. Debugging needs ACME, 64tass or
-cc65 (KickAssembler programs build and run, but do not debug). C files (`.c`, `.h`) are
-covered in [Using it with C](#using-it-with-c).
+`.s65`, `.tas`, `.inc`, `.6502` or `.65s` get the features, and `.s` files that are 6502
+code (see [Using it with ca65](#using-it-with-ca65); the GNU assembler's `.s` files of other
+CPUs stay plain). Debugging needs ACME, 64tass, ca65 or cc65 (KickAssembler programs build
+and run, but do not debug). C files (`.c`, `.h`) are covered in
+[Using it with C](#using-it-with-c).
+
+| Assembler | Picked when (`c64_asm.assembler` = `auto`) | Build | Debug |
+|---|---|---|---|
+| ACME | `!to`, `!byte`, `!source` … | `acme` | yes (its report) |
+| ca65 | `.segment "CODE"`, `.proc` … `.endproc`, `.import` / `.export`, `.res`, `@local:` / `:` labels; any `.s` file in a folder with `.c` files | `ca65` + `ld65` (cc65 suite) | yes (ld65's debug file) |
+| KickAssembler | `BasicUpstart2(…)`, `.pc =`, `//` comments | `java -jar KickAss.jar` | no |
+| 64tass | `.cpu`, `.enc`, `.proc` … `.pend`, `.logical` | `64tass` | yes (its listing) |
 
 **First steps**: open a folder with a `.asm` file (the example below), press **Ctrl+F5** to
 build it and run it in VICE, then **F9** on a line and **F5** to stop there in the debugger.
@@ -47,6 +57,7 @@ build it and run it in VICE, then **F9** on a line and **F5** to stop there in t
 | F6 / F10 / F11 / Shift+F11 | Pause / Step Over / Step Into / Step Out |
 | Ctrl+F11 | C64: Step Instruction |
 | Shift+F5 | C64: Stop Debugging |
+| Ctrl+K, 6 (in a C64 `.c` file) | C64: Show 6502 Code |
 
 ## Using it
 
@@ -109,6 +120,35 @@ greeting printed with the KERNAL and raster bars in the border).
    the line to load it, `LOAD"main",8,1`. Attach the image in VICE (or start
    `x64sc build/main.d64`) to load it the way a real C64 would.
 
+## Using it with ca65
+
+ca65 is the cc65 suite's assembler: its `.s` files go with C in cc65 projects, or make a
+program of their own. They get the same colours, cycles, Σ, hovers and completion as the
+other assemblers, and F12 (*Go to Definition*) on a label goes to it — a cheap local label
+`@loop` to the one of its scope, `:-` / `:+` to the unnamed label they mean.
+
+1. **Write a `.s` file.** A file is ca65's when it uses ca65's own syntax: `.segment
+   "CODE"`, `.proc main` … `.endproc`, `.import` / `.export` / `.importzp`, `.res`,
+   `.setcpu`, `.macpack`, cheap local labels (`@loop:`) or unnamed labels (`:` with `bne
+   :-`). A `.s` file next to `.c` files is always ca65's (cc65 assembles it with the C) once
+   it has 6502 instructions; a `.s` file with GNU assembler directives (`.globl`,
+   `.section`, `%eax` …) never is. `c64_asm.assembler` = `ca65` forces it. Zero page
+   symbols (`.importzp ptr1`, labels in `.zeropage`) and the `z:` / `a:` prefixes give the
+   right cycles; `.lobyte()` / `.hibyte()`, `<` / `>` work in values.
+2. **Build and run.** **Ctrl+Shift+B** / **Ctrl+F5** assemble every `.s` file of the folder
+   with `ca65 -t c64 -g` and link them with `ld65 -C c64-asm.cfg -u __EXEHDR__ … c64.lib`:
+   cc65's stock configuration for an assembly program, with its BASIC header (`10 SYS
+   2061`), so the `.prg` autostarts and your `CODE` segment starts at `$080D`. The program
+   is called after `main.s` when there is one, else after the file you are in; the outputs
+   go to `build/` as for C (`.prg`, `.dbg`, `.lbl`, `.map`, `build/obj/`). Put files that
+   others `.include` in `.inc` files (every `.s` file is assembled). With a `-C` of your own
+   in `c64_asm.ld65_args` that configuration is used instead (and no BASIC header is asked
+   for). In a folder with `.c` files the `.s` file builds the folder's C program.
+3. **Debug.** **F9** on a line and **F5**: the breakpoints come from ld65's debug file, as
+   for C, in pure ca65 programs and in the `.s` files of C programs. When the program
+   stops in a `.s` file, F10 / F11 / Shift+F11 step by instructions (a JSR runs through,
+   into, to the RTS); back on a C line they step by C lines again.
+
 ## Using it with C
 
 C programs are compiled with **cc65** for the C64 and use the same keys as assembly. The
@@ -162,6 +202,45 @@ Programs with a long loop on one line (waiting for a key) do not block the edito
 few thousand instructions the step lets the program run with temporary breakpoints on the
 C lines and stops at the next one reached.
 
+### 6502 code for your C
+
+What does `VIC.bordercolor = i;` cost? **C64: Show 6502 Code** shows the assembly cc65
+makes of the file you are editing, next to it, with the cycles and bytes of every
+instruction, C line and function:
+
+![The 6502 Code pane next to a C file: cc65's assembly grouped by C line, each line's C text with its cycles and bytes, the cycles of every instruction, the function's total, and the caret's line lit up in both](docs/images/c-asm.png)
+
+1. **Open it.** In a C64 C file (`.c`), press **Ctrl+K, 6** or run **C64: Show 6502 Code**
+   from the command palette (or *View: Toggle Side-by-Side Preview* and pick **6502**). The
+   pane opens on the right; *View: Toggle Side-by-Side Preview* hides it again.
+2. **Read it.** For each C function: its name and total (`Σ 95-102 cycles · 62 bytes`);
+   for each C line: its text and the sum of all its instructions (a line whose code comes
+   in pieces, like a `for`, shows the same sum at each piece); for each instruction: its
+   cycles as in the gutter (`5+`: one more when an index crosses a page, `2+`: a branch,
+   3 taken, 4 taken to another page) and a tooltip with the range and the bytes. The sums
+   count each instruction once: a loop's body is not multiplied by its turns.
+3. **cc65's runtime.** cc65 keeps parameters and locals on its own stack and calls small
+   routines of its library for that and for arithmetic (`jsr pushax`, `jsr tosmulax`, `jmp
+   incsp2`). Such a call counts as the `JSR` / `JMP` only — the routine's own cycles are
+   not added (the bar's **ⓘ** says so). The routine's name is dotted: hover the row for
+   what it does (the common ones are described; `tosmulax` and `tosdivax` are loops of many
+   cycles). Locals in zero page (`register` with `-Or`) or `static` variables avoid most of
+   them; the pane shows the difference as you type.
+4. **Follow the lines.** The caret's C line lights up its instructions (and the bar shows
+   its sum); hovering a row lights up its C line in the editor, a click puts the caret
+   there. Each C line has its own colour band.
+5. **Pick the optimisation.** The pane's list chooses cc65's optimisation for the pane only
+   (`none`, `-O`, `-Oi`, `-Or`, `-Os`; it starts at `c64_asm.cc65_optimize` and is kept per
+   tab); builds keep `c64_asm.cc65_optimize`.
+
+The pane compiles the text in the editor, saved or not, a moment after you stop typing
+(cc65 runs in the background into a temporary folder; a newer compile stops an older one,
+at most 30 s, the first 4 MB of assembly and 20 000 rows are shown). It uses the build's
+settings: cc65 from the folder of `c64_asm.cl65` and `c64_asm.cc65_args` (both from your
+user settings only), the file's folder and cc65's `include` folder for `#include`. cc65's
+errors show at the top of the pane (the squiggles come from the check on save and the
+build).
+
 ### What a C build compiles
 
 The C file you are in — or, for a header, its folder — and **every other `.c` and ca65 `.s`
@@ -193,7 +272,7 @@ behind a symbolic link), else what `cl65 --print-target-path` says; never from t
 - **VICE 3.5 or newer** for debugging: the debugger talks to VICE's binary monitor
   (`-binarymonitor`), which VICE has since 3.5.
 - Tested with **ACME 0.97**, **64tass 1.60.3243**, **VICE 3.10** (`x64sc`, `c1541`) and
-  **cc65 2.19 from Homebrew** (its programs report `V2.18`). Linux distributions package
+  **cc65 2.19 from Homebrew** (its programs report `V2.18`; ca65 and ld65 from it too). Linux distributions package
   cc65 as `cc65` (library in `/usr/share/cc65`).
   KickAssembler's command line and messages are covered by unit tests only (no real
   KickAssembler run).
@@ -237,7 +316,7 @@ include.
 ## What it does
 
 - **Colours** for instructions, labels, numbers, directives (`!byte`, `.text`, `*=`,
-  `BasicUpstart2`), strings and comments (`;`, and `//` for KickAssembler). The editor has
+  `BasicUpstart2`, `.segment`), strings and comments (`;`, and `//` for KickAssembler). The editor has
   no 6502 syntax, so these are the plugin's highlights. They and the cycle counts follow
   typing a moment after the last change; files over 400 K characters (big generated data
   includes) get neither.
@@ -253,14 +332,17 @@ include.
     the border colour, `$D012` the raster line, `$FFD2` KERNAL CHROUT, `$0314` the IRQ
     vector, screen and colour RAM, SID and CIA registers) and the colour's name for 0–15;
   - on a label: its line.
+- **Go to label**: F12 (*Go to Definition*) on a label or constant goes to it in the file
+  (ca65's `@local` and `:+` / `:-` labels too).
 - **Completion**: instructions, the assembler's directives (also right after `!` or `.`),
   the file's labels and constants.
 - **C64: Build PRG** (Ctrl+Shift+B in an assembly file): saves the file if it changed, then
   `build/<name>.prg` and VICE labels next to the file (`c64_asm.output_dir`); errors and
   warnings become diagnostics (squiggles, F8, Problems pane).
   The assembler is `c64_asm.assembler`, or picked from the file: `!to` / `!byte` → ACME,
+  ca65's own directives and labels → ca65 (see [Using it with ca65](#using-it-with-ca65)),
   `BasicUpstart2` / `.pc =` / `//` comments → KickAssembler, `.cpu` / `.enc` → 64tass, else
-  the first one installed.
+  the first one installed (ACME, 64tass, KickAssembler; a `.s` file: ca65).
 - **C64: Build and Run in VICE** (Ctrl+F5 in an assembly file): builds, then starts `x64sc`
   with the `.prg` autostarted (injected into RAM) and the labels loaded into its monitor
   (`ALT+H` / `ALT+M` in VICE). Running again closes the VICE started before.
@@ -282,7 +364,7 @@ include.
   double-wide pixels with the $D025 / sprite / $D026 colours), the C64 palette, clear /
   invert / flip / shift and a preview. Select the `!byte` / `.byte` lines of a sprite (63
   bytes) to edit it; **Into code** writes it back — one row per line, in binary, so the shape
-  shows in the source (`!byte` for ACME, `.byte` for 64tass / KickAssembler).
+  shows in the source (`!byte` for ACME, `.byte` for 64tass / KickAssembler / ca65).
 - **Disk images** (**C64: Build Disk Image (.d64)**): builds the `.prg` and writes
   `<name>.d64` next to the `.prg` with the program on it (VICE's `c1541`); `LOAD"<name>",8,1`. The
   example's disk, as `c1541 -attach build/main.d64 -list` shows it:
@@ -325,12 +407,13 @@ start   inc BORDER
 | **C64: Step Instruction** (`c64_asm.step_instruction`) | Ctrl+F11: one instruction (in C programs too) |
 | **C64: Set Up C Project** (`c64_asm.setup_c_project`) | `compile_flags.txt` and `.clangd` for clangd (asks before replacing one) |
 | **C64: New C Program** (`c64_asm.new_c_program`) | A starter `main.c` |
+| **C64: Show 6502 Code** (`c64_asm.show_c_code`) | Ctrl+K, 6 in a C64 `.c` file: cc65's 6502 code of the file next to it, with cycles per instruction, C line and function |
 
 ## Settings
 
 | Setting | Default | What it does |
 |---|---|---|
-| `c64_asm.assembler` | `"auto"` | `acme`, `64tass`, `kickass` or `auto` (from the file's syntax) |
+| `c64_asm.assembler` | `"auto"` | `acme`, `64tass`, `kickass`, `ca65` or `auto` (from the file's syntax; a `.s` file next to `.c` files is always ca65) |
 | `c64_asm.acme` | `"acme"` | The ACME program (user settings only, like the other program settings) |
 | `c64_asm.tass` | `"64tass"` | The 64tass program |
 | `c64_asm.kickass_jar` | `""` | KickAss.jar |
@@ -344,8 +427,8 @@ start   inc BORDER
 | `c64_asm.c1541` | `"c1541"` | VICE's disk tool (for `.d64` images) |
 | `c64_asm.cl65` | `"cl65"` | cc65's `cl65`; `cc65`, `ca65` and `ld65` are run from its folder (user settings only) |
 | `c64_asm.cc65_args` | `[]` | More cc65 arguments, e.g. `["-DDEBUG=1"]` (user settings only) |
-| `c64_asm.ld65_args` | `[]` | More ld65 arguments, e.g. `["-C", "/full/path/my.cfg"]` (user settings only) |
-| `c64_asm.cc65_optimize` | `"-O"` | `-O`, `-Oi`, `-Or`, `-Os`, combined (`-Oirs`), or `none` (the most exact stepping) |
+| `c64_asm.ld65_args` | `[]` | More ld65 arguments, e.g. `["-C", "/full/path/my.cfg"]` (user settings only; a pure ca65 program uses this configuration instead of `c64-asm.cfg`) |
+| `c64_asm.cc65_optimize` | `"-O"` | `-O`, `-Oi`, `-Or`, `-Os`, combined (`-Oirs`), or `none` (the most exact stepping); the 6502 Code pane starts with it and picks its own |
 | `c64_asm.c_files` | `"auto"` | Which C files get the keys, hover and completion: `auto`, `always`, `never` |
 | `c64_asm.c_check_on_save` | `true` | Run cc65 on a saved C file and show its messages |
 | `c64_asm.colors` | `true` | Colour the code |
@@ -361,6 +444,13 @@ C99 (no `float`, `int` is 16 bits — clangd assumes a 32-bit `int`, so a few of
 do not apply); with optimisation (`c64_asm.cc65_optimize`) cc65 may merge or move the code
 of lines, so a breakpoint or a step can land on a neighbouring line (`none` maps them most
 exactly); a breakpoint on a `for` line stops at its first part only (the initialisation).
+
+The 6502 Code pane: the cycles are per instruction as written (no simulation of loops or
+of which branch is taken), cc65's runtime routines count as the call only, and only `.c`
+files are shown (a header's code shows where a `.c` file uses it, without a line). ca65:
+macros are not expanded (their lines get no cycles), `.include`d files are not read for
+labels, go to label stays in the file, and `.proc` scopes do not hide names (`main::x` is
+not resolved).
 
 Debugging KickAssembler programs (no listing of addresses per line: Run works), memory
 writes and register edits from the pane, watchpoints, a character set editor, macro
@@ -378,17 +468,22 @@ lines to addresses, `disasm.py` disassembles, `sprite.py` reads and writes sprit
 `c1541` command. For C: `cc65.py` finds the suite and its library folder, plans the
 build's steps and reads the messages, `dbgfile.py` reads ld65's debug file (C and assembly
 lines, functions, variables), `cheaders.py` indexes the installed headers, `csupport.py`
-is the editor side, and the backend's `cstep.py` steps by C lines. The debugger backend (`dbg_backend/`, `env: "plugin"`, standard library
+is the editor side, and the backend's `cstep.py` steps by C lines. The 6502 Code pane:
+`cgen.py` runs cc65 on the buffer (killable, capped) and reads its assembly into rows with
+C lines, cycles and sums, `cview.py` is the preview provider and `web/cview.*` its page. The debugger backend (`dbg_backend/`, `env: "plugin"`, standard library
 only) talks to VICE's binary monitor (`vicemon.py`) and sends the stops as notifications;
 `debugger.py` is the editor side. The editor side uses
-highlights, margin markers, a status field, hover and completion providers and
-diagnostics. Only `untitled3000.api` and the standard library are imported.
+highlights, margin markers, a status field, hover, definition, completion and preview
+providers and diagnostics. Only `untitled3000.api` and the standard library are imported.
 
 ## Tests
 
 `tests/c64_asm/`: the opcode table and memory map, the line reader, the assemblers' command
 lines and messages, the glue on a fake editor (with a stand-in assembler and VICE), the
 install checks; for C the build plan, cc65's messages, the debug file (a checked-in one and
-one cl65 writes when cc65 is installed), the header index and C stepping on a fake 6502.
-With ACME / 64tass / cc65 and VICE installed, real builds and debug sessions run too (they
-are skipped otherwise). `uv run pytest tests/c64_asm`.
+one cl65 writes when cc65 is installed), the header index and C stepping on a fake 6502;
+the 6502 Code pane's reader of cc65's assembly, cycle sums and runtime names, its compile
+with a stand-in cc65 (cancelled, timed out) and the pane on a fake editor; ca65's
+detection, syntax, go to label, build plan and its debugging. With ACME / 64tass / cc65 and
+VICE installed, real builds and debug sessions run too (the pane's compile, a pure ca65
+program and a breakpoint in a C program's `.s` file among them; skipped otherwise). `uv run pytest tests/c64_asm`.
