@@ -2,7 +2,7 @@
   "name": "c64_asm",
   "display_name": "C64 Studio",
   "version": "0.2.1",
-  "description": "6502 assembly and C (cc65) for the Commodore 64: colours, cycle counts in the gutter, hovers with opcodes, the C64's memory map and the cc65 library, completion; build with ACME, 64tass, KickAssembler or cc65, run and debug in VICE (breakpoints, stepping by instructions or C lines, registers, memory, disassembly, C variables), a sprite editor and .d64 disk images.",
+  "description": "6502 assembly and C (cc65) for the Commodore 64: colours, cycle counts in the gutter, hovers with opcodes, the C64's memory map and the cc65 library, completion; build with ACME, 64tass, KickAssembler, ca65 or cc65, run and debug in VICE (breakpoints, stepping by instructions or C lines, registers, memory, disassembly, C variables), the 6502 code of a C file with cycles per C line, a sprite editor and .d64 disk images.",
   "author": "Piotr Stankiewicz",
   "entry": "main:activate",
   "min_editor_version": "0.5.0",
@@ -14,7 +14,7 @@
       {
         "id": "c64_asm.build",
         "title": "C64: Build PRG",
-        "description": "Build the current file into build/<name>.prg: assembly with ACME, 64tass or KickAssembler (setting c64_asm.assembler), C with cc65 (the folder's .c and .s files); errors and warnings become diagnostics."
+        "description": "Build the current file into build/<name>.prg: assembly with ACME, 64tass, KickAssembler or ca65 (setting c64_asm.assembler; ca65: the folder's .s files), C with cc65 (the folder's .c and .s files); errors and warnings become diagnostics."
       },
       {
         "id": "c64_asm.run",
@@ -29,7 +29,7 @@
       {
         "id": "c64_asm.debug",
         "title": "C64: Debug in VICE",
-        "description": "Build the current file and run it in VICE under the plugin's debugger: breakpoints on lines (F9), F5 continue, F6 pause, F10 / F11 / Shift+F11 step over / into / out (by C lines in a C program), Ctrl+F11 one instruction, Shift+F5 stop; registers, memory, the disassembly and C variables in the C64 Debug pane. Needs ACME, 64tass (their listing maps lines to addresses) or cc65 (ld65's debug file)."
+        "description": "Build the current file and run it in VICE under the plugin's debugger: breakpoints on lines (F9), F5 continue, F6 pause, F10 / F11 / Shift+F11 step over / into / out (by C lines in a C program), Ctrl+F11 one instruction, Shift+F5 stop; registers, memory, the disassembly and C variables in the C64 Debug pane. Needs ACME, 64tass (their listing maps lines to addresses), ca65 or cc65 (ld65's debug file)."
       },
       {
         "id": "c64_asm.toggle_breakpoint",
@@ -87,12 +87,25 @@
         "description": "Write compile_flags.txt into the project folder for clangd: cc65's include folder and predefined macros, cc65's keywords defined away (asks before replacing an existing file)."
       },
       {
+        "id": "c64_asm.show_c_code",
+        "title": "C64: Show 6502 Code",
+        "description": "Show the 6502 code cc65 makes of the current C file next to it, updated as you type: each instruction with its cycles and bytes, sums per C line and per function, the caret's line lights up its instructions; the pane picks the optimisation (none, -O, -Oi, -Or, -Os)."
+      },
+      {
         "id": "c64_asm.new_c_program",
         "title": "C64: New C Program",
         "description": "Create main.c with a small C64 program in the project folder (in a new tab when main.c exists)."
       }
     ],
     "keymap": [
+      {
+        "keys": [
+          "ctrl+k",
+          "6"
+        ],
+        "command": "c64_asm.show_c_code",
+        "when": "editor_focus && c64_asm.c_file"
+      },
       {
         "keys": [
           "ctrl+shift+b"
@@ -174,7 +187,7 @@
     "settings": {
       "assembler": {
         "default": "auto",
-        "description": "auto, acme, 64tass or kickass; auto: from the file's syntax (!to / !byte: ACME; BasicUpstart2 / .pc / //: KickAssembler; .cpu / .enc: 64tass), else the first one installed"
+        "description": "auto, acme, 64tass, kickass or ca65; auto: from the file's syntax (!to / !byte: ACME; .segment \"CODE\" / .proc … .endproc / .import / .export / .res / @local / unnamed : labels: ca65; BasicUpstart2 / .pc / //: KickAssembler; .cpu / .enc: 64tass), else the first one installed. A .s file in a folder with .c files is always ca65 (cc65 assembles it with the C), other .s files ca65 unless their syntax is another assembler's"
       },
       "acme": {
         "default": "acme",

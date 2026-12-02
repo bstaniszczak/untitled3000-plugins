@@ -6,6 +6,82 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **C64: Show 6502 Code** (Ctrl+K, 6 in a C64 `.c` file; a preview provider, **6502**): the
+  6502 assembly cc65 makes of the buffer (unsaved text too) next to it, compiled in the
+  background a moment after typing pauses (one compile per tab, a newer one kills the
+  older, a late answer is dropped; at most 30 s, 4 MB of assembly, 20 000 rows; into a
+  temporary folder). Every instruction with its cycles (`5+`, `2+` as in the gutter) and
+  bytes, every C line with its text and the sum of its instructions, every function with
+  its total; calls into cc65's runtime (`jsr pushax`, `jmp incsp2` …) count as the JSR /
+  JMP only and their tooltip says what the common routines do. The caret's C line lights
+  up its instructions, hovering a row lights up its C line, a click goes there; colour
+  bands per C line. The pane's optimisation (none, `-O`, `-Oi`, `-Or`, `-Os`) is kept per
+  tab and overrides `c64_asm.cc65_optimize` for the pane only. cc65 and its arguments come
+  from `c64_asm.cl65` / `c64_asm.cc65_args` (user settings only); cc65's errors show in the
+  pane. Like the check on save, with Untitled 3000 0.6.0 (`ctx.is_trusted`) the pane
+  compiles only in a trusted folder (it says how to trust it, and compiles on
+  `trust_changed`); on an older editor, which has no trust, it compiles only when asked
+  (the command, its **Compile** button, another optimisation), not as you type or save.
+  A hidden pane does not compile on save (it does when shown), and opening the pane
+  starts one cc65, not two. Rows map to C lines whether cc65 writes the file name of
+  `.dbg line` with single (a raw Windows path) or doubled backslashes. Nothing is
+  compiled without cc65's library folder.
+- **ca65** as an assembler (`c64_asm.assembler` = `ca65`, or picked from the syntax:
+  `.segment "CODE"`, `.proc` … `.endproc`, `.import` / `.export`, `.res`, `@local:` and
+  unnamed `:` labels …; a cheap local label alone only in a `.s` file, so an `.asm` file
+  with an `@name:` line still goes to KickAssembler or 64tass by their syntax). `.s` files get the features when they are 6502 code: ca65's
+  syntax, or 6502 instructions in a folder with `.c` files (the GNU assembler's `.s` files
+  stay plain). Colours, cycles (zero page symbols from `.importzp` / `.zeropage`, the `z:` /
+  `a:` prefixes), hover, completion of ca65's directives, `.lobyte()` / `.hibyte()`.
+- A pure ca65 program (no `.c` in the folder) builds from the folder's `.s` files with
+  `ca65 -t c64 -g` and `ld65 -C c64-asm.cfg -u __EXEHDR__` (cc65's stock configuration with
+  its BASIC header, `10 SYS 2061`) into `build/<main>.prg` with the debug file, labels and
+  map; `main.s` (else the edited file) is linked first, so `SYS 2061` enters its `CODE`; a `-C` (or `-t`) in `c64_asm.ld65_args` replaces the configuration. The
+  configuration and `c64.lib` come from cc65's library folder by their full paths (not
+  built without it). A `.s` file in a folder with `.c` files builds the folder's C program. ca65's errors become diagnostics.
+- Debugging ca65: breakpoints in `.s` files from ld65's debug file, in pure ca65 programs
+  and in the `.s` files of C programs; stopped in a `.s` file, F10 / F11 / Shift+F11 step
+  by instructions, on a C line by C lines.
+- **Go to label** (F12, *Go to Definition*) in assembly files: a label or constant's line,
+  for ca65 a cheap local label in its scope and the unnamed label `:+` / `:-` mean; hovers
+  on them too.
+- README: "6502 code for your C" in "Using it with C" (step by step), "Using it with ca65",
+  the assemblers' table, the new command and key, the settings' notes, the limitations; a
+  screenshot of the 6502 Code pane.
+
+### Fixed
+
+- The plugin no longer runs out of the editor's highlight slots (8, shared by all plugins;
+  a key keeps its slot once used): the syntax colours, the 6502 Code pane's line and the
+  debugger's breakpoint and PC lines needed 9, so with all of them used — and with any other
+  plugin's highlights — painting failed. Breakpoints are now a red dot in the plugin gutter
+  column (a click removes it), and the C line of the 6502 Code row under the mouse a bar
+  there; only the colours and the PC line use highlight slots (7).
+- Assembly files are split into lines at `\r\n`, `\r` and `\n` only, as the editor does:
+  a form feed, `\x85` or U+2028 in a file no longer shifts the colours, cycles, hovers and
+  F12 targets of the lines below it (CRLF files were fine).
+- No more freeze on a `.s` file with a long run of blank lines: the patterns that tell a
+  `.s` file's assembler (ca65's, the GNU assembler's, ACME's, KickAssembler's, 64tass's)
+  matched `^\s*` across line breaks, so 20 000 blank lines took seconds on the GUI thread at
+  every edit. Every regular expression of the plugin was checked for the same kind of
+  slowdown (a run rescanned from each position in it, a lazy `.+?` before `\s*$`, an
+  unclosed `"` or `[` scanned to the end again from each one) and fixed; a test runs each
+  one on 20 000 characters of blanks and repeated tokens.
+- Whether a `.s` file is 6502 code is looked at again only after the tab changed (its
+  change count and length), not by hashing its first 20 000 characters on every caret
+  move, hover and completion.
+- A `.c` file created or deleted outside the editor is noticed: the folder is looked at
+  again in a worker after 5 s (and listed again only when its modification time changed).
+- Building an `.asm` / `.inc` file with `c64_asm.assembler` = `ca65` says that ca65
+  assembles `.s` files only (before, nothing was assembled).
+- `trust_changed` compiles only the 6502 Code panes on screen; a hidden one compiles when
+  it is shown.
+- ACME 0.97's "Symbol list file name already chosen." warning (the plugin's own
+  `--symbollist` next to a `!sl` in the source) is hidden like the other "already chosen"
+  ones; 0.2.1 hid only the wording without "name".
+
 ## [0.2.1] - 2026-12-02
 
 ### Security

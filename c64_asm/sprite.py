@@ -56,7 +56,7 @@ def format_sprite(data: list[int], directive: str = "!byte", indent: str = "    
 
 
 def directive_for(kind: str | None) -> str:
-    return ".byte" if kind in ("64tass", "kickass") else "!byte"
+    return ".byte" if kind in ("64tass", "kickass", "ca65") else "!byte"
 
 
 def disk_name(source: Path) -> str:

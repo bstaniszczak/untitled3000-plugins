@@ -7,6 +7,11 @@ What a build compiles: the C file (``.c``) or header (``.h``) being edited and e
 cc65 project builds with one key; a loose file builds alone. An ``X.s`` next to an ``X.c``
 is skipped (cc65's own output, compiling it again would define every symbol twice).
 
+A pure assembly program (ca65 ``.s`` files, no ``.c`` in the folder) builds from every
+``.s`` file of the folder with ca65 and ld65's stock ``c64-asm.cfg`` and cc65's BASIC
+header (``-u __EXEHDR__``: ``10 SYS 2061``, the code starts at $080D), see
+:func:`asm_plan`.
+
 The plugin runs cc65, ca65 and ld65 itself rather than ``cl65``: ``cl65`` writes its
 temporary ``X.s`` next to the source, which would overwrite (and delete) a hand-written
 ``X.s`` there. The ``c64_asm.cl65`` setting names the suite: its folder holds the other
@@ -49,7 +54,9 @@ CC65_HEADERS = (
     "serial.h",
 )
 _CC65_INCLUDE = re.compile(
-    r"^\s*#\s*include\s*[<\"](?:" + "|".join(re.escape(h) for h in CC65_HEADERS) + r")[>\"]",
+    r"^[ \t]*#[ \t]*include[ \t]*[<\"](?:"
+    + "|".join(re.escape(h) for h in CC65_HEADERS)
+    + r")[>\"]",
     re.M,
 )
 # ld65 takes one -C / -t: when the user's ld65_args name a configuration or target, the
@@ -177,6 +184,87 @@ def sources_for(source: Path) -> tuple[list[Path], list[Path]] | str:
     return c_files + s_files, skipped
 
 
+def own_config(settings: CSettings) -> bool:
+    """Whether the user's ``ld65_args`` name a configuration or target (ld65 takes one)."""
+    return any(a in LD65_CONFIG_ARGS or a.startswith(("--config=", "--target="))
+               for a in settings.ld65_args)  # fmt: skip
+
+
+def has_c_files(folder: Path) -> bool:
+    """Whether ``folder`` holds a ``.c`` file (worker thread: it lists the folder). A
+    ``.s`` file there is part of a cc65 C program, so it is ca65's."""
+    try:
+        with os.scandir(folder) as entries:
+            for n, entry in enumerate(entries):
+                if n > 4096:
+                    return False
+                if entry.name.lower().endswith(".c") and entry.is_file():
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+def asm_sources_for(source: Path) -> list[Path] | str:
+    """The ``.s`` files of a pure ca65 program: every one in ``source``'s folder (not its
+    subfolders); files a source includes should be named ``.inc``."""
+    folder = source.parent
+    try:
+        entries = sorted(folder.iterdir(), key=lambda p: p.name.lower())
+    except OSError as e:
+        return f"cannot list {folder}: {e}"
+    found = [p for p in entries if p.suffix.lower() == ".s" and p.is_file()]
+    if source.suffix.lower() == ".s" and source not in found:
+        found.insert(0, source)
+    if not found:
+        return f"no .s file in {folder}"
+    if len(found) > MAX_SOURCES:
+        return (
+            f"{folder} has over {MAX_SOURCES} .s files; build it with a makefile (the "
+            "plugin builds small projects: one folder)"
+        )
+    return found
+
+
+def asm_plan(
+    source: Path, sources: list[Path], suite: Suite, settings: CSettings, out_dir: Path
+) -> asm.Build:
+    """A pure ca65 program: each ``.s`` assembled by ca65 (``-t c64 -g``) into ``obj/``,
+    linked by ld65 with the stock ``c64-asm.cfg`` and cc65's BASIC header (``-u
+    __EXEHDR__``, from ``c64.lib``), the debug file, VICE labels and a map. With a
+    ``-C`` / ``--config`` (or ``-t``) of the user's own in ``c64_asm.ld65_args`` that is
+    used instead (and no BASIC header is asked for). The install's configuration and
+    ``c64.lib`` go by their full paths, as in :func:`plan`.
+
+    The entry file (``main.s``, else the edited file) is linked first: the BASIC header's
+    ``SYS 2061`` enters the start of the ``CODE`` segment, which is the first object's."""
+    names = [p for p in sources if p.suffix.lower() == ".s"]
+    main = next((p for p in names if p.stem.lower() == "main"), None)
+    entry = main or (source if source in sources else sources[0])
+    sources = [entry, *(p for p in sources if p != entry)]
+    name = (main or source).stem
+    obj = out_dir / "obj"
+    prg = out_dir / f"{name}.prg"
+    dbg, lbl, mapfile = (out_dir / f"{name}{ext}" for ext in (".dbg", ".lbl", ".map"))
+    home = suite.home
+    asminc = ["--include-dir", str(home / "asminc")]
+    libs = ["--lib-path", str(home / "lib"), "--cfg-path", str(home / "cfg")]
+    config = [] if own_config(settings) else [
+        "-C", str(home / "cfg" / "c64-asm.cfg"), "-u", "__EXEHDR__"]  # fmt: skip
+    steps: list[list[str]] = []
+    objects: list[str] = []
+    for src in sources:
+        src = src.absolute()
+        out = obj / f"{src.stem}.s.o"
+        steps.append([suite.ca65, "-t", TARGET, "-g", *asminc, "-o", str(out), str(src)])
+        objects.append(str(out))
+    steps.append([suite.ld65, *config, *libs, "-o", str(prg), "--dbgfile", str(dbg),
+                  "-Ln", str(lbl), "-m", str(mapfile), *settings.ld65_args, *objects,
+                  str(home / "lib" / f"{TARGET}.lib")])  # fmt: skip
+    return asm.Build("ca65", steps[0], prg, lbl, None, source, steps=tuple(steps),
+                     debug_info=dbg, extra_outputs=(mapfile, obj))  # fmt: skip
+
+
 def program_name(source: Path, sources: list[Path]) -> str:
     """``main`` when the folder has a ``main.c``, else the edited ``.c`` file's name, else
     the first ``.c`` file's."""
@@ -213,9 +301,7 @@ def plan(
     inc = ["--include-dir", str(home / "include")]
     asminc = ["--include-dir", str(home / "asminc")]
     libs = ["--lib-path", str(home / "lib"), "--cfg-path", str(home / "cfg")]
-    own_config = any(a in LD65_CONFIG_ARGS or a.startswith(("--config=", "--target="))
-                     for a in settings.ld65_args)  # fmt: skip
-    config = [] if own_config else ["-C", str(home / "cfg" / f"{TARGET}.cfg")]
+    config = [] if own_config(settings) else ["-C", str(home / "cfg" / f"{TARGET}.cfg")]
     steps: list[list[str]] = []
     objects: list[str] = []
     for src in sources:
@@ -247,8 +333,8 @@ _MSG = re.compile(
 )
 _LD = re.compile(r"^ld65: (?P<sev>Error|Warning): (?P<rest>.*)$")
 _LD_AT = re.compile(r"^(?P<file>.+?)\((?P<line>\d+)\): (?P<text>.*)$")
-_UNRESOLVED = re.compile(r"^Unresolved external '(?P<name>[^']+)' referenced in:\s*$")
-_REF = re.compile(r"^\s+(?P<file>.+?)\((?P<line>\d+)\)\s*$")
+_UNRESOLVED = re.compile(r"^Unresolved external '(?P<name>[^']+)' referenced in:[ \t]*+$")
+_REF = re.compile(r"^[ \t]++(?P<file>.+?)\((?P<line>\d++)\)[ \t]*+$")
 
 
 def parse_messages(output: str) -> list[asm.Message]:
@@ -311,6 +397,17 @@ def map_generated(generated: Path, line: int) -> tuple[str, int] | None:
     return found
 
 
+def dbg_file(name: str, cwd: Path) -> str:
+    """The file a ``.dbg line`` name means: cc65 writes the name it was given as it is (the
+    backslashes of a Windows path single); an escaped form (doubled backslashes) is read too.
+    The raw name when that file is there, else the unescaped one when it is, else the raw."""
+    plain = re.sub(r"\\(.)", r"\1", name)
+    for candidate in (name, plain):
+        if (cwd / candidate).is_file():
+            return candidate
+    return name
+
+
 def place_messages(
     messages: list[asm.Message], source: Path, obj: Path, cwd: Path
 ) -> list[asm.Message]:
@@ -327,7 +424,8 @@ def place_messages(
         if path is not None and os.path.normcase(os.path.realpath(path.parent)) == obj_real:
             mapped = map_generated(path, m.line)
             if mapped is not None:
-                out.append(asm.Message(mapped[0], mapped[1], 0, m.severity, m.text))
+                name = dbg_file(mapped[0], cwd)
+                out.append(asm.Message(name, mapped[1], 0, m.severity, m.text))
                 continue
         if path is None or not path.is_file():
             where = f"{m.path}({m.line}): " if m.path else ""

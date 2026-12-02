@@ -87,6 +87,32 @@ class Surface(api.WebSurface):
         return api.Disposable()
 
 
+class Provider(api.PreviewProvider):
+    """The 6502 code pane's provider: ``show`` notes the tabs and asks ``applies``."""
+
+    def __init__(self, kwargs: dict[str, Any]) -> None:
+        self.kwargs = kwargs
+        self.shown: list[tuple[Any, Any]] = []
+
+    @property
+    def id(self) -> str:
+        return "c64_asm.code"
+
+    def state(self, view: Any) -> None:
+        return None
+
+    def show(self, view: Any, *, layout: Any = None) -> bool:
+        if not self.kwargs["applies"](view):
+            return False
+        self.shown.append((view, layout))
+        return True
+
+    def hide(self, view: Any) -> bool:
+        return False
+
+    def dispose(self) -> None: ...
+
+
 class FakeDebugBackend(api.Backend):
     """Answers the debugger's requests; :meth:`event` plays a notification."""
 
@@ -135,6 +161,7 @@ class View(FakeView):
         super().__init__(text, path=path, syntax="plain")
         self.lit: dict[str, tuple[list[api.Region], str | None]] = {}
         self.markers: dict[str, dict[int, api.MarginMarker]] = {}
+        self.regions: dict[str, list[api.RegionMarker]] = {}
 
     def highlight(self, key: str, regions: Any, *, style: Any = "box", color: Any = None) -> None:
         self.lit[key] = (list(regions), color)
@@ -144,6 +171,12 @@ class View(FakeView):
 
     def clear_margin_markers(self, key: str | None = None) -> None:
         self.markers.pop(key or "", None)
+
+    def set_region_markers(self, key: str, regions: Any) -> None:
+        self.regions[key] = list(regions)
+
+    def clear_region_markers(self, key: str | None = None) -> None:
+        self.regions.pop(key or "", None)
 
 
 class Settings(FakeSettings):
@@ -186,6 +219,8 @@ class Ctx(FakeContext):
         self.completions: list[tuple[Any, dict]] = []
         self.contexts: list[tuple[str, Any]] = []
         self.panes: dict[str, Surface] = {}
+        self.definitions: list[Any] = []
+        self.previews: dict[str, dict[str, Any]] = {}
         self.dbg = FakeDebugBackend()
 
     def diagnostics(self, name: str) -> api.DiagnosticCollection:
@@ -207,6 +242,14 @@ class Ctx(FakeContext):
 
     def web_pane(self, pane_id: str, **kwargs: Any) -> api.WebSurface:
         return self.panes.setdefault(pane_id, Surface())
+
+    def definition_provider(self, fn: Any, **kwargs: Any) -> api.Disposable:
+        self.definitions.append(fn)
+        return api.Disposable()
+
+    def preview_provider(self, provider_id: str, **kwargs: Any) -> api.PreviewProvider:
+        self.previews[provider_id] = kwargs
+        return Provider(kwargs)
 
     def backend(self, name: str = "main", **kwargs: Any) -> api.Backend:
         return self.dbg

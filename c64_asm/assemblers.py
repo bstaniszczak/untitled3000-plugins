@@ -1,5 +1,7 @@
 """Building a ``.prg`` with ACME, 64tass or KickAssembler, reading their messages, and the
-VICE command line that runs it (with the labels loaded into VICE's monitor)."""
+VICE command line that runs it (with the labels loaded into VICE's monitor). Which
+assembler a source is written for (also ca65, the cc65 suite's assembler: its builds are in
+``cc65.py``)."""
 
 from __future__ import annotations
 
@@ -10,8 +12,9 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
 
-type Kind = Literal["acme", "64tass", "kickass", "cc65"]
-KINDS: tuple[Kind, ...] = ("acme", "64tass", "kickass")  # the assemblers (cc65: C, cc65.py)
+type Kind = Literal["acme", "64tass", "kickass", "ca65", "cc65"]
+# the assemblers c64_asm.assembler may name (ca65 and cc65 / C build through cc65.py)
+KINDS: tuple[Kind, ...] = ("acme", "64tass", "kickass", "ca65")
 
 
 @dataclass(frozen=True)
@@ -41,7 +44,7 @@ class Message:
 
 @dataclass
 class Settings:
-    assembler: str = "auto"  # auto, acme, 64tass, kickass
+    assembler: str = "auto"  # auto, acme, 64tass, kickass, ca65
     acme: str = "acme"
     tass: str = "64tass"
     kickass_jar: str = ""  # KickAss.jar
@@ -50,21 +53,104 @@ class Settings:
     extra: list[str] = field(default_factory=list)
 
 
-def detect(text: str, settings: Settings, which: Mapping[str, str | None]) -> Kind | None:
+# Directives and label forms only ca65 has (64tass has .proc / .segment too, without the
+# quotes; KickAssembler's .import names a kind of file): a source with one is ca65's.
+# A cheap local label (``@x:``) alone is not enough outside a .s file (_CA65_LOCAL).
+_CA65 = re.compile(
+    r"^[ \t]*(?:[A-Za-z_@][\w@]*:[ \t]*)?\.(?:segment[ \t]*\"|endproc\b|importzp\b|exportzp\b|"
+    r"globalzp\b|export\b|import[ \t]+(?!(?:source|binary|c64|text)\b)[A-Za-z_@]|res\b|"
+    r"setcpu\b|autoimport\b|macpack\b|feature\b|asciiz\b|lobytes\b|hibytes\b|"
+    r"zeropage\b|rodata\b|code\b|endscope\b|endrepeat\b|endrep\b)"
+    r"|^:(?:\s|$)|\s(?:jmp|b[a-z]{2})[ \t]+:[+-]+",
+    re.M | re.I,
+)
+# ca65's cheap local label at a line start. ``@name:`` is not proof of ca65 (another
+# assembler's source may have such a label), so in an .asm file this alone does not pick
+# ca65 ahead of KickAssembler's or 64tass's own syntax.
+_CA65_LOCAL = re.compile(r"^[ \t]*@\w+:", re.M)
+# The GNU assembler's (a .s file of another CPU next to C code: not 6502 assembly)
+_GNU = re.compile(
+    r"^[ \t]*\.(?:globl|section|text|type|size|cfi_\w+|thumb|arm|syntax|intel_syntax|"
+    r"att_syntax|p2align|balign|file|ident|long|quad|asciz|string)\b|%[re]?[a-z]{1,3}\d*\b",
+    re.M,
+)
+_MNEMONIC_LINE = re.compile(
+    r"^(?:[A-Za-z_@][\w@]*:?|:)?[ \t]+(?:adc|and|asl|bcc|bcs|beq|bit|bmi|bne|bpl|brk|bvc|"
+    r"bvs|clc|cld|cli|clv|cmp|cpx|cpy|dec|dex|dey|eor|inc|inx|iny|jmp|jsr|lda|ldx|ldy|lsr|"
+    r"nop|ora|pha|php|pla|plp|rol|ror|rti|rts|sbc|sec|sed|sei|sta|stx|sty|tax|tay|tsx|txa|"
+    r"txs|tya)\b",
+    re.M | re.I,
+)
+# A line's own syntax, from the start of a line: ``[ \t]*``, not ``\s*`` (which also takes
+# line breaks, so a run of blank lines would be scanned again from every line in it)
+_ACME_SYNTAX = re.compile(
+    r"^[ \t]*!(to|source|src|byte|by|word|wo|zone|zn|pseudopc|binary)\b", re.M | re.I
+)
+_KICK_SYNTAX = re.compile(
+    r"BasicUpstart2?[ \t]*\(|^[ \t]*\.pc[ \t]*=|^[ \t]*\.(const|var|import)\b|^[ \t]*//", re.M
+)
+_TASS_SYNTAX = re.compile(r"^[ \t]*\.(cpu|enc|cdef|binclude|proc|block|logical)\b", re.M | re.I)
+HEAD = 20000  # the characters of a source looked at
+
+
+def looks_like_ca65(text: str) -> bool:
+    """Whether a source uses ca65-only syntax (``.segment "CODE"``, ``.proc`` … ``.endproc``,
+    ``.import`` / ``.export``, ``.res``, cheap local labels ``@x:``, unnamed labels ``:``)."""
+    head = text[:HEAD]
+    return bool(_CA65.search(head) or _CA65_LOCAL.search(head))
+
+
+def ca65_directives(text: str) -> bool:
+    """Whether a source uses ca65's own directives or unnamed labels: :func:`looks_like_ca65`
+    without the cheap local labels (``@x:``), which other assemblers' sources may have."""
+    return bool(_CA65.search(text[:HEAD]))
+
+
+def s_file_is_6502(text: str, assembler: str, c_folder: bool) -> bool:
+    """Whether a ``.s`` file (also the GNU assembler's suffix) is C64 assembly: ca65's
+    syntax, another C64 assembler's own syntax, ``c64_asm.assembler`` set to ca65, or 6502
+    instructions without GNU directives in a folder with C files (a cc65 project)."""
+    head = text[:HEAD]
+    if assembler == "ca65" or ca65_directives(head):
+        return True
+    if _GNU.search(head):
+        return False
+    if _CA65_LOCAL.search(head):
+        return True
+    if detect(head, Settings(), {}) is not None:
+        return True
+    return c_folder and bool(_MNEMONIC_LINE.search(head))
+
+
+def detect(
+    text: str,
+    settings: Settings,
+    which: Mapping[str, str | None],
+    *,
+    suffix: str = "",
+    c_folder: bool = False,
+) -> Kind | None:
     """The assembler for a source: the setting, else the syntax (``!to`` / ``!byte`` → ACME,
-    ``.cpu`` / ``.text`` with ``*=`` → 64tass, ``BasicUpstart2`` / ``.pc`` / ``//`` comments →
-    KickAssembler), else the first one installed."""
+    ca65's own directives → ca65, ``.cpu`` / ``.text`` with ``*=`` → 64tass,
+    ``BasicUpstart2`` / ``.pc`` / ``//`` comments → KickAssembler), else the first one
+    installed. A ``.s`` file (``suffix``) in a folder with C files (``c_folder``) is always
+    ca65's (cc65 assembles it with the C), else ca65's unless its syntax says otherwise. A
+    cheap local label (``@x:``) alone picks ca65 only for a ``.s`` file."""
+    if suffix == ".s" and c_folder:
+        return "ca65"
     if settings.assembler in KINDS:
         return settings.assembler  # type: ignore[return-value]
-    head = text[:20000]
-    if re.search(
-        r"^\s*!(to|source|src|byte|by|word|wo|zone|zn|pseudopc|binary)\b", head, re.M | re.I
-    ):
+    head = text[:HEAD]
+    if _ACME_SYNTAX.search(head):
         return "acme"
-    if re.search(r"BasicUpstart2?\s*\(|^\s*\.pc\s*=|^\s*\.(const|var|import)\b|^\s*//", head, re.M):
+    if ca65_directives(head):
+        return "ca65"
+    if _KICK_SYNTAX.search(head):
         return "kickass"
-    if re.search(r"^\s*\.(cpu|enc|cdef|binclude|proc|block|logical)\b", head, re.M | re.I):
+    if _TASS_SYNTAX.search(head):
         return "64tass"
+    if suffix == ".s":
+        return "ca65"
     if which.get(settings.acme):
         return "acme"
     if which.get(settings.tass):
@@ -199,12 +285,13 @@ ACME_NOISE = {
     "Output file already chosen.",
     "Label dump file already chosen.",
     "Symbol list file already chosen.",
+    "Symbol list file name already chosen.",  # ACME 0.97's wording
 }
 _TASS = re.compile(
     r"^(?P<file>.+?):(?P<line>\d+):(?P<col>\d+): (?P<sev>error|warning|fatal): (?P<text>.*)$"
 )
-_KICK_HEAD = re.compile(r"^\s*(?P<sev>Error|Warning): (?P<text>.*)$")
-_KICK_AT = re.compile(r"^\s*at line (?P<line>\d+), column (?P<col>\d+) in (?P<file>.+?)\s*$")
+_KICK_HEAD = re.compile(r"^[ \t]*(?P<sev>Error|Warning): (?P<text>.*)$")
+_KICK_AT = re.compile(r"^[ \t]*at line (?P<line>\d+), column (?P<col>\d+) in (?P<file>.*\S)[ \t]*$")
 
 
 def parse_messages(kind: Kind, output: str) -> list[Message]:

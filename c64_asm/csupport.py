@@ -37,8 +37,10 @@ MAX_PARENTS = 8  # parent folders looked at for a compile_flags.txt / .clangd
 INDEX_RETRY = 60.0  # seconds before the headers are read again after a failure
 Files = list[tuple[Path, str]]  # files to write and their text
 HEAD = 20000  # the characters of a file looked at for its cc65 includes
+# an index has no brackets inside (``[^][]``): an unclosed ``[`` is not scanned to the line's
+# end again from every name before it
 CHAIN = re.compile(
-    r"[A-Za-z_]\w*(?:\s*\[[^\]]*\])?(?:\s*\.\s*[A-Za-z_]\w*(?:\s*\[[^\]]*\])?)*"
+    r"[A-Za-z_]\w*(?:\s*\[[^\[\]]*\])?(?:\s*\.\s*[A-Za-z_]\w*(?:\s*\[[^\[\]]*\])?)*"
     r"|0[xX][0-9A-Fa-f]+|\d+"
 )
 SNIPPETS: list[tuple[str, str, str]] = [
@@ -121,6 +123,8 @@ class CSupport:
         ):
             self.check_folder(view.path.parent)
         on = self.is_c64(view)
+        # C64: Show 6502 Code (Ctrl+K 6) in .c files
+        self.ctx.set_context("c64_asm.c_file", on and view.path.suffix.lower() == ".c", view=view)
         self.ctx.set_context("c64_asm.file", on, view=view)
         if on:
             self.c64.debugger.show_breakpoints(view)
@@ -220,7 +224,7 @@ class CSupport:
             self.ensure_index()
             return None
         # the chain's names (indices blanked, offsets kept) and the one under the mouse
-        masked = re.sub(r"\[[^\]]*\]", lambda m: " " * len(m.group(0)), word)
+        masked = re.sub(r"\[[^\]]*+(?:\]|$)", lambda m: " " * len(m.group(0)), word)
         names = list(re.finditer(r"[A-Za-z_]\w*", masked))
         parts = [m.group(0) for m in names]
         at = next(
@@ -265,7 +269,7 @@ class CSupport:
             return None
         region = view.line_region(view.line_of(pos))
         before = view.substr(api.Region(region.a, pos))
-        m = re.search(r"([A-Za-z_]\w*)\s*\.\s*(\w*)$", before)
+        m = re.search(r"(?<!\w)([A-Za-z_]\w*)\s*+\.\s*+(\w*+)$", before)
         if m and m.group(1) in index.bases:
             struct, base = index.bases[m.group(1)]
             prefix = m.group(2)
@@ -284,7 +288,7 @@ class CSupport:
             ]
         if re.search(r"(?:\.|->)\s*\w*$", before):
             return []  # a member of the user's own struct: clangd's to complete, not names
-        w = re.search(r"[A-Za-z_]\w*$", before)
+        w = re.search(r"(?<!\w)[A-Za-z_]\w*+$", before)
         prefix = w.group(0) if w else ""
         replace = api.Region(pos - len(prefix), pos)
         items = [
@@ -617,6 +621,38 @@ def run_build(
     build = cc65.plan(source, sources, suite, settings, folder)
     if isinstance(build, str):
         return build, 0, "", []
+    return run_steps(source, build)
+
+
+def run_asm_build(
+    source: Path, settings: cc65.CSettings, folder: Path
+) -> tuple[asm.Build | str, int, str, list[asm.Message]]:
+    """Build a ca65 source into ``folder`` (worker thread): with the folder's C program
+    when it has ``.c`` files (a mixed project), else as a pure assembly program. ca65
+    builds ``.s`` files only (cl65 and the plugin's own steps tell sources by their suffix)."""
+    if source.suffix.lower() != ".s":
+        return (
+            f"ca65 assembles .s files only: {source.name} is not one. Rename it to .s, or "
+            "build the .s file that includes it (set c64_asm.assembler for another assembler)",
+            0,
+            "",
+            [],
+        )
+    if cc65.has_c_files(source.parent):
+        return run_build(source, settings, folder)
+    suite = cc65.find_suite(settings.cl65)
+    if isinstance(suite, str):
+        return suite, 0, "", []
+    sources = cc65.asm_sources_for(source)
+    if isinstance(sources, str):
+        return sources, 0, "", []
+    return run_steps(source, cc65.asm_plan(source, sources, suite, settings, folder))
+
+
+def run_steps(
+    source: Path, build: asm.Build
+) -> tuple[asm.Build | str, int, str, list[asm.Message]]:
+    """Run a cc65 / ca65 build's steps one after the other (worker thread)."""
     obj = build.prg.parent / "obj"
     outputs = [build.prg, build.labels, build.debug_info, *build.extra_outputs]
     outputs += [out for step in build.steps for out in _outputs_of(step)]

@@ -8,10 +8,11 @@
   hex / decimal / binary and what lives there on a C64 (``$D020``: the border colour); a
   label or constant's definition.
 * Completion: instructions, the assembler's directives, the file's labels and constants.
-* Build (ACME, 64tass or KickAssembler) with the errors as diagnostics, and run in VICE
-  with the labels in its monitor.
+* Build (ACME, 64tass, KickAssembler or ca65) with the errors as diagnostics, and run in
+  VICE with the labels in its monitor. Go to label (F12) in assembly.
 * C with cc65 (``csupport.py``): the same build / run / debug / .d64 commands for C files,
-  stepping by C lines, hovers and completion from the cc65 headers.
+  stepping by C lines, hovers and completion from the cc65 headers, and the 6502 code cc65
+  makes of a C file next to it with cycles per C line (``cview.py``).
 
 Only ``untitled3000.api`` and the standard library are imported here.
 """
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import os
 import re
 import subprocess
 import time
@@ -29,14 +31,16 @@ from typing import Any
 from untitled3000 import api
 
 from . import assemblers as asm
-from . import c64map, parse, sprite
+from . import c64map, cc65, parse, sprite
 from . import opcodes as op
-from .csupport import C_GLOBS, CSupport, is_c
+from .csupport import C_GLOBS, CSupport, is_c, run_asm_build
+from .cview import CodeView
 from .debugger import PANE as DEBUG_PANE
 from .debugger import Debugger
 
 NAME = "c64_asm"
-GLOBS = ["*.asm", "*.a", "*.a65", "*.s65", "*.tas", "*.inc", "*.6502", "*.65s"]
+# *.s: ca65's (cc65 projects), also the GNU assembler's: a .s file must look like 6502 code
+GLOBS = ["*.asm", "*.a", "*.a65", "*.s65", "*.tas", "*.inc", "*.6502", "*.65s", "*.s"]
 SUFFIXES = {g[1:] for g in GLOBS}
 COLORS = {
     "mnemonic": "#3b82f6",
@@ -47,7 +51,8 @@ COLORS = {
     "comment": "#6b8e23",
 }
 SPRITE_PANE = "sprite"
-TOKEN_AT = re.compile(r"[$%]?[\w.@!]+")
+TOKEN_AT = re.compile(r"[$%]?[\w.@!]+|:[+-]+")
+DEF_AT = re.compile(r"[A-Za-z_.@!][\w.@]*|:[+-]+")
 BUILD_TIMEOUT = 120.0
 # The assembler's messages are parsed on the GUI thread: at most this much of them.
 MAX_OUTPUT = 1_000_000
@@ -55,6 +60,7 @@ MAX_OUTPUT = 1_000_000
 # change, and not at all above this size (multi-MB generated data files are common).
 DECORATE_DELAY = 0.25
 MAX_LIVE_CHARS = 400_000
+C_FOLDER_TTL = 5.0  # seconds before a folder is looked at again for C files (in a worker)
 # Settings that name a program to run or its arguments, or turn on running one by itself
 # (the cc65 check on save): read from the defaults and the user settings only. A project's
 # .untitled/project.json comes with a cloned repository, so it must not choose what runs on
@@ -116,7 +122,9 @@ def resolve_output_folder(
     return folder
 
 
-def is_asm(view: api.View | None) -> bool:
+def has_asm_suffix(view: api.View | None) -> bool:
+    """An assembly file's name (a ``.s`` file is one when it looks like 6502 code, see
+    :meth:`C64.is_asm`)."""
     return view is not None and view.path is not None and view.path.suffix.lower() in SUFFIXES
 
 
@@ -134,7 +142,15 @@ class C64:
         self.decorate_tokens: dict[int, int] = {}  # view id -> the latest scheduled update
         self.too_big: set[int] = set()  # views told they are over MAX_LIVE_CHARS
         self.ignored: set[tuple[str, str]] = set()  # (key, project value) reported once
+        self.c_folders: dict[str, bool] = {}  # folder -> it has .c files (its .s are ca65's)
+        self.c_folders_asked: set[str] = set()
+        # folder -> (its modification time when listed, time.monotonic() of the check)
+        self.c_folders_checked: dict[str, tuple[int | None, float]] = {}
+        self.edits: dict[int, int] = {}  # view id -> text_changed events seen (a change count)
+        # view id -> ((edits, length), assembler, c_folder, s_file_is_6502)
+        self.s_files: dict[int, tuple[tuple[int, int], str, bool, bool]] = {}
         self.c = CSupport(self)
+        self.code_view = CodeView(self)
 
     def get(self, key: str, default: Any) -> Any:
         if key in PROGRAM_KEYS:
@@ -232,16 +248,88 @@ class C64:
             self.parsed[view.id] = cached
         return cached[1], cached[2], cached[3]
 
+    def is_asm(self, view: api.View | None) -> bool:
+        """An assembly file: one of the assembly suffixes, or a ``.s`` file that looks like
+        6502 code (ca65's syntax, or 6502 instructions in a folder with C files; the GNU
+        assembler's ``.s`` files of other CPUs stay out)."""
+        if not has_asm_suffix(view) or view is None or view.path is None:
+            return False
+        if view.path.suffix.lower() != ".s":
+            return True
+        c_folder = self.c_folder(view.path.parent)
+        assembler = str(self.get("assembler", "auto")).lower()
+        # the tab's change count (text_changed) and length, not a hash of its text: this
+        # runs on every caret move, hover and completion
+        key = (self.edits.get(view.id, 0), view.length())
+        cached = self.s_files.get(view.id)
+        if cached is not None and cached[:3] == (key, assembler, c_folder):
+            return cached[3]
+        head = view.substr(api.Region(0, min(view.length(), asm.HEAD)))
+        found = asm.s_file_is_6502(head, assembler, c_folder)
+        self.s_files[view.id] = (key, assembler, c_folder, found)
+        return found
+
+    def c_folder(self, folder: Path) -> bool:
+        """Whether ``folder`` has C files, as last found out; looked at again in a worker
+        when not known yet or older than :data:`C_FOLDER_TTL` (a ``.c`` file created or
+        deleted outside the editor changes the folder's modification time)."""
+        key = str(folder)
+        checked = self.c_folders_checked.get(key)
+        stale = checked is None or time.monotonic() - checked[1] > C_FOLDER_TTL
+        if (key not in self.c_folders or stale) and key not in self.c_folders_asked:
+            self.check_c_folder(folder)
+        return self.c_folders.get(key, False)
+
+    def check_c_folder(self, folder: Path) -> None:
+        """Find out in a worker whether ``folder`` has C files (the folder is listed again
+        only when its modification time changed); its ``.s`` files are decorated again
+        when the answer changed."""
+        key = str(folder)
+        self.c_folders_asked.add(key)
+        known = self.c_folders.get(key)
+        listed_at = self.c_folders_checked.get(key, (None, 0.0))[0]
+
+        def work() -> tuple[bool, int | None]:
+            try:
+                mtime = os.stat(folder).st_mtime_ns
+            except OSError:
+                return False, None
+            # a time this recent may not show a change made in the same tick (coarse clocks)
+            settled = time.time_ns() - mtime > 2_000_000_000
+            if known is not None and mtime == listed_at and settled:
+                return known, mtime
+            return cc65.has_c_files(folder), mtime
+
+        def done(answer: tuple[bool, int | None]) -> None:
+            found, mtime = answer
+            self.c_folders_asked.discard(key)
+            changed = self.c_folders.get(key) != found
+            self.c_folders[key] = found
+            self.c_folders_checked[key] = (mtime, time.monotonic())
+            window = self.ctx.window
+            for v in window.views() if window is not None and changed else []:
+                if v.path is not None and v.path.parent == folder and has_asm_suffix(v):
+                    self.decorate(v)
+
+        self.ctx.run_async(
+            work, on_done=done, on_error=lambda _e: self.c_folders_asked.discard(key)
+        )
+
     def is_source(self, view: api.View | None) -> bool:
         """An assembly file, or a C file (the commands build any C file they are run in;
         the keys work in the C64 ones, :meth:`CSupport.is_c64`)."""
-        return is_asm(view) or is_c(view)
+        return self.is_asm(view) or is_c(view)
 
     def decorate(self, view: api.View) -> None:
         if is_c(view):
             self.c.decorate(view)
             return
-        if not is_asm(view) or not view.is_alive:
+        if not view.is_alive:
+            return
+        if not self.is_asm(view):
+            if has_asm_suffix(view):  # a .s file that is not (or no longer) 6502 code
+                self.ctx.set_context(f"{NAME}.file", False, view=view)
+                self.clear_decorations(view)
             return
         self.ctx.set_context(f"{NAME}.file", True, view=view)
         self.last_asm_view = view.id
@@ -335,14 +423,24 @@ class C64:
 
     def on_saved(self, e: api.Event) -> None:
         if is_c(e.view):
-            self.c.on_saved(e.view)  # type: ignore[arg-type]
+            view: api.View = e.view  # type: ignore[assignment]
+            folder = view.path.parent if view.path is not None else None
+            is_new = folder is not None and not self.c_folders.get(str(folder), False)
+            if is_new and view.path is not None and view.path.suffix.lower() == ".c":
+                self.c_folders[str(folder)] = True  # a new .c file: the folder's .s are ca65's
+                for v in self.ctx.window.views() if self.ctx.window is not None else []:
+                    if v.path is not None and v.path.parent == folder and has_asm_suffix(v):
+                        self.decorate(v)
+            self.c.on_saved(view)
 
     def on_text(self, e: api.Event) -> None:
-        if is_asm(e.view):
+        if e.view is not None:
+            self.edits[e.view.id] = self.edits.get(e.view.id, 0) + 1
+        if has_asm_suffix(e.view):
             self.schedule_decorate(e.view)  # type: ignore[arg-type]
 
     def on_activated(self, e: api.Event) -> None:
-        if is_asm(e.view):
+        if self.is_asm(e.view):
             self.decorate(e.view)  # type: ignore[arg-type]
             self.status.set(self.selection_cycles(e.view))  # type: ignore[arg-type]
         else:
@@ -352,7 +450,7 @@ class C64:
 
     def on_caret(self, e: api.Event) -> None:
         # while an update is pending the text changed: that update sets the sum
-        if is_asm(e.view) and e.view.id not in self.decorate_tokens:  # type: ignore[union-attr]
+        if self.is_asm(e.view) and e.view.id not in self.decorate_tokens:  # type: ignore[union-attr]
             self.status.set(self.selection_cycles(e.view))  # type: ignore[arg-type]
 
     def on_closed(self, e: api.Event) -> None:
@@ -360,6 +458,10 @@ class C64:
         alive = {v.id for v in window.views()} if window is not None else set()
         for vid in [v for v in self.parsed if v not in alive]:
             del self.parsed[vid]
+        for vid in [v for v in self.s_files if v not in alive]:
+            del self.s_files[vid]
+        for vid in [v for v in self.edits if v not in alive]:
+            del self.edits[vid]
         self.too_big &= alive
 
     def on_settings(self, e: api.Event) -> None:
@@ -368,7 +470,7 @@ class C64:
         if any(k.startswith(f"{NAME}.") for k in e.keys):
             window = self.ctx.window
             for v in window.views() if window is not None else []:
-                if is_asm(v):
+                if has_asm_suffix(v):
                     if not self.get("colors", True):
                         for cls in COLORS:
                             v.clear_decorations(f"{NAME}.{cls}")
@@ -376,6 +478,8 @@ class C64:
 
     # -- hover ----------------------------------------------------------------------------------
     def hover(self, view: api.View, pos: int) -> api.Hover | None:
+        if not self.is_asm(view):
+            return None
         line_no = view.line_of(pos)
         region = view.line_region(line_no)
         text = view.substr(region)
@@ -406,21 +510,57 @@ class C64:
             if token in defined:
                 md += f"\n\nDefined on line {defined[token] + 1}."
             return api.Hover(md, reg)
-        if token in defined or token.rstrip(":") in defined:
-            n = defined.get(token, defined.get(token.rstrip(":"), 0))
+        n = parse.label_line(lines, token, line_no, defined) if ln is not None else None
+        if n is not None:
             return api.Hover(
                 f"**{token}** · label, line {n + 1}\n\n`{view.substr(view.line_region(n)).strip()}`",  # noqa: E501
                 reg,
             )
         return None
 
+    # -- go to label ---------------------------------------------------------------------------
+    def definition(self, view: api.View, pos: int) -> list[api.Location] | None:
+        """F12 on a label or constant: its definition in the file (a ca65 ``@local`` in its
+        scope, ``:+`` / ``:-`` the unnamed label they mean)."""
+        if not self.is_asm(view) or view.path is None:
+            return None
+        line_no = view.line_of(pos)
+        region = view.line_region(line_no)
+        text = view.substr(region)
+        col = pos - region.a
+        token = next(
+            (m.group(0) for m in DEF_AT.finditer(text) if m.start() <= col <= m.end()), None
+        )
+        lines, _, defined = self.lines_of(view)
+        if token is None or line_no >= len(lines):
+            return None
+        ln = lines[line_no]
+        if ln.comment is not None and col >= ln.comment:
+            return None
+        n = parse.label_line(lines, token, line_no, defined)
+        if n is None:
+            return None
+        target = lines[n]
+        column = target.label[0] if target.label is not None else 0
+        return [api.Location(view.path, n, column)]
+
     # -- completion ------------------------------------------------------------------------------
+    def kind_of(self, view: api.View) -> asm.Kind | None:
+        """The assembler a tab's text is for (from its syntax and the settings; no lookup of
+        installed programs)."""
+        suffix = view.path.suffix.lower() if view.path is not None else ""
+        c_folder = view.path is not None and self.c_folder(view.path.parent)
+        head = view.substr(api.Region(0, min(view.length(), asm.HEAD)))
+        return asm.detect(head, self.settings(), {}, suffix=suffix, c_folder=c_folder)
+
     def complete(self, view: api.View, pos: int) -> list[api.CompletionItem]:
+        if not self.is_asm(view):
+            return []
         _, symbols, defined = self.lines_of(view)
-        kind = asm.detect(view.text(), self.settings(), {})
+        kind = self.kind_of(view)
         region = view.line_region(view.line_of(pos))
         before = view.substr(api.Region(region.a, pos))
-        m = re.search(r"[\w.!@]*$", before)
+        m = re.search(r"(?<![\w.!@])[\w.!@]*+$", before)
         replace = api.Region(pos - len(m.group(0)) if m else pos, pos)
         items = [
             api.CompletionItem(
@@ -465,6 +605,7 @@ class C64:
         source = view.path
         text = view.text()
         settings = self.settings()
+        csettings = self.c.settings()  # ca65 programs build with the cc65 suite
         out_dirs = self.output_dirs()
         kickass_ok = self.kickass_allowed(source)
         saving = view.is_dirty
@@ -473,21 +614,26 @@ class C64:
 
         rejected: list[tuple[str, Path]] = []  # (the project's output_dir, the folder used)
 
-        def work() -> tuple[asm.Build | str, int, str]:
+        def work() -> tuple[asm.Build | str, int, str, list[asm.Message] | None]:
             if saving:
                 wait_for_save(source, text)
             folder = resolve_output_folder(source, out_dirs, rejected)
             if isinstance(folder, str):
-                return folder, 0, ""
+                return folder, 0, "", None
             own = dataclasses.replace(settings, output_dir=str(folder))
+            suffix = source.suffix.lower()
+            c_folder = suffix == ".s" and cc65.has_c_files(source.parent)
             names = {settings.acme, settings.tass, settings.java}
             which = {n: asm.find_program(n) for n in names if n}
-            kind = asm.detect(text, settings, which)
+            kind = asm.detect(text, settings, which, suffix=suffix, c_folder=c_folder)
+            if kind == "ca65":  # with the cc65 suite: alone, or with the folder's C program
+                return run_asm_build(source, csettings, folder)
             if kind is None:
                 return (
                     "no assembler found: install ACME or 64tass, or set c64_asm.kickass_jar",
                     0,
                     "",
+                    None,
                 )
             if kind == "kickass" and not kickass_ok:
                 return (
@@ -496,13 +642,19 @@ class C64:
                     f"sources name. Run {TRUST_COMMAND} if you trust the code, then build again",
                     0,
                     "",
+                    None,
                 )
             build = asm.plan(kind, source, own, which)
             if isinstance(build, str):
-                return build, 0, ""
+                return build, 0, "", None
             links = asm.linked([build.prg, build.labels, build.listing, build.symbols])
             if links:
-                return f"{links[0]} is a symbolic link: not written through (delete it)", 0, ""
+                return (
+                    f"{links[0]} is a symbolic link: not written through (delete it)",
+                    0,
+                    "",
+                    None,
+                )
             build.prg.parent.mkdir(parents=True, exist_ok=True)
             try:
                 proc = subprocess.run(
@@ -515,25 +667,26 @@ class C64:
                     errors="replace",
                 )
             except subprocess.TimeoutExpired:
-                return f"the assembler ran longer than {BUILD_TIMEOUT:.0f} s", 1, ""
+                return f"the assembler ran longer than {BUILD_TIMEOUT:.0f} s", 1, "", None
             except OSError as e:
-                return f"{build.argv[0]}: {e}", 1, ""
-            return build, proc.returncode, (proc.stdout + proc.stderr)[:MAX_OUTPUT]
+                return f"{build.argv[0]}: {e}", 1, "", None
+            return build, proc.returncode, (proc.stdout + proc.stderr)[:MAX_OUTPUT], None
 
-        def done(result: tuple[asm.Build | str, int, str]) -> None:
-            build, code, output = result
+        def done(result: tuple[asm.Build | str, int, str, list[asm.Message] | None]) -> None:
+            build, code, output, placed = result
             for value, used in rejected:
                 self.report_output_dir(value, used)
             if isinstance(build, str):
                 if window is not None:
                     window.show_error(f"C64: {build}")
                 return
-            messages = asm.parse_messages(build.kind, output)
+            messages = asm.parse_messages(build.kind, output) if placed is None else placed
             self.show_messages(source, messages)
             if code != 0 or not build.prg.exists():
                 if window is not None:
+                    errors = [m for m in messages if m.severity == "error"]
                     first = (
-                        messages[0].text
+                        (errors or messages)[0].text
                         if messages
                         else (output.strip().splitlines() or ["failed"])[-1]
                     )
@@ -623,10 +776,12 @@ class C64:
         elif c.window is not None:
             c.window.status_message("C64: open a 6502 assembly or C file")
 
-    def cmd_toggle_breakpoint(self, c: api.CommandContext) -> None:
-        """Set or clear a breakpoint on the caret's line."""
+    def cmd_toggle_breakpoint(self, c: api.CommandContext, line: object = None) -> None:
+        """Set or clear a breakpoint on the caret's line (or ``line``, 0-based, from a click
+        on a breakpoint's dot in the gutter)."""
         if self.is_source(c.view):
-            self.debugger.toggle_breakpoint(c.view)  # type: ignore[arg-type]
+            at = line + 1 if isinstance(line, int) and not isinstance(line, bool) else None
+            self.debugger.toggle_breakpoint(c.view, at)  # type: ignore[arg-type]
 
     def cmd_pause(self, c: api.CommandContext) -> None:
         """Pause the program being debugged."""
@@ -661,7 +816,7 @@ class C64:
         """Open the sprite editor, with the sprite of the selected byte lines if there is one."""
         self.sprite_pane.focus()
         view = c.view
-        if view is not None and is_asm(view):
+        if view is not None and self.is_asm(view):
             self.last_asm_view = view.id
             self.send_selected_sprite(view, quiet=True)
 
@@ -703,7 +858,7 @@ class C64:
                 or not all(isinstance(x, int) and not isinstance(x, bool) for x in data)
             ):
                 return
-            kind = asm.detect(view.text(), self.settings(), {})
+            kind = self.kind_of(view)
             text = sprite.format_sprite([int(x) & 0xFF for x in data], sprite.directive_for(kind))
             sel = view.selections()
             a, b = sorted((sel[0].a, sel[0].b)) if sel else (0, 0)
@@ -828,6 +983,48 @@ DIRECTIVES: dict[str, list[str]] = {
         ".namespace",
         "BasicUpstart2",
     ],
+    "ca65": [
+        ".byte",
+        ".word",
+        ".addr",
+        ".res",
+        ".asciiz",
+        ".lobytes",
+        ".hibytes",
+        ".segment",
+        ".code",
+        ".rodata",
+        ".data",
+        ".bss",
+        ".zeropage",
+        ".proc",
+        ".endproc",
+        ".scope",
+        ".endscope",
+        ".import",
+        ".importzp",
+        ".export",
+        ".exportzp",
+        ".global",
+        ".include",
+        ".incbin",
+        ".macro",
+        ".endmacro",
+        ".if",
+        ".else",
+        ".endif",
+        ".ifdef",
+        ".repeat",
+        ".endrep",
+        ".define",
+        ".setcpu",
+        ".macpack",
+        ".org",
+        ".lobyte",
+        ".hibyte",
+        ".struct",
+        ".endstruct",
+    ],
 }
 
 
@@ -874,6 +1071,7 @@ def activate(ctx: api.PluginContext) -> None:
     ctx.commands.register(f"{NAME}.toggle_cycles", c64.cmd_toggle_cycles)
     ctx.hover_provider(c64.hover, globs=GLOBS)
     ctx.completion_provider(c64.complete, globs=GLOBS, trigger_characters=["!", "."])
+    ctx.definition_provider(c64.definition, globs=GLOBS)
     ctx.hover_provider(c64.c.hover, globs=C_GLOBS)
     ctx.completion_provider(c64.c.complete, globs=C_GLOBS, trigger_characters=["."])
     ctx.events.on("file_opened", c64.on_opened)
@@ -897,9 +1095,11 @@ def activate(ctx: api.PluginContext) -> None:
         "step_instruction": c64.cmd_step_instruction,
         "setup_c_project": c64.c.cmd_setup_project,
         "new_c_program": c64.c.cmd_new_program,
+        "show_c_code": c64.code_view.cmd_show,
     }
     for cid, fn in commands.items():
         ctx.commands.register(f"{NAME}.{cid}", fn)
+    c64.code_view.register()
     ctx.on_dispose(c64.debugger.end)
     ctx.on_dispose(c64.stop)
     window = ctx.window
