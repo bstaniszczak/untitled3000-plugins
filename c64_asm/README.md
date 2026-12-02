@@ -123,7 +123,7 @@ greeting printed with the KERNAL and raster bars in the border).
    line — blank, or a copy of the C64's upper or lower case set read from your VICE
    install — and opens it. The **C64 Charset** pane opens on the right:
 
-   ![The charset editor with the ROM's upper case set: the A enlarged on the 8 x 8 grid, the 256 characters below it, the font's !byte lines on the left](docs/images/charset.png)
+   ![The charset editor with a chunky game font: the A enlarged on the 8 x 8 grid, the characters and game tiles below it, the font's !byte lines on the left](docs/images/charset.png)
 
    Click a character in the overview (16 x 16) to edit it on the grid: click or drag to
    paint, right-click to erase. **Hires** or **Multicolor** (pen 01 = $D022, 10 = $D023,
@@ -140,7 +140,7 @@ greeting printed with the KERNAL and raster bars in the border).
    `screen_colors` this way) and run **C64: Edit Screen at Caret**. The **C64 Screen**
    pane shows the 40 x 25 screen in its border:
 
-   ![The PETSCII screen editor: a title screen with a box, text and a ground line, the 256 characters to draw with, the screen's !byte lines on the left](docs/images/screen.png)
+   ![The PETSCII screen editor: a title screen with a box, text and a ground line drawn with the charset editor's font, the 256 characters to draw with, the screen's !byte lines on the left](docs/images/screen.png)
 
    Pick a character from the palette below the screen (all 256 screen codes of the chosen
    **Charset**: the ROM's upper or lower case set, or the **Charset editor**'s set as you
