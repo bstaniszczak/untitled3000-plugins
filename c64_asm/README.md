@@ -137,7 +137,8 @@ steps, with the program **C64: New C Program** writes:
    names after `VIC.` / `SID.` / `CIA1.` / `CIA2.`, and a few snippets (`c64main`,
    `waitraster`, `border`, `poke`, `joyread`). The headers are read from your cc65 install
    (nothing of cc65 is copied into the plugin). When you save, cc65 checks the file
-   (`c64_asm.c_check_on_save`) and its errors and warnings become squiggles.
+   (`c64_asm.c_check_on_save`, from your user settings; with Untitled 3000 0.6.0 only in a
+   folder you trusted) and its errors and warnings become squiggles.
 
    ![A C file with the hover on VIC.bordercolor: the register's address $D020 (53280), the comment from cc65's header and the C64 memory map's entry](docs/images/c.png)
 4. **Build.** **Ctrl+Shift+B** compiles the folder's program into `build/main.prg` (see
@@ -187,6 +188,13 @@ file that is not C64 code) the editor's keys stay.
 `CC65_HOME` when set, else the install's own layout (`share/cc65` next to `bin/` as in
 Homebrew and Linux packages, or the folder above `bin\` as in the Windows snapshot, also
 behind a symbolic link), else what `cl65 --print-target-path` says; never from the project.
+Without it nothing of cc65 runs (no build, no check on save, no hover): the tools would look
+for `c64.cfg`, `c64.lib` and headers in the project's folder instead. The message names the
+fix: set `CC65_HOME` to the folder with `include/c64.h` (an absolute path), or point
+`c64_asm.cl65` at the `cl65` of a complete install. A build passes the install's include
+folders, `cfg/c64.cfg` (unless your `c64_asm.ld65_args` name a `-C` / `-t`) and
+`lib/c64.lib` by their full paths, so a `c64.cfg` or `c64.lib` in the project's folder is
+not picked up in their place.
 
 ## Versions and platforms
 
@@ -212,7 +220,8 @@ behind a symbolic link), else what `cl65 --print-target-path` says; never from t
 The settings that name a program or its arguments — `c64_asm.acme`, `c64_asm.tass`,
 `c64_asm.java`, `c64_asm.kickass_jar`, `c64_asm.vice`, `c64_asm.c1541`,
 `c64_asm.extra_args`, `c64_asm.vice_args`, `c64_asm.cl65`, `c64_asm.cc65_args` and
-`c64_asm.ld65_args` — are read from your user settings (and the defaults) only. A project's `.untitled/project.json` comes with a cloned repository, so its
+`c64_asm.ld65_args` — and `c64_asm.c_check_on_save`, which runs cc65 by itself on every
+save, are read from your user settings (and the defaults) only. A project's `.untitled/project.json` comes with a cloned repository, so its
 values for them are ignored (the status bar says so once). They are also marked
 `"scope": "machine"`, so Untitled 3000 0.6.0 and later hold them back from an untrusted
 folder's `project.json` as well. The other settings work per project as usual.
@@ -232,7 +241,9 @@ the build stops with a message saying so. ACME and 64tass have no plugins and bu
 anywhere. Older editors have no trusted folders, so there KickAssembler builds wherever you
 ask: build untrusted sources the way you would run untrusted programs. cc65, ca65 and ld65
 have no plugins either; a C build (and the check on save) reads the files the sources
-include.
+include. The check on save runs without a command from you, so with Untitled 3000 0.6.0 or
+later it runs only in a trusted folder (like KickAssembler); on older editors it runs when
+your user setting has it on (the default).
 
 ## What it does
 
@@ -347,7 +358,7 @@ start   inc BORDER
 | `c64_asm.ld65_args` | `[]` | More ld65 arguments, e.g. `["-C", "/full/path/my.cfg"]` (user settings only) |
 | `c64_asm.cc65_optimize` | `"-O"` | `-O`, `-Oi`, `-Or`, `-Os`, combined (`-Oirs`), or `none` (the most exact stepping) |
 | `c64_asm.c_files` | `"auto"` | Which C files get the keys, hover and completion: `auto`, `always`, `never` |
-| `c64_asm.c_check_on_save` | `true` | Run cc65 on a saved C file and show its messages |
+| `c64_asm.c_check_on_save` | `true` | Run cc65 on a saved C file and show its messages (user settings only; with Untitled 3000 0.6.0 only in a trusted folder) |
 | `c64_asm.colors` | `true` | Colour the code |
 | `c64_asm.show_cycles` | `true` | Cycles in the gutter |
 

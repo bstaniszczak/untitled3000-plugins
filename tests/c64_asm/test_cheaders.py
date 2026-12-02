@@ -157,3 +157,9 @@ def test_the_real_headers() -> None:
     assert index.field_at("SID", "amp")[0] == 0xD418  # type: ignore[index]
     assert index.field_at("CIA2", "pra")[0] == 0xDD00  # type: ignore[index]
     assert index.lookup("joy_read") is not None and index.lookup("PEEK") is not None
+
+
+def test_array_counts_with_non_ascii_or_huge_digits() -> None:
+    assert cheaders._count("spr[8]") == ("spr", 8)
+    assert cheaders._count("spr[²]") is None  # "²".isdigit(), int("²") raises
+    assert cheaders._count("spr[" + "9" * 5000 + "]") is None

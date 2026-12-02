@@ -15,17 +15,22 @@ All notable changes to this plugin are documented here. The format follows
   `c64_asm.cl65`; not `cl65`, which writes temporary files next to the sources) into
   `build/<main>.prg` with ld65's debug file, VICE labels and a map; object files in
   `build/obj/`. cc65's library folder comes from `CC65_HOME`, the install's layout or
-  `cl65 --print-target-path`, never the project.
+  `cl65 --print-target-path`, never the project; without it nothing of cc65 runs (the
+  message names `CC65_HOME` and `c64_asm.cl65`), and a build passes the install's include
+  folders, `cfg/c64.cfg` and `lib/c64.lib` by their full paths, so a `c64.cfg` /
+  `c64.lib` in the project's folder (ld65's working folder) is not used instead.
 - New settings `c64_asm.cl65`, `c64_asm.cc65_args`, `c64_asm.ld65_args` (programs and
   arguments: user settings only, `"scope": "machine"`), `c64_asm.cc65_optimize` (`-O`,
   `-Oi`, `-Or`, `-Os`, combined, or `none`), `c64_asm.c_files` (which C files are C64 code:
   `auto` — a cc65-only header such as `c64.h` included, or a folder set up for cc65 —,
-  `always`, `never`) and `c64_asm.c_check_on_save`.
+  `always`, `never`) and `c64_asm.c_check_on_save` (user settings only, `"scope":
+  "machine"`: it runs cc65 by itself).
 - cc65's, ca65's and ld65's errors and warnings become diagnostics (both the `file(5):` and
   the `file:5:` forms); ld65's unresolved externals and ca65's errors in cc65's generated
   assembly point at the C line; messages without a place go on the file's first line.
 - **A cc65 check on save** (into a temporary folder, debounced) shows a C file's errors and
-  warnings without building.
+  warnings without building; with Untitled 3000 0.6.0 (`ctx.is_trusted`) only in a trusted
+  folder, like KickAssembler.
 - **Debugging C**: breakpoints on C lines (and on lines of the folder's `.s` files) from
   ld65's debug file (read in a worker, at most 32 MB), the stop shown on its C line, **F10 /
   F11 / Shift+F11** stepping by C lines (over, into a called C function, out of the

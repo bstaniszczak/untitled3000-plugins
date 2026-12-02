@@ -161,7 +161,10 @@ def test_plan(tmp_path: Path) -> None:
                           "-o", str(obj / "main.c.o"), str(obj / "main.c.s")]  # fmt: skip
     assert b.steps[2][-3:] == ["-o", str(obj / "fast.s.o"), str(fast)]
     link = b.steps[3]
-    assert link[:2] == ["/x/ld65", "-t"] and link[-1] == "c64.lib"
+    # the install's configuration and library by their full paths: ld65 looks in its working
+    # folder (the source's) first for ones given by name
+    assert link[:3] == ["/x/ld65", "-C", str(home / "cfg" / "c64.cfg")]
+    assert link[-1] == str(home / "lib" / "c64.lib") and "-t" not in link
     assert link[link.index("--dbgfile") + 1] == str(out / "main.dbg")
     assert link[link.index("-Ln") + 1] == str(out / "main.lbl")
     assert link[link.index("--lib-path") + 1] == str(home / "lib")
@@ -178,10 +181,34 @@ def test_plan_optimisation(tmp_path: Path) -> None:
     assert isinstance(b, asm.Build) and "-Oirs" in b.steps[0]
     bad = cc65.plan(src, [src], suite, cc65.CSettings(optimize="-O; rm"), tmp_path / "b")
     assert isinstance(bad, str) and "c64_asm.cc65_optimize" in bad
-    # without a library folder the programs' own paths are used
-    plain = cc65.plan(src, [src], cc65.Suite("cc", "ca", "ld", None), cc65.CSettings(),
-                      tmp_path / "b")  # fmt: skip
-    assert isinstance(plain, asm.Build) and "--include-dir" not in plain.steps[0]
+
+
+def test_plan_with_the_users_own_linker_configuration(tmp_path: Path) -> None:
+    """ld65 takes one -C / -t: a configuration or target in the user's ld65_args replaces
+    the plugin's -C (the library still comes from the install)."""
+    src = tmp_path / "a.c"
+    suite = make_suite(tmp_path)
+    for args in (["-C", "/my/c64-asm.cfg"], ["--config=/my.cfg"], ["-t", "c64"], ["--target=c64"]):
+        b = cc65.plan(src, [src], suite, cc65.CSettings(ld65_args=args), tmp_path / "b")
+        assert isinstance(b, asm.Build)
+        link = b.steps[-1]
+        assert link.count("-C") == args.count("-C") and link[-1].endswith("c64.lib")
+
+
+def test_find_suite_refuses_without_a_library_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without cc65's library folder the tools would run with the project's folder as
+    their working folder and pick up its c64.cfg / c64.lib: nothing runs, and the message
+    names CC65_HOME and the setting."""
+    root = tmp_path / "bare"
+    for name in ("cl65", "cc65", "ca65", "ld65"):
+        exe(root / "bin" / name)
+    # (a CI machine may have /usr/share/cc65: the lookup itself is tested above)
+    monkeypatch.setattr(cc65, "library_home", lambda _exe: None)
+    found = cc65.find_suite(str(root / "bin" / "cl65"), windows=False)
+    assert isinstance(found, str)
+    assert "CC65_HOME" in found and "c64_asm.cl65" in found and "nothing is run" in found
 
 
 OUTPUT_218 = """\

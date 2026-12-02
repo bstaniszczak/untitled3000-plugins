@@ -261,7 +261,8 @@
       },
       "c_check_on_save": {
         "default": true,
-        "description": "Run cc65 on a C file when it is saved (into a temporary folder) and show its errors and warnings"
+        "description": "Run cc65 on a C file when it is saved (into a temporary folder) and show its errors and warnings; read from the user settings only, and with Untitled 3000 0.6.0 only in trusted folders",
+        "scope": "machine"
       }
     },
     "panes": [

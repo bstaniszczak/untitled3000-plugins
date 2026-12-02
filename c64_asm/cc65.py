@@ -52,6 +52,9 @@ _CC65_INCLUDE = re.compile(
     r"^\s*#\s*include\s*[<\"](?:" + "|".join(re.escape(h) for h in CC65_HEADERS) + r")[>\"]",
     re.M,
 )
+# ld65 takes one -C / -t: when the user's ld65_args name a configuration or target, the
+# plugin's -C is left out
+LD65_CONFIG_ARGS = {"-C", "--config", "-t", "--target"}
 MARKER = "__CC65__"  # in compile_flags.txt / .clangd: the folder was set up for cc65
 
 
@@ -69,7 +72,7 @@ class Suite:
     cc65: str
     ca65: str
     ld65: str
-    home: Path | None  # the library folder: include/, asminc/, lib/, cfg/
+    home: Path  # the library folder: include/, asminc/, lib/, cfg/
 
 
 def looks_like_cc65(text: str) -> bool:
@@ -81,7 +84,9 @@ def looks_like_cc65(text: str) -> bool:
 
 def find_suite(cl65: str, *, windows: bool | None = None) -> Suite | str:
     """cc65, ca65 and ld65 from the folder of ``cl65`` (a name looked up in PATH's absolute
-    folders, or a full path), or why not."""
+    folders, or a full path) and the install's library folder, or why not. Without the
+    library folder nothing runs: the tools would look for ``c64.cfg`` / ``c64.lib`` / headers
+    in the project's folder (their working folder) instead of the install."""
     exe = asm.find_program(cl65, windows=windows)
     if exe is None:
         return (
@@ -95,7 +100,14 @@ def find_suite(cl65: str, *, windows: bool | None = None) -> Suite | str:
         if found is None:
             return f"{name} is not next to {exe}: the cc65 suite looks incomplete"
         tools[name] = found
-    return Suite(tools["cc65"], tools["ca65"], tools["ld65"], library_home(exe))
+    home = library_home(exe)
+    if home is None:
+        return (
+            f"cc65's library folder (include/c64.h, lib/c64.lib, cfg/c64.cfg) not found for "
+            f"{exe}: set the CC65_HOME environment variable to it (an absolute path) or point "
+            "c64_asm.cl65 at the cl65 of a complete cc65 install; nothing is run without it"
+        )
+    return Suite(tools["cc65"], tools["ca65"], tools["ld65"], home)
 
 
 def _is_home(path: Path) -> bool:
@@ -182,7 +194,10 @@ def plan(
     """The build's steps: each ``.c`` compiled by cc65 into ``obj/<name>.c.s`` and assembled
     by ca65, each ``.s`` assembled, all linked by ld65 into ``<program>.prg`` with the debug
     file (``.dbg``), VICE labels (``.lbl``) and a map (``.map``) — every path absolute, so
-    the debug file names the sources by their full paths."""
+    the debug file names the sources by their full paths. The install's include folders,
+    linker configuration (``-C``, unless the user's ``ld65_args`` name one) and ``c64.lib``
+    are passed by their full paths: ld65 looks in its working folder (the source's) first
+    for a configuration or library given by name."""
     opt = settings.optimize.strip()
     if opt.lower() == "none" or not opt:
         opt_args: list[str] = []
@@ -195,9 +210,12 @@ def plan(
     prg = out_dir / f"{name}.prg"
     dbg, lbl, mapfile = (out_dir / f"{name}{ext}" for ext in (".dbg", ".lbl", ".map"))
     home = suite.home
-    inc = ["--include-dir", str(home / "include")] if home else []
-    asminc = ["--include-dir", str(home / "asminc")] if home else []
-    libs = ["--lib-path", str(home / "lib"), "--cfg-path", str(home / "cfg")] if home else []
+    inc = ["--include-dir", str(home / "include")]
+    asminc = ["--include-dir", str(home / "asminc")]
+    libs = ["--lib-path", str(home / "lib"), "--cfg-path", str(home / "cfg")]
+    own_config = any(a in LD65_CONFIG_ARGS or a.startswith(("--config=", "--target="))
+                     for a in settings.ld65_args)  # fmt: skip
+    config = [] if own_config else ["-C", str(home / "cfg" / f"{TARGET}.cfg")]
     steps: list[list[str]] = []
     objects: list[str] = []
     for src in sources:
@@ -213,9 +231,9 @@ def plan(
             out = obj / f"{src.stem}.s.o"
             steps.append([suite.ca65, "-t", TARGET, "-g", *asminc, "-o", str(out), str(src)])
         objects.append(str(out))
-    steps.append([suite.ld65, "-t", TARGET, *libs, "-o", str(prg), "--dbgfile", str(dbg),
+    steps.append([suite.ld65, *config, *libs, "-o", str(prg), "--dbgfile", str(dbg),
                   "-Ln", str(lbl), "-m", str(mapfile), *settings.ld65_args, *objects,
-                  f"{TARGET}.lib"])  # fmt: skip
+                  str(home / "lib" / f"{TARGET}.lib")])  # fmt: skip
     return asm.Build("cc65", steps[0], prg, lbl, None, source, steps=tuple(steps),
                      debug_info=dbg, extra_outputs=(mapfile, obj))  # fmt: skip
 

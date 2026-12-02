@@ -55,9 +55,10 @@ MAX_OUTPUT = 1_000_000
 # change, and not at all above this size (multi-MB generated data files are common).
 DECORATE_DELAY = 0.25
 MAX_LIVE_CHARS = 400_000
-# Settings that name a program to run or its arguments: read from the defaults and the
-# user settings only. A project's .untitled/project.json comes with a cloned repository, so
-# it must not choose what runs on the next build / run / debug.
+# Settings that name a program to run or its arguments, or turn on running one by itself
+# (the cc65 check on save): read from the defaults and the user settings only. A project's
+# .untitled/project.json comes with a cloned repository, so it must not choose what runs on
+# the next save / build / run / debug.
 PROGRAM_KEYS = frozenset(
     {
         "acme",
@@ -71,6 +72,7 @@ PROGRAM_KEYS = frozenset(
         "cl65",
         "cc65_args",
         "ld65_args",
+        "c_check_on_save",
     }
 )
 DEFAULT_OUTPUT_DIR = "build"
@@ -156,8 +158,8 @@ class C64:
                 window = self.ctx.window
                 if window is not None:
                     window.status_message(
-                        f"C64: c64_asm.{key} from the project settings ignored; programs and "
-                        "their arguments come from your user settings only",
+                        f"C64: c64_asm.{key} from the project settings ignored; the programs "
+                        "that run and their arguments come from your user settings only",
                         8.0,
                     )
         return value
@@ -190,17 +192,22 @@ class C64:
             8.0,
         )
 
+    def trusted(self, path: Path) -> bool | None:
+        """Whether the editor trusts the folder of ``path`` (0.6.0, ``ctx.is_trusted``); None
+        on an older editor, which has no trust (an error asking counts as not trusted)."""
+        is_trusted = getattr(self.ctx, "is_trusted", None)
+        if is_trusted is None:
+            return None
+        try:
+            return bool(is_trusted(path))
+        except Exception:
+            return False
+
     def kickass_allowed(self, source: Path) -> bool:
         """KickAssembler runs Java plugins a source names (``.plugin``): only for a trusted
         folder when the editor knows trust (0.6.0, ``ctx.is_trusted``). Older editors have no
         trust, so KickAssembler builds as before there (the README warns)."""
-        is_trusted = getattr(self.ctx, "is_trusted", None)
-        if is_trusted is None:
-            return True
-        try:
-            return bool(is_trusted(source))
-        except Exception:
-            return False
+        return self.trusted(source) is not False
 
     def settings(self) -> asm.Settings:
         extra = self.get("extra_args", [])

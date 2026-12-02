@@ -274,7 +274,7 @@ def _count(declarator: str) -> tuple[str, int] | None:
         return None
     count = 1
     for dim in re.findall(r"\[\s*(\w+)\s*\]", m.group(2)):
-        if not dim.isdigit():
+        if not (dim.isascii() and dim.isdigit() and len(dim) <= 6):
             return None
         count *= int(dim)
     return m.group(1), count

@@ -69,6 +69,17 @@ def test_build(tmp_path: Path) -> None:
     assert sorted(p.name for p in src.iterdir()) == ["build", "helper.s", "main.c"]
 
 
+def test_a_projects_linker_files_are_not_used(tmp_path: Path) -> None:
+    """ld65 looks in its working folder (the source's) first for a configuration or library
+    given by name: the plugin passes the install's by their full paths."""
+    src = project(tmp_path)
+    (src / "c64.cfg").write_text("garbage {\n")
+    (src / "c64.lib").write_text("garbage\n")
+    build, code, output, _ = csupport.run_build(src / "main.c", cc65.CSettings(), src / "build")
+    assert code == 0, output
+    assert not isinstance(build, str) and build.prg.read_bytes()[:2] == b"\x01\x08"
+
+
 def test_messages_land_on_c_lines(tmp_path: Path) -> None:
     src = tmp_path
     (src / "main.c").write_text("int main(void)\n{\n    int x;\n    y = 3;\n    return 0;\n}\n")
@@ -89,7 +100,8 @@ def test_messages_land_on_c_lines(tmp_path: Path) -> None:
 def test_check_on_save(tmp_path: Path) -> None:
     (tmp_path / "main.c").write_text("int main(void)\n{\n    return nope;\n}\n")
     messages = csupport.check(tmp_path / "main.c", cc65.CSettings())
-    assert messages is not None and [(m.line, m.severity) for m in messages][:1] == [(3, "error")]
+    assert not isinstance(messages, str), messages
+    assert [(m.line, m.severity) for m in messages][:1] == [(3, "error")]
     assert sorted(p.name for p in tmp_path.iterdir()) == ["main.c"]
 
 

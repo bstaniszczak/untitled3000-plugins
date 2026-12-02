@@ -274,6 +274,79 @@ def test_no_check_when_switched_off(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert not [p for p in ctx.pending if not callable(p.work)]
 
 
+def save_and_check(ctx: Ctx, view: Any, monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """Save ``view`` and let the debounced check run; the cc65 runs."""
+    monkeypatch.setattr(csupport, "CHECK_DELAY", 0)
+    ran: list[list[str]] = []
+    monkeypatch.setattr(csupport.subprocess, "run",
+                        lambda argv, **kw: ran.append(argv) or Done(0, ""))  # fmt: skip
+    ctx.events.emit(api.Event("file_saved", view=view, path=view.path))  # type: ignore[attr-defined]
+    ctx.drain()
+    ctx.drain()
+    return ran
+
+
+def test_a_project_cannot_turn_the_check_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """c64_asm.c_check_on_save runs cc65 by itself: read from the user settings only (editor
+    0.5.0 has no "scope": "machine"), a project's value is ignored."""
+    ctx, window, view, _ = start(tmp_path, project={"c_check_on_save": True},
+                                 c_check_on_save=False)  # fmt: skip
+    fake_suite(tmp_path, monkeypatch)
+    assert save_and_check(ctx, view, monkeypatch) == []
+    assert any("c64_asm.c_check_on_save from the project" in s for s in window.statuses)
+
+
+@pytest.mark.parametrize(("trusted", "runs"), [(None, True), (True, True), (False, False)])
+def test_the_check_on_save_needs_a_trusted_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, trusted: bool | None, runs: bool
+) -> None:
+    """Like KickAssembler: with ctx.is_trusted (editor 0.6.0) no check in an untrusted
+    folder; an older editor runs the check the user's setting turns on."""
+    ctx, _, view, _ = start(tmp_path)
+    asked: list[Any] = []
+    if trusted is not None:
+        ctx.is_trusted = lambda path=None: asked.append(path) or trusted  # type: ignore[attr-defined]
+    fake_suite(tmp_path, monkeypatch)
+    ran = save_and_check(ctx, view, monkeypatch)
+    assert bool(ran) is runs
+    if trusted is not None:
+        assert view.path in asked
+
+
+def test_the_check_on_save_without_cc65s_library_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No library folder: nothing runs, and why is said once."""
+    ctx, window, view, _ = start(tmp_path)
+    monkeypatch.setattr(csupport.cc65, "library_home", lambda _exe: None)
+    monkeypatch.setattr(csupport.cc65.asm, "find_program", lambda n, **kw: n)
+    assert save_and_check(ctx, view, monkeypatch) == []
+    assert save_and_check(ctx, view, monkeypatch) == []
+    said = [s for s in window.statuses if s.startswith("C64: no cc65 check on save")]
+    assert len(said) == 1 and "CC65_HOME" in said[0]
+
+
+def test_no_c_build_without_cc65s_library_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, window, view, _ = start(tmp_path)
+    monkeypatch.setattr(csupport.cc65, "library_home", lambda _exe: None)
+    monkeypatch.setattr(csupport.cc65.asm, "find_program", lambda n, **kw: n)
+    ran = fake_tools(monkeypatch)
+    run(ctx, window, view, "build")
+    ctx.drain()
+    assert ran == [] and "CC65_HOME" in window.errors[-1] and "c64_asm.cl65" in window.errors[-1]
+
+
+def test_every_output_is_checked_for_a_link(tmp_path: Path) -> None:
+    """An -o in the user's ld65_args (after the plugin's) is checked as well."""
+    step = ["/x/ld65", "-o", "/b/a.prg", "-vm", "-o", "/b/other.prg", "x.o"]
+    assert csupport._outputs_of(step) == [Path("/b/a.prg"), Path("/b/other.prg")]
+    assert csupport._outputs_of(["/x/cc65", "-o"]) == []
+
+
 # -- hover and completion ------------------------------------------------------------------------
 def with_index(c64: plugin.C64) -> None:
     index = cheaders.Index()

@@ -184,3 +184,9 @@ def test_the_real_debug_file(tmp_path: Path) -> None:
     assert {v.name: v.size for v in info.variables} == {"counter": 1, "total": 2}
     smap = info.source_map()
     assert smap.nearest_line(smap.address[(main_c, 14)]) == (main_c, 14)
+
+
+def test_ids_with_non_ascii_digits() -> None:
+    """``"²".isdigit()`` is true and ``int("²")`` raises: such an id is skipped."""
+    assert dbgfile._ids("1+²+3") == [1, 3]
+    assert dbgfile._ids("٣") == []

@@ -116,7 +116,7 @@ def _int(value: str | None) -> int | None:
 def _ids(value: str | None) -> list[int]:
     if not value:
         return []
-    return [int(x) for x in value.split("+") if x.isdigit()]
+    return [int(x) for x in value.split("+") if x.isascii() and x.isdigit()]
 
 
 def norm(base: Path, name: str) -> str:
