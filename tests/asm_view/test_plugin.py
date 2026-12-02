@@ -281,6 +281,30 @@ def test_database_needs_a_trusted_folder(
     assert "flags" not in label.replace("compile_commands.json not used", "")
 
 
+def test_database_folder_must_be_trusted_too(monkeypatch: Any, tmp_path: Path) -> None:
+    calls = answer(monkeypatch, [])
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "a.c").write_text("int x;\n")
+    (tmp_path / "compile_commands.json").write_text(json.dumps([
+        {"directory": str(tmp_path), "file": "src/a.c", "arguments": ["gcc", "-DX=1", "a.c"]},
+    ]))  # fmt: skip
+    ctx, view, surface, session = start(folder=src)
+    monkeypatch.setattr(Highlights, "project_root", property(lambda self: tmp_path))
+    asked: list[Any] = []
+
+    def trusted(path: Any = None) -> bool:
+        asked.append(Path(path))
+        return Path(path) == src / "a.c"  # the source's folder yes, the database's no
+
+    ctx.is_trusted = trusted  # type: ignore[attr-defined]
+    session.shown()
+    ctx.drain()
+    assert tmp_path.resolve() in [p.resolve() for p in asked]
+    assert "-DX=1" not in calls[-1][0].argv
+    assert "its folder is not trusted" in surface.last("result")["label"]
+
+
 def test_options_per_tab(monkeypatch: Any) -> None:
     calls = answer(monkeypatch, [])
     ctx, _, surface, _ = start(default_opt="-O1")
