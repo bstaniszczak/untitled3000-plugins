@@ -1117,12 +1117,19 @@ def finish_shell(eng: Engine, buf: Buffer, req: Shell, status: int, output: str)
 
 
 # -- quickfix --------------------------------------------------------------------------------
+def _no_program(eng: Engine, attr: str, program: str) -> str:
+    """Why ``:make`` / ``:grep`` cannot run with an empty ``'makeprg'`` / ``'grepprg'``."""
+    if not eng.shared.prg_defaults.get(attr):  # the default: none was found on PATH
+        return f"E35: no {program} program found (:set {attr}=… or the setting vim.{attr})"
+    return f"E35: '{attr}' is empty (:set {attr}& for the default)"
+
+
 def _make(eng: Engine, buf: Buffer, cmd: ExCmd) -> Effects:
     from .core import Effects
 
     prg = eng.shared.makeprg
     if not prg:
-        raise ExError("E35: 'makeprg' is empty (:set makeprg=…)")
+        raise ExError(_no_program(eng, "makeprg", "make"))
     command = quickfix.command(prg, _expand_shell(eng, cmd.arg.strip()))
     return Effects(shell=Shell("make", command, bang=cmd.bang), message=f":!{command}")
 
@@ -1135,7 +1142,7 @@ def _grep(eng: Engine, buf: Buffer, cmd: ExCmd) -> Effects:
         raise ExError("E471: Argument required")
     prg = eng.shared.grepprg
     if not prg:
-        raise ExError("E35: 'grepprg' is empty (:set grepprg=…)")
+        raise ExError(_no_program(eng, "grepprg", "grep"))
     command = quickfix.command(prg, _expand_shell(eng, arg))
     return Effects(shell=Shell("grep", command, path=arg, bang=cmd.bang), message=f":!{command}")
 

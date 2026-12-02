@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import os
 import shlex
-import shutil
 import signal
 import subprocess
 import sys
@@ -61,11 +60,38 @@ def quote_program(path: str, *, windows: bool | None = None) -> str:
     return shlex.quote(path)
 
 
+def find_program(name: str, path: str | None = None, *, windows: bool | None = None) -> str | None:
+    """The absolute path of the program ``name`` in the folders of ``path`` (default: the
+    ``PATH`` environment variable), with ``PATHEXT``'s extensions on Windows; None when it
+    is not there. Only absolute folders are searched, never the current one:
+    ``shutil.which`` on Windows looks in the current folder first, like ``cmd.exe``, and
+    ``PATH`` may hold ``.`` or an empty entry."""
+    if windows is None:
+        windows = sys.platform == "win32"
+    if path is None:
+        path = os.environ.get("PATH", os.defpath)
+    exts = [""]
+    if windows:
+        pathext = os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").lower().split(";")
+        pathext = [e for e in pathext if e.startswith(".")]
+        if not any(name.lower().endswith(e) for e in pathext):
+            exts = pathext
+    for folder in path.split(os.pathsep):
+        folder = folder.strip().strip('"') if windows else folder
+        if not folder or not os.path.isabs(folder):
+            continue
+        for ext in exts:
+            candidate = os.path.join(folder, name + ext)
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+    return None
+
+
 def program(name: str) -> str | None:
     """``name`` found on PATH, quoted for the shell (None when it is not installed). An
     absolute path: ``cmd.exe`` runs a bare ``rg`` from the current folder (the project's)
     before PATH."""
-    found = shutil.which(name)
+    found = find_program(name)
     return quote_program(found) if found else None
 
 
