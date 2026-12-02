@@ -19,14 +19,15 @@ from . import opcodes as op
 # the line breaks the editor knows
 EOL = re.compile(r"\r\n|\r|\n")
 NUMBER = re.compile(r"\$[0-9A-Fa-f]+|%[01]+|\b\d+\b|'[^']'")
-STRING = re.compile(r'"(?:\\.|[^"\\])*"')
+# a string not closed on its line runs to the line's end (one scan, not one from each quote)
+STRING = re.compile(r'"(?:\\.|[^"\\])*+(?:"|\\?$)', re.S)
 WORD = re.compile(r"[A-Za-z_.@!][\w.@]*")
 ASSIGN = re.compile(
-    r"^\s*(?:\.(?:const|var|label|equ)\s+)?([A-Za-z_.@][\w.@]*)\s*(?:=|\.?equ\b|:=)\s*(.+?)\s*$",
+    r"^\s*+(?:\.(?:const|var|label|equ)\s++)?([A-Za-z_.@][\w.@]*)\s*+(?:=|\.?equ\b|:=)\s*+(.*\S)\s*$",
     re.IGNORECASE,
 )
 LABEL = re.compile(r"^([A-Za-z_.@!][\w.@]*|[+-]+)(:?)")
-ORIGIN = re.compile(r"^\s*\*\s*=\s*(.+?)\s*$")
+ORIGIN = re.compile(r"^\s*+\*\s*+=\s*+(.*\S)\s*$")
 
 
 @dataclass
@@ -103,7 +104,7 @@ def parse_line(number: int, text: str) -> Line:
                 line.tokens.append((0, m.end(1), "label"))
                 col = m.end()
     rest = code[col:]
-    m = re.match(r"\s*([A-Za-z_.!][\w.]*)", rest)
+    m = re.match(r"(?<!\s)\s*+([A-Za-z_.!][\w.]*)", rest)
     if not m:
         return _sorted(line)
     word, start = m.group(1), col + m.start(1)
@@ -134,7 +135,7 @@ def parse_line(number: int, text: str) -> Line:
 
 
 KICK_MACROS = {"BasicUpstart", "BasicUpstart2"}
-PROC_NAME = re.compile(r"\s+([A-Za-z_][\w]*)")
+PROC_NAME = re.compile(r"(?<!\s)\s++([A-Za-z_]\w*)")
 
 
 def _is_directive(word: str) -> bool:

@@ -269,7 +269,7 @@ def _members(body: str, offset: int) -> list[tuple[int, str]]:
 
 
 def _count(declarator: str) -> tuple[str, int] | None:
-    m = re.fullmatch(r"\s*(\w+)\s*((?:\[\s*\w+\s*\])*)\s*", declarator)
+    m = re.fullmatch(r"(\w+)\s*+((?:\[\s*+\w+\s*+\]\s*+)*)", declarator.strip())
     if m is None:
         return None
     count = 1
@@ -317,11 +317,13 @@ def _layout(
             msize = isize * count
         else:
             decls = [d.strip() for d in stripped.split(",")]
-            first = re.fullmatch(r"(.*?)(\w+)\s*((?:\[[^\]]*\]\s*)*)", decls[0], re.S)
+            # the last name and its [dimensions] (a word start: no rescan from inside a word)
+            first = _LAST_DECLARATOR.search(decls[0])
             if first is None:
                 return None
-            type_words = re.findall(r"\w+", first.group(1))
-            if "*" in first.group(1):
+            type_text = decls[0][: first.start()]
+            type_words = re.findall(r"\w+", type_text)
+            if "*" in type_text:
                 unit = 2
             elif type_words[:1] == ["struct"] and len(type_words) > 1:
                 if type_words[1] not in sizes:
@@ -331,7 +333,7 @@ def _layout(
                 unit = next((n for w, n in _TYPE_SIZES if w in type_words), 0)
                 if not unit:
                     return None
-            names = [first.group(2) + first.group(3), *[d.replace("*", " ") for d in decls[1:]]]
+            names = [first.group(1) + first.group(2), *[d.replace("*", " ") for d in decls[1:]]]
             msize = 0
             for d in names:
                 nc = _count(d)
@@ -353,6 +355,7 @@ def _layout(
     return (size if union else at), fields
 
 
+_LAST_DECLARATOR = re.compile(r"(?<!\w)(\w+)\s*+((?:\[[^\[\]]*\]\s*+)*)\Z")
 _STRUCT = re.compile(r"\bstruct\s+(\w+)\s*\{")
 
 
