@@ -181,7 +181,8 @@ def test_build_and_debug_c(frame: Any, tmp_path: Path) -> None:
     """A C file (cc65): the C64 keys apply, a hover from the cc65 headers, a breakpoint on a
     C line stops there, F10 steps one C line, the global variable shows in the pane."""
     path = tmp_path / "main.c"
-    path.write_text(C_MAIN)
+    # "\n" line ends on Windows too: the hover's position below is an offset into C_MAIN
+    path.write_text(C_MAIN, encoding="utf-8", newline="\n")
     frame.open_file(path)
     assert pump(lambda: frame.find_view(path.resolve()) is not None, timeout=TIMEOUT)
     view = frame.find_view(path.resolve())
