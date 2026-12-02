@@ -29,6 +29,12 @@ SRC = (
 )
 
 
+def focused(frame: Any) -> dict[str, Any]:
+    """The window's context keys with the editor focused: the key map's ``editor_focus``
+    follows the OS focus, which a test window may not get while another app is in front."""
+    return {**frame.context_keys(), "editor_focus": True}
+
+
 @pytest.fixture
 def c64_home(tmp_path: Path) -> Path:
     home = tmp_path / "home"
@@ -71,9 +77,9 @@ def test_cycles_of_the_selection(frame: Any, tmp_path: Path) -> None:
     from untitled3000.core.keymap import KeyResolver
 
     keys = KeyResolver(frame.app.keymap)
-    run = keys.feed("ctrl+f5", frame.context_keys())
+    run = keys.feed("ctrl+f5", focused(frame))
     assert run.binding is not None and run.binding.command == "c64_asm.run"
-    build = keys.feed("ctrl+shift+b", frame.context_keys())
+    build = keys.feed("ctrl+shift+b", focused(frame))
     assert build.binding is not None and build.binding.command == "c64_asm.build"
 
 
@@ -117,8 +123,8 @@ def test_debug_in_vice(frame: Any, tmp_path: Path) -> None:
     from untitled3000.core.keymap import KeyResolver
 
     keys = KeyResolver(frame.app.keymap)
-    assert keys.feed("f5", frame.context_keys()).binding.command == "c64_asm.debug"  # type: ignore[union-attr]
-    assert keys.feed("f9", frame.context_keys()).binding.command == "c64_asm.toggle_breakpoint"  # type: ignore[union-attr]
+    assert keys.feed("f5", focused(frame)).binding.command == "c64_asm.debug"  # type: ignore[union-attr]
+    assert keys.feed("f9", focused(frame)).binding.command == "c64_asm.toggle_breakpoint"  # type: ignore[union-attr]
     plugin = sys.modules["u3k_plugins.c64_asm.main"].PLUGIN
     posted: list[Any] = []
     real = plugin.debugger.pane.post
@@ -136,10 +142,83 @@ def test_debug_in_vice(frame: Any, tmp_path: Path) -> None:
         assert state is not None and state["where"] == {"file": "multi.asm", "line": 7}
         assert state["registers"]["PC"] == 0x0816 and state["code"][0]["text"] == "LDA #$01"
         assert frame.context_keys().get("c64_asm.stopped") is True
-        assert keys.feed("f10", frame.context_keys()).binding.command == "c64_asm.step_over"  # type: ignore[union-attr]
+        assert keys.feed("f10", focused(frame)).binding.command == "c64_asm.step_over"  # type: ignore[union-attr]
         posted.clear()
         assert frame.run_command("c64_asm.step_into")
         assert pump(lambda: (stopped() or {}).get("registers", {}).get("PC") == 0x0818, timeout=20)
+    finally:
+        frame.run_command("c64_asm.stop_debug")
+    assert pump(lambda: plugin.debugger.session is None, timeout=TIMEOUT)
+
+
+C_MAIN = """\
+#include <c64.h>
+
+unsigned char counter;
+
+static void bump(void)
+{
+    counter += 2;
+}
+
+int main(void)
+{
+    VIC.bordercolor = COLOR_BLUE;
+    bump();
+    bump();
+    while (1) {
+        ++counter;
+    }
+    return 0;
+}
+"""
+
+
+@pytest.mark.skipif(
+    not (shutil.which("cl65") and shutil.which("x64sc")), reason="cc65 and VICE are not installed"
+)
+def test_build_and_debug_c(frame: Any, tmp_path: Path) -> None:
+    """A C file (cc65): the C64 keys apply, a hover from the cc65 headers, a breakpoint on a
+    C line stops there, F10 steps one C line, the global variable shows in the pane."""
+    path = tmp_path / "main.c"
+    path.write_text(C_MAIN)
+    frame.open_file(path)
+    assert pump(lambda: frame.find_view(path.resolve()) is not None, timeout=TIMEOUT)
+    view = frame.find_view(path.resolve())
+    frame.focus_view(view)
+    assert pump(lambda: frame.context_keys().get("c64_asm.file") is True, timeout=TIMEOUT)
+    from untitled3000.core.keymap import KeyResolver
+
+    keys = KeyResolver(frame.app.keymap)
+    assert keys.feed("f5", focused(frame)).binding.command == "c64_asm.debug"  # type: ignore[union-attr]
+    plugin = sys.modules["u3k_plugins.c64_asm.main"].PLUGIN
+    # the cc65 headers are read in a worker; then the hover knows VIC.bordercolor
+    assert pump(lambda: plugin.c.index is not None, timeout=TIMEOUT), plugin.c.index_error
+    api_view = next(v for v in plugin.ctx.window.views() if v.path == path.resolve())
+    hover = plugin.c.hover(api_view, C_MAIN.index("bordercolor") + 2)
+    assert hover is not None and "$D020" in hover.markdown
+    posted: list[Any] = []
+    real = plugin.debugger.pane.post
+    plugin.debugger.pane.post = lambda msg: (posted.append(msg), real(msg))
+    view.GotoLine(12)  # line 13: bump();
+    assert frame.run_command("c64_asm.toggle_breakpoint")
+    assert frame.run_command("c64_asm.debug")
+
+    def stopped() -> dict[str, Any] | None:
+        return next((m for m in reversed(posted) if m.get("kind") == "state"), None)
+
+    try:
+        assert pump(lambda: stopped() is not None, timeout=60), posted[-3:]
+        state = stopped()
+        assert state is not None and state["where"] == {"file": "main.c", "line": 13}
+        assert [v["name"] for v in state["variables"]] == ["counter"]
+        assert (tmp_path / "build" / "main.prg").exists()
+        posted.clear()
+        assert frame.run_command("c64_asm.step_over")
+        assert pump(lambda: stopped() is not None, timeout=30), posted[-3:]
+        state = stopped()
+        assert state is not None and state["where"] == {"file": "main.c", "line": 14}
+        assert state["variables"][0]["value"].startswith("2 ")
     finally:
         frame.run_command("c64_asm.stop_debug")
     assert pump(lambda: plugin.debugger.session is None, timeout=TIMEOUT)
