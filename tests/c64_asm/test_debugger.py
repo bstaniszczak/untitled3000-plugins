@@ -46,7 +46,7 @@ def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any, Ma
     window._views.append(view)
     c64 = plugin.PLUGIN
     assert c64 is not None
-    monkeypatch.setattr(dbg.shutil, "which", lambda n: f"/bin/{n}")
+    monkeypatch.setattr(dbg.asm, "find_program", lambda n: f"/bin/{n}")
     return ctx, window, view, c64
 
 
@@ -201,7 +201,7 @@ def test_sprite_editor_round_trip(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 
 def test_build_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ctx, window, _, c64 = setup(tmp_path, monkeypatch)
-    monkeypatch.setattr(plugin.shutil, "which", lambda n: f"/bin/{n}")
+    monkeypatch.setattr(plugin.asm, "find_program", lambda n: f"/bin/{n}")
     ran: list[list[str]] = []
 
     class Done:

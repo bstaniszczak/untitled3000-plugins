@@ -9,7 +9,6 @@ runs, ``when`` clauses beat the editor's defaults), breakpoint marks and its Deb
 
 from __future__ import annotations
 
-import shutil
 import socket
 import subprocess
 from pathlib import Path
@@ -160,7 +159,7 @@ class Debugger:
         if self.session is not None:  # F5 pressed twice while building
             return
         vice = str(self.c64.get("vice", "x64sc"))
-        exe = shutil.which(vice)
+        exe = asm.find_program(vice)
         if exe is None:
             if window is not None:
                 window.show_error(f"C64: VICE not found (setting c64_asm.vice): {vice}")

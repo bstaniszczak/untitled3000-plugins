@@ -52,13 +52,12 @@ def test_plans(tmp_path: Path) -> None:
         asm.plan("kickass", src, asm.Settings(), WHICH)
         == "KickAssembler needs its jar (setting c64_asm.kickass_jar)"
     )
-    b = asm.plan("kickass", src, asm.Settings(kickass_jar="/k/KickAss.jar"), WHICH)
-    assert isinstance(b, asm.Build) and b.argv[:4] == [
-        "/bin/java",
-        "-jar",
-        "/k/KickAss.jar",
-        str(src),
-    ]
+    jar = str(tmp_path / "KickAss.jar")
+    b = asm.plan("kickass", src, asm.Settings(kickass_jar=jar), WHICH)
+    assert isinstance(b, asm.Build) and b.argv[:4] == ["/bin/java", "-jar", jar, str(src)]
+    # the build runs in the source's folder: a relative jar would be the repository's
+    relative = asm.plan("kickass", src, asm.Settings(kickass_jar="KickAss.jar"), WHICH)
+    assert relative == "c64_asm.kickass_jar must be a full path: KickAss.jar"
     assert asm.plan("acme", src, asm.Settings(), {}).startswith("ACME not found")  # type: ignore[union-attr]
 
 
@@ -137,3 +136,64 @@ def test_linked(tmp_path: Path) -> None:
         pytest.skip("no symbolic links here (Windows without the right)")
     paths = [tmp_path / "game.prg", tmp_path / "real.prg", tmp_path / "none.vs", None]
     assert asm.linked(paths) == [tmp_path / "game.prg"]
+
+
+def exe(folder: Path, name: str) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    f = folder / name
+    f.write_text("")
+    f.chmod(0o755)
+    return f
+
+
+def test_find_program_searches_absolute_path_folders_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    bin_dir = tmp_path / "bin"
+    tool = exe(bin_dir, "acme")
+    exe(tmp_path / "repo", "acme")  # the source's folder: never picked
+    monkeypatch.chdir(tmp_path / "repo")
+    path = os.pathsep.join(["", ".", "repo", str(bin_dir)])
+    assert asm.find_program("acme", path, windows=False) == str(tool)
+    assert asm.find_program("acme", os.pathsep.join(["", ".", "repo"]), windows=False) is None
+    assert asm.find_program("missing", str(bin_dir), windows=False) is None
+    assert asm.find_program("", str(bin_dir), windows=False) is None
+    # a name with a folder must be absolute
+    assert asm.find_program(str(tool), "", windows=False) == str(tool)
+    assert asm.find_program("./acme", str(bin_dir), windows=False) is None
+    assert asm.find_program("repo/acme", str(bin_dir), windows=False) is None
+
+
+def test_find_program_needs_the_executable_bit(tmp_path: Path) -> None:
+    import os
+
+    if os.name == "nt":
+        pytest.skip("no executable bit on Windows")
+    f = tmp_path / "acme"
+    f.write_text("")
+    f.chmod(0o644)
+    assert asm.find_program("acme", str(tmp_path), windows=False) is None
+
+
+def test_find_program_on_windows(tmp_path: Path) -> None:
+    """Windows: .exe / .com only (a .bat goes through cmd.exe), names with a folder must be
+    absolute (with a drive or UNC), PATH entries quoted or not."""
+    import os
+
+    bin_dir = tmp_path / "VICE" / "bin"
+    x64 = exe(bin_dir, "x64sc.exe")
+    exe(bin_dir, "c1541.bat")
+    exe(bin_dir, "java.com")
+    path = os.pathsep.join(["", ".", "relative", f'"{bin_dir}"'])
+    assert asm.find_program("x64sc", path, windows=True) == str(x64)
+    assert asm.find_program("x64sc.exe", path, windows=True) == str(x64)
+    assert asm.find_program("java", path, windows=True) == str(bin_dir / "java.com")
+    assert asm.find_program("c1541", path, windows=True) is None  # .bat: not run
+    assert asm.find_program("c1541.bat", path, windows=True) is None
+    assert asm.find_program("bin\\x64sc", path, windows=True) is None  # relative
+    assert asm.find_program(".\\x64sc.exe", path, windows=True) is None
+    assert asm.find_program("C:x64sc.exe", path, windows=True) is None  # drive-relative
+    if os.name == "nt":  # a real absolute Windows path
+        assert asm.find_program(str(bin_dir / "x64sc"), "", windows=True) == str(x64)

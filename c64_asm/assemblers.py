@@ -68,6 +68,45 @@ def detect(text: str, settings: Settings, which: Mapping[str, str | None]) -> Ki
     return None
 
 
+WINDOWS_EXTS = (".exe", ".com")  # not .bat / .cmd: cmd.exe would read the arguments
+
+
+def find_program(name: str, path: str | None = None, *, windows: bool | None = None) -> str | None:
+    """``name`` as an absolute path to an executable, or None.
+
+    A name with a folder must be absolute: a relative one would depend on the editor's
+    current folder. A bare name is looked up in the absolute folders of PATH only, never in
+    the current folder (which ``shutil.which`` and CreateProcess search first on Windows),
+    nor through an empty or ``.`` PATH entry; builds run in the source's folder. On Windows
+    only ``.exe`` / ``.com`` files are run: a ``.bat`` / ``.cmd`` goes through ``cmd.exe``,
+    which interprets ``&``, ``|`` ... in the arguments (file names among them)."""
+    windows = os.name == "nt" if windows is None else windows
+    if not name or "\0" in name:
+        return None
+
+    def candidates(base: str) -> list[str]:
+        if not windows or base.lower().endswith(WINDOWS_EXTS):
+            return [base]
+        return [base + ext for ext in WINDOWS_EXTS]
+
+    def runnable(f: str) -> bool:
+        return os.path.isfile(f) and (windows or os.access(f, os.X_OK))
+
+    if re.search(r"[\\/]", name) if windows else "/" in name:
+        if not os.path.isabs(name):
+            return None
+        return next((f for f in candidates(name) if runnable(f)), None)
+    folders = os.environ.get("PATH", os.defpath) if path is None else path
+    for folder in folders.split(os.pathsep):
+        folder = folder.strip().strip('"') if windows else folder
+        if not folder or not os.path.isabs(folder):
+            continue
+        for f in candidates(os.path.join(folder, name)):
+            if runnable(f):
+                return f
+    return None
+
+
 def inside(path: Path, folder: Path) -> bool:
     """Whether ``path``, with its symbolic links and ``..`` resolved, is ``folder`` or under it."""
     real = os.path.normcase(os.path.realpath(path))
@@ -128,6 +167,8 @@ def plan(
         java = which.get(settings.java)
         if not settings.kickass_jar:
             return "KickAssembler needs its jar (setting c64_asm.kickass_jar)"
+        if not os.path.isabs(settings.kickass_jar):  # the build runs in the source's folder
+            return f"c64_asm.kickass_jar must be a full path: {settings.kickass_jar}"
         if not java:
             return f"java not found (setting c64_asm.java): {settings.java}"
         # -o is taken relative to -odir; the .vs symbols go to -odir too

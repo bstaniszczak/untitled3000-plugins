@@ -286,7 +286,7 @@ class Done:
 
 def test_build_and_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ctx, window, view = start(tmp_path, acme="acme", vice="x64sc")
-    monkeypatch.setattr(plugin.shutil, "which", lambda n: f"/bin/{n}" if n else None)
+    monkeypatch.setattr(plugin.asm, "find_program", lambda n: f"/bin/{n}" if n else None)
     ran: list[list[str]] = []
 
     def run(argv: list[str], **kw: Any) -> Done:
@@ -321,7 +321,7 @@ def test_build_and_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_build_errors_become_diagnostics(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ctx, window, view = start(tmp_path)
-    monkeypatch.setattr(plugin.shutil, "which", lambda n: f"/bin/{n}" if n else None)
+    monkeypatch.setattr(plugin.asm, "find_program", lambda n: f"/bin/{n}" if n else None)
     out = "Error - File game.asm, line 3 (Zone <untitled>): Value not defined (BORDR).\n"
     monkeypatch.setattr(plugin.subprocess, "run", lambda argv, **kw: Done(1, out))
     view.set_text('!to "game.prg", cbm\n' + SRC)  # type: ignore[attr-defined]
@@ -334,7 +334,7 @@ def test_build_errors_become_diagnostics(tmp_path: Path, monkeypatch: pytest.Mon
 
 def test_no_assembler(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ctx, window, view = start(tmp_path)
-    monkeypatch.setattr(plugin.shutil, "which", lambda n: None)
+    monkeypatch.setattr(plugin.asm, "find_program", lambda n: None)
     ctx._commands.registered["c64_asm.build"].fn(api.CommandContext(window, view, "palette"))
     ctx.drain()
     assert window.errors[-1].startswith("C64: no assembler found")
@@ -357,7 +357,7 @@ def test_a_changed_file_is_saved_before_the_build(
     ctx._commands.execute = lambda cid, args=None: executed.append(cid) or True  # type: ignore[method-assign]
     monkeypatch.setattr(View, "is_dirty", property(lambda self: True))
     monkeypatch.setattr(plugin, "wait_for_save", lambda path, text: None)
-    monkeypatch.setattr(plugin.shutil, "which", lambda n: None)
+    monkeypatch.setattr(plugin.asm, "find_program", lambda n: None)
     ctx._commands.registered["c64_asm.build"].fn(api.CommandContext(window, view, "palette"))
     assert executed == ["file.save"]
 
@@ -382,7 +382,7 @@ def test_programs_come_from_the_user_settings(
         "output_dir": "out",
     }
     ctx, window, view = start(tmp_path, project=project, vice="myvice")
-    monkeypatch.setattr(plugin.shutil, "which", lambda n: f"/bin/{n}" if n else None)
+    monkeypatch.setattr(plugin.asm, "find_program", lambda n: f"/bin/{n}" if n else None)
     ran: list[list[str]] = []
     started: list[list[str]] = []
 
@@ -458,7 +458,7 @@ def test_a_big_file_is_not_parsed_while_typing(
 
 
 def fake_acme(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
-    monkeypatch.setattr(plugin.shutil, "which", lambda n: f"/bin/{n}" if n else None)
+    monkeypatch.setattr(plugin.asm, "find_program", lambda n: f"/bin/{n}" if n else None)
     ran: list[list[str]] = []
 
     def run(argv: list[str], **kw: Any) -> Done:
@@ -573,7 +573,8 @@ def test_kickassembler_needs_a_trusted_folder(
 ) -> None:
     """KickAssembler runs the Java plugins a source names: with ctx.is_trusted (editor 0.6.0)
     an untrusted folder is not built; older editors build as before."""
-    ctx, window, view = start(tmp_path, text=KICK, kickass_jar="/opt/KickAss.jar")
+    jar = str(tmp_path / "KickAss.jar")
+    ctx, window, view = start(tmp_path, text=KICK, kickass_jar=jar)
     asked: list[Any] = []
     if trusted is not None:
         ctx.is_trusted = lambda path=None: asked.append(path) or trusted  # type: ignore[attr-defined]
@@ -581,7 +582,7 @@ def test_kickassembler_needs_a_trusted_folder(
     build(ctx, window, view)
     assert bool(ran) is runs
     if runs:
-        assert ran[0][:3] == ["/bin/java", "-jar", "/opt/KickAss.jar"]
+        assert ran[0][:3] == ["/bin/java", "-jar", jar]
     else:
         assert "Project: Trust This Folder" in window.errors[-1]
     if trusted is not None:

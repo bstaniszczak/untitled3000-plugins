@@ -23,7 +23,10 @@ Install an assembler and VICE:
   `64tass` and `vice` packages; Windows: the projects' downloads (VICE's GTK3 build), then
   add their folders to PATH or name the programs in the settings.
 
-Put them on PATH or name them in the settings below. Files ending in `.asm`, `.a`, `.a65`,
+Put them on PATH or name them in the settings below. A bare name is looked up only in the
+absolute folders of PATH (never the current or the source's folder); a name with a folder
+must be a full path. On Windows only `.exe` / `.com` programs run (not `.bat` / `.cmd`, which
+go through `cmd.exe`). `c64_asm.kickass_jar` must be a full path too. Files ending in `.asm`, `.a`, `.a65`,
 `.s65`, `.tas`, `.inc`, `.6502` or `.65s` get the features. Debugging needs ACME or 64tass
 (KickAssembler programs build and run, but do not debug).
 

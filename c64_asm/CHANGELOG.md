@@ -58,6 +58,10 @@ The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
 - The debugger reads and parses the assembler's listing in a worker thread (at most
   32 MB); at most 1 M characters of the assembler's messages are parsed; the sprite pane's
   bytes are checked before they go into the file.
+- Programs (the assemblers, Java, VICE, c1541) are looked up in PATH's absolute folders
+  only, never in the current or the source's folder (as `shutil.which` does on Windows);
+  a name with a folder must be absolute; on Windows only `.exe` / `.com` run, not a
+  `.bat` / `.cmd` through `cmd.exe`. `c64_asm.kickass_jar` must be a full path.
 - README: a step-by-step "Using it" section (open a file, build, run in VICE, a breakpoint
   and the debugger, the sprite editor, a `.d64`) with the screenshots.
 - The debugger's binary monitor runs on a free local port picked at each start

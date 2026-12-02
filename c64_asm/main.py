@@ -19,7 +19,6 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import re
-import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -429,7 +428,7 @@ class C64:
                     rejected.append((project_dir, folder))
             own = dataclasses.replace(settings, output_dir=str(folder))
             names = {settings.acme, settings.tass, settings.java}
-            which = {n: shutil.which(n) for n in names if n}
+            which = {n: asm.find_program(n) for n in names if n}
             kind = asm.detect(text, settings, which)
             if kind is None:
                 return (
@@ -517,7 +516,7 @@ class C64:
     def run(self, build: asm.Build) -> None:
         window = self.ctx.window
         vice = str(self.get("vice", "x64sc"))
-        exe = shutil.which(vice)
+        exe = asm.find_program(vice)
         if exe is None:
             if window is not None:
                 window.show_error(f"C64: VICE not found (setting c64_asm.vice): {vice}")
@@ -668,7 +667,7 @@ class C64:
     def make_disk(self, build: asm.Build) -> None:
         window = self.ctx.window
         tool = str(self.get("c1541", "c1541"))
-        exe = shutil.which(tool)
+        exe = asm.find_program(tool)
         if exe is None:
             if window is not None:
                 window.show_error(
