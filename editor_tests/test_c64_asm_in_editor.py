@@ -222,3 +222,126 @@ def test_build_and_debug_c(frame: Any, tmp_path: Path) -> None:
     finally:
         frame.run_command("c64_asm.stop_debug")
     assert pump(lambda: plugin.debugger.session is None, timeout=TIMEOUT)
+
+
+@pytest.mark.skipif(shutil.which("cl65") is None, reason="cc65 is not installed")
+def test_the_6502_code_pane(frame: Any, tmp_path: Path) -> None:
+    """C64: Show 6502 Code (Ctrl+K, 6 in a C64 C file): the pane opens next to the file, cc65
+    compiles the buffer, the rows know their C lines and cycles, an edit compiles again and
+    the pane's optimisation choice applies."""
+    path = tmp_path / "main.c"
+    path.write_text(C_MAIN)
+    frame.open_file(path)
+    assert pump(lambda: frame.find_view(path.resolve()) is not None, timeout=TIMEOUT)
+    view = frame.find_view(path.resolve())
+    frame.focus_view(view)
+    assert pump(lambda: frame.context_keys().get("c64_asm.c_file") is True, timeout=TIMEOUT)
+    from untitled3000.core.keymap import KeyResolver
+
+    keys = KeyResolver(frame.app.keymap)
+    assert keys.feed("ctrl+k", focused(frame)).binding is None  # a chord
+    chord = keys.feed("6", focused(frame))
+    assert chord.binding is not None and chord.binding.command == "c64_asm.show_c_code"
+    plugin = sys.modules["u3k_plugins.c64_asm.main"].PLUGIN
+    assert frame.run_command("c64_asm.show_c_code")
+    assert pump(lambda: len(plugin.code_view.sessions) == 1, timeout=TIMEOUT)
+    (session,) = plugin.code_view.sessions.values()
+
+    def result() -> dict[str, Any] | None:
+        return session.last
+
+    assert pump(lambda: result() is not None and result()["rows"], timeout=60), result()
+    last = result()
+    assert last is not None and last["error"] is None and last["opt"] == "-O"
+    border = [r for r in last["rows"] if r[0] == "ins" and "$D020" in r[1].upper()]
+    assert border and all(r[2] == 12 for r in border)  # VIC.bordercolor = COLOR_BLUE;
+    funcs = [r[1] for r in last["rows"] if r[0] == "func"]
+    assert funcs == ["bump", "main"] and "12" in last["lines"]
+    src12 = next(r for r in last["rows"] if r[0] == "src" and r[2] == 12)
+    assert src12[1] == "VIC.bordercolor = COLOR_BLUE;" and "cycles" in src12[3]
+    session.last = None
+    view.SetText(C_MAIN.replace("    bump();\n    bump();\n", "    bump();\n    counter = 7;\n"))
+    assert pump(lambda: result() is not None, timeout=60)
+    last = result()
+    assert last is not None and any(r[0] == "src" and r[2] == 14 for r in last["rows"])
+    session.last = None
+    session.on_message({"kind": "options", "opt": "none"})
+    assert pump(lambda: result() is not None, timeout=60)
+    last = result()
+    assert last is not None and last["opt"] == "none" and last["label"] == "cc65 · main.c"
+
+
+CA65_SRC = """\
+; a pure ca65 program
+.segment "CODE"
+.proc main
+        ldx #0
+@loop:  stx $d020
+        inx
+        cpx #3
+        bne @loop
+:       inc count
+        jmp :-
+.endproc
+
+.segment "BSS"
+count:  .res 1
+"""
+
+
+def test_a_ca65_file(frame: Any, tmp_path: Path) -> None:
+    """A ca65 .s file: the C64 keys apply, the selection's cycles, F12 on a cheap local label;
+    with cc65 it builds into a .prg with the BASIC header, with VICE too it stops at a
+    breakpoint in the .s file."""
+    path = tmp_path / "game.s"
+    path.write_text(CA65_SRC)
+    frame.open_file(path)
+    assert pump(lambda: frame.find_view(path.resolve()) is not None, timeout=TIMEOUT)
+    view = frame.find_view(path.resolve())
+    frame.focus_view(view)
+    assert pump(lambda: frame.context_keys().get("c64_asm.file") is True, timeout=TIMEOUT)
+    view.SetSelection(view.PositionFromLine(3), view.GetLineEndPosition(7))
+
+    def field() -> str:
+        return frame.ext.status.text("plugin:c64_asm.cycles")
+
+    # ldx #0 2, stx $d020 4, inx 2, cpx #3 2, bne 2-4
+    assert pump(lambda: field() == "Σ 12-14 cycles · 10 bytes", timeout=TIMEOUT), field()
+    from untitled3000.core.keymap import KeyResolver
+
+    keys = KeyResolver(frame.app.keymap)
+    assert keys.feed("f9", focused(frame)).binding.command == "c64_asm.toggle_breakpoint"  # type: ignore[union-attr]
+    plugin = sys.modules["u3k_plugins.c64_asm.main"].PLUGIN
+    api_view = next(v for v in plugin.ctx.window.views() if v.path == path.resolve())
+    [loc] = plugin.definition(api_view, CA65_SRC.index("bne @loop") + 5)
+    assert loc.line == 4
+    if not shutil.which("cl65"):
+        return
+    assert frame.run_command("c64_asm.build")
+    prg = tmp_path / "build" / "game.prg"
+    assert pump(prg.exists, timeout=TIMEOUT)
+    assert prg.read_bytes()[:2] == b"\x01\x08" and b"\x9e2061" in prg.read_bytes()[:16]
+    if not shutil.which("x64sc"):
+        return
+    posted: list[Any] = []
+    real = plugin.debugger.pane.post
+    plugin.debugger.pane.post = lambda msg: (posted.append(msg), real(msg))
+    view.GotoLine(8)  # line 9: ":       inc count"
+    assert frame.run_command("c64_asm.toggle_breakpoint")
+    assert frame.run_command("c64_asm.debug")
+
+    def stopped() -> dict[str, Any] | None:
+        return next((m for m in reversed(posted) if m.get("kind") == "state"), None)
+
+    try:
+        assert pump(lambda: stopped() is not None, timeout=60), posted[-3:]
+        state = stopped()
+        assert state is not None and state["where"] == {"file": "game.s", "line": 9}
+        posted.clear()
+        assert frame.run_command("c64_asm.step_over")  # by instructions in a .s file
+        assert pump(lambda: stopped() is not None, timeout=30), posted[-3:]
+        state = stopped()
+        assert state is not None and state["where"] == {"file": "game.s", "line": 10}
+    finally:
+        frame.run_command("c64_asm.stop_debug")
+    assert pump(lambda: plugin.debugger.session is None, timeout=TIMEOUT)

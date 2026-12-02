@@ -1,0 +1,237 @@
+"""**C64: Show 6502 Code** — the 6502 assembly cc65 makes of a C file, next to it.
+
+A preview provider (like Assembly View and the Markdown preview) for the C64 C files
+(``CSupport.is_c64``): the buffer's text — unsaved edits too — is compiled by cc65 in a
+worker thread a moment after typing pauses (``debounce_ms``), one compile per tab (a newer
+one kills the older, a late answer is dropped), see :mod:`cgen`. Each row knows its C line:
+the caret's line lights up its instructions, hovering a row lights up its line, a click
+moves the caret there. Every instruction shows its cycles and bytes; each C line and C
+function its sums. The pane's optimisation choice (none, -O, -Oi, -Or, -Os) is kept per
+tab and overrides ``c64_asm.cc65_optimize`` for the pane only.
+
+cc65 and its arguments come from the same user-layer settings as the C build
+(``c64_asm.cl65``, ``c64_asm.cc65_args``); include folders: the file's own folder and cc65's
+``include`` folder. Nothing is written outside a temporary folder.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from untitled3000 import api
+
+from . import cc65, cgen
+
+if TYPE_CHECKING:
+    from .main import C64
+
+PROVIDER = "code"
+HIGHLIGHT = "c64_asm.code_line"
+DEBOUNCE_MS = 600
+MAX_SOURCE_TEXT = 160  # characters of a C line shown above its code
+
+
+class CodeView:
+    def __init__(self, c64: C64) -> None:
+        self.c64 = c64
+        self.ctx = c64.ctx
+        self.sessions: dict[int, CodeSession] = {}
+        self.provider: api.PreviewProvider | None = None
+
+    def register(self) -> None:
+        self.provider = self.ctx.preview_provider(
+            PROVIDER, title="6502", entry="web/cview.html", globs=["*.c"], placement="side",
+            mode="toggle", factory=self.factory, debounce_ms=DEBOUNCE_MS, applies=self.applies,
+        )  # fmt: skip
+
+    def applies(self, view: api.View) -> bool:
+        return self.c64.c.is_c64(view)
+
+    def factory(self, view: api.View, surface: api.WebSurface) -> CodeSession:
+        old = self.sessions.pop(view.id, None)
+        if old is not None:
+            old.stop()
+        session = CodeSession(self, view, surface)
+        self.sessions[view.id] = session
+        return session
+
+    def cmd_show(self, c: api.CommandContext) -> None:
+        """Show the 6502 code cc65 makes of the current C file next to it."""
+        view = c.view
+        window = c.window or self.ctx.window
+        is_c_file = view is not None and view.path is not None and view.path.suffix.lower() == ".c"
+        if view is None or not is_c_file or not self.c64.c.is_c64(view):
+            if window is not None:
+                window.status_message(
+                    "C64: open a C64 C file (.c; see the c64_asm.c_files setting)", 6.0
+                )
+            return
+        shown = self.provider is not None and self.provider.show(view, layout="split")
+        if not shown and window is not None:
+            window.status_message("C64: the 6502 code cannot be shown in this tab", 6.0)
+
+    def settings(self, opt: str | None) -> tuple[str, str, list[str]]:
+        """cl65 (the suite), the optimisation (the pane's choice, else the setting) and
+        cc65's extra arguments — programs and arguments from the user settings only."""
+        cs = self.c64.c.settings()
+        return cs.cl65, opt or cs.optimize, cs.cc65_args
+
+
+class CodeSession(api.PreviewSession):
+    def __init__(self, owner: CodeView, view: api.View, surface: api.WebSurface) -> None:
+        self.owner = owner
+        self.ctx = owner.ctx
+        self.view = view
+        self.surface = surface
+        self.seq = 0
+        state = surface.state
+        self.state: dict[str, Any] = dict(state) if isinstance(state, dict) else {}
+        if self.state.get("opt") is not None and cgen.optimize_args(str(self.state["opt"])) is None:
+            self.state.pop("opt")
+        self.job: cgen.Job | None = None
+        self.last: dict[str, Any] | None = None  # the last result posted (tests, diagnosis)
+        surface.on_message(self.on_message)
+
+    def stop(self) -> None:
+        """Stop the running compile (its process is killed); its answer is dropped."""
+        self.seq += 1
+        if self.job is not None:
+            self.job.cancel()
+            self.job = None
+
+    # -- compiling ----------------------------------------------------------------------------
+    def compile(self) -> None:
+        view = self.view
+        if not view.is_alive or view.path is None:
+            return
+        self.stop()
+        seq = self.seq
+        job = self.job = cgen.Job()
+        text = view.text()
+        path = view.path
+        cl65, opt, extra = self.owner.settings(self.state.get("opt"))
+
+        def work() -> tuple[str, cgen.Result]:
+            suite = cc65.find_suite(cl65)
+            if isinstance(suite, str):
+                return "", cgen.Result(error=suite)
+            include = [path.parent]
+            if suite.home is not None:
+                include.append(suite.home / "include")
+            result = cgen.compile_text(suite.cc65, text, path.name, opt=opt, include_dirs=include,
+                                       extra=extra, cwd=path.parent, job=job)  # fmt: skip
+            return f"cc65 {'' if opt.lower() == 'none' else opt} · {path.name}", result
+
+        def done(answer: tuple[str, cgen.Result]) -> None:
+            if seq != self.seq:
+                return  # a newer compile started (or the pane closed): stale
+            self.job = None
+            if view.is_alive and not answer[1].cancelled:
+                self.show(answer[0], opt, answer[1])
+
+        def failed(exc: BaseException) -> None:
+            if seq == self.seq:
+                self.job = None
+                self.surface.post({"kind": "result", "error": f"{exc}", "rows": [], "opt": opt})
+
+        self.surface.post({"kind": "busy"})
+        self.ctx.run_async(work, on_done=done, on_error=failed)
+
+    def show(self, label: str, opt: str, result: cgen.Result) -> None:
+        listing = result.listing
+        rows: list[list[Any]] = []
+        lines: dict[str, str] = {}
+        if listing is not None:
+            line_count = self.view.line_count()
+            for row in listing.rows:
+                rows.append(self.encode(row, listing, line_count))
+            lines = {str(n): s.text() for n, s in listing.lines.items()}
+        choices: list[str] = list(cgen.OPT_CHOICES)
+        if opt not in choices:
+            choices.append(opt)
+        self.last = {
+            "kind": "result", "label": label.replace("  ", " "), "error": result.error,
+            "warnings": result.messages, "seconds": round(result.seconds, 2), "rows": rows,
+            "lines": lines, "opt": opt, "choices": choices, "cursor": self.caret_line(),
+            "truncated": bool(listing and listing.truncated),
+        }  # fmt: skip
+        self.surface.post(self.last)
+
+    def encode(self, row: cgen.Row, listing: cgen.Listing, line_count: int) -> list[Any]:
+        """``[kind, text, line, cycles, tooltip, runtime]`` for the page."""
+        if row.kind == "func":
+            func = next((f for f in listing.functions if f.name == row.text), None)
+            total = func.total.text() if func is not None else ""
+            return ["func", row.text, None, f"Σ {total}" if total else "", "", ""]
+        if row.kind == "src":
+            assert row.line is not None
+            source = ""
+            if 1 <= row.line <= line_count:
+                source = self.view.substr(self.view.line_region(row.line - 1)).strip()
+            if len(source) > MAX_SOURCE_TEXT:
+                source = source[:MAX_SOURCE_TEXT] + "…"
+            cost = listing.lines.get(row.line)
+            return ["src", source, row.line, cost.text() if cost else "", "", ""]
+        if row.kind == "ins":
+            cost = cgen.cycles_text(row.cost) if row.cost is not None else ""
+            return ["ins", row.text, row.line, cost, cgen.tooltip(row), row.runtime or ""]
+        return [row.kind, row.text, row.line, "", "", ""]
+
+    def caret_line(self) -> int | None:
+        if not self.view.is_alive:
+            return None
+        sel = self.view.selections()
+        return self.view.line_of(sel[0].b) + 1 if sel else None
+
+    # -- PreviewSession -------------------------------------------------------------------------
+    def text_changed(self, view: api.View) -> None:
+        self.compile()
+
+    def saved(self, view: api.View) -> None:
+        self.compile()
+
+    def caret_moved(self, view: api.View, pos: int) -> None:
+        self.surface.post({"kind": "cursor", "line": view.line_of(pos) + 1})
+
+    def shown(self) -> None:
+        self.compile()
+
+    def hidden(self) -> None:
+        if self.view.is_alive:
+            self.view.clear_decorations(HIGHLIGHT)
+
+    def dispose(self) -> None:
+        self.stop()
+        self.hidden()
+        if self.owner.sessions.get(self.view.id) is self:
+            del self.owner.sessions[self.view.id]
+
+    # -- the page -------------------------------------------------------------------------------
+    def on_message(self, msg: Any) -> None:
+        if not isinstance(msg, dict):
+            return
+        kind = msg.get("kind")
+        view = self.view
+        if kind == "ready":
+            self.compile()
+        elif kind == "options":
+            opt = msg.get("opt")
+            if isinstance(opt, str) and cgen.optimize_args(opt) is not None:
+                self.state["opt"] = opt
+                self.surface.set_state(dict(self.state))
+                self.compile()
+        elif kind == "hover" and view.is_alive:
+            line = msg.get("line")
+            if isinstance(line, int) and 1 <= line <= view.line_count():
+                view.highlight(HIGHLIGHT, [view.line_region(line - 1)], style="fill")
+            else:
+                view.clear_decorations(HIGHLIGHT)
+        elif kind == "goto" and view.is_alive:
+            line = msg.get("line")
+            if isinstance(line, int) and 1 <= line <= view.line_count():
+                region = view.line_region(line - 1)
+                text = view.substr(region)
+                at = region.a + len(text) - len(text.lstrip())
+                view.activate()
+                view.set_selections([api.Region(at, at)])
+                view.scroll_to_line(line - 1, at="center")

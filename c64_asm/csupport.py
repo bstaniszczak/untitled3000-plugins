@@ -120,6 +120,8 @@ class CSupport:
         ):
             self.check_folder(view.path.parent)
         on = self.is_c64(view)
+        # C64: Show 6502 Code (Ctrl+K 6) in .c files
+        self.ctx.set_context("c64_asm.c_file", on and view.path.suffix.lower() == ".c", view=view)
         self.ctx.set_context("c64_asm.file", on, view=view)
         if on:
             self.c64.debugger.show_breakpoints(view)
@@ -596,6 +598,29 @@ def run_build(
     build = cc65.plan(source, sources, suite, settings, folder)
     if isinstance(build, str):
         return build, 0, "", []
+    return run_steps(source, build)
+
+
+def run_asm_build(
+    source: Path, settings: cc65.CSettings, folder: Path
+) -> tuple[asm.Build | str, int, str, list[asm.Message]]:
+    """Build a ca65 source into ``folder`` (worker thread): with the folder's C program
+    when it has ``.c`` files (a mixed project), else as a pure assembly program."""
+    if cc65.has_c_files(source.parent):
+        return run_build(source, settings, folder)
+    suite = cc65.find_suite(settings.cl65)
+    if isinstance(suite, str):
+        return suite, 0, "", []
+    sources = cc65.asm_sources_for(source)
+    if isinstance(sources, str):
+        return sources, 0, "", []
+    return run_steps(source, cc65.asm_plan(source, sources, suite, settings, folder))
+
+
+def run_steps(
+    source: Path, build: asm.Build
+) -> tuple[asm.Build | str, int, str, list[asm.Message]]:
+    """Run a cc65 / ca65 build's steps one after the other (worker thread)."""
     obj = build.prg.parent / "obj"
     outputs = [build.prg, build.labels, build.debug_info, *build.extra_outputs]
     outputs += [Path(step[step.index("-o") + 1]) for step in build.steps if "-o" in step]

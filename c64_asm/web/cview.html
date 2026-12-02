@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>6502 Code</title>
+    <link rel="stylesheet" href="common.css" />
+    <link rel="stylesheet" href="cview.css" />
+    <script type="module" src="cview.js"></script>
+  </head>
+  <body>
+    <div class="bar">
+      <select id="opt" title="cc65's optimisation for this pane (c64_asm.cc65_optimize is the build's)"></select>
+      <span id="here" class="mono"></span>
+      <span id="label" class="grow muted"></span>
+      <span
+        id="note"
+        class="muted"
+        title="Cycles per instruction as written: n+ is one more when an index crosses a page; a branch takes 2 (not taken), 3 (taken) or 4 (taken to another page). The sums count each instruction once (loops are not multiplied). Calls into cc65's runtime library (jsr pushax, jmp incsp2 …) count as the JSR / JMP only: hover one to see what it does."
+        >ⓘ runtime calls: JSR only</span
+      >
+      <span id="time" class="muted"></span>
+    </div>
+    <pre id="error" hidden></pre>
+    <pre id="warnings" hidden></pre>
+    <div id="rows" tabindex="0"></div>
+  </body>
+</html>

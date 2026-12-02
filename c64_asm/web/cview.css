@@ -1,0 +1,115 @@
+/* The C64: Show 6502 Code pane (on top of common.css). */
+body {
+  display: flex;
+  flex-direction: column;
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#here {
+  white-space: nowrap;
+}
+#note {
+  cursor: help;
+  white-space: nowrap;
+}
+.busy #time::after {
+  content: " ⟳";
+}
+#error,
+#warnings {
+  margin: 0;
+  padding: 6px 8px;
+  white-space: pre-wrap;
+  font-family: var(--u3k-mono-font, ui-monospace, monospace);
+  border-bottom: 1px solid var(--u3k-border, #333);
+  max-height: 40%;
+  overflow: auto;
+}
+#error {
+  color: var(--u3k-error, #f14c4c);
+}
+#warnings {
+  color: var(--u3k-warning, #cca700);
+  max-height: 20%;
+}
+#rows {
+  flex: 1;
+  overflow: auto;
+  font-family: var(--u3k-mono-font, ui-monospace, monospace);
+  white-space: pre;
+  padding: 2px 0 12px;
+}
+.row {
+  display: flex;
+  cursor: default;
+  border-left: 3px solid transparent;
+}
+.row .ln {
+  width: 3.5em;
+  text-align: right;
+  padding-right: 8px;
+  opacity: 0.45;
+  flex: none;
+}
+.row .cyc {
+  width: 3em;
+  text-align: right;
+  padding-right: 10px;
+  flex: none;
+  color: #d97706;
+}
+.row .code {
+  flex: 1;
+  min-width: 0;
+}
+.row .sum {
+  padding: 0 8px;
+  opacity: 0.8;
+  color: #d97706;
+  flex: none;
+}
+.row.func {
+  font-weight: 600;
+  margin-top: 8px;
+  border-bottom: 1px solid var(--u3k-border, #444);
+}
+.row.src {
+  font-style: italic;
+  opacity: 0.85;
+  margin-top: 2px;
+}
+.row.src .code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.row.label .code {
+  font-weight: 600;
+}
+.row.data,
+.row.seg {
+  opacity: 0.55;
+}
+.row.seg {
+  margin-top: 6px;
+}
+.rt {
+  text-decoration: underline dotted;
+}
+.row[data-line]:hover {
+  background: var(--u3k-hover, rgba(128, 128, 128, 0.15));
+  cursor: pointer;
+}
+.row.c0 { border-left-color: #4e79a7; }
+.row.c1 { border-left-color: #f28e2b; }
+.row.c2 { border-left-color: #59a14f; }
+.row.c3 { border-left-color: #b07aa1; }
+.row.c4 { border-left-color: #edc948; }
+.row.c5 { border-left-color: #76b7b2; }
+.row.cur {
+  background: var(--u3k-selection, rgba(38, 79, 120, 0.6));
+}

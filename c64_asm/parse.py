@@ -1,7 +1,12 @@
-"""Reading 6502 assembly line by line, for the three usual C64 assemblers' syntax (ACME,
-64tass, KickAssembler): labels, instructions and their addressing mode, directives,
-constants, comments — enough for colours, cycle counts, hovers and completion. Not an
-assembler: macros and expressions beyond simple arithmetic are not evaluated.
+"""Reading 6502 assembly line by line, for the usual C64 assemblers' syntax (ACME, 64tass,
+KickAssembler, ca65): labels, instructions and their addressing mode, directives,
+constants, comments — enough for colours, cycle counts, hovers, completion and go to label.
+Not an assembler: macros and expressions beyond simple arithmetic are not evaluated.
+
+ca65: cheap local labels (``@loop:``, valid between two ordinary labels), unnamed labels
+(``:`` with ``:-`` / ``:+`` / ``:--`` in operands), ``.proc name`` (a label) … ``.endproc``,
+zero page symbols (``.importzp``, ``.exportzp``, ``.globalzp``, labels in the ``ZEROPAGE``
+segment) and the ``z:`` / ``a:`` address size prefixes, ``.lobyte()`` / ``.hibyte()``.
 """
 
 from __future__ import annotations
@@ -33,6 +38,9 @@ class Line:
     constant: tuple[str, str] | None = None  # name = expression
     mode: str | None = None
     tokens: list[tuple[int, int, str]] = field(default_factory=list)  # (start, end, class)
+    unnamed: bool = False  # a ca65 unnamed label (":") starts the line
+    zero_page: bool = False  # the operand names a zero page symbol (ca65's .importzp …)
+    args: str = ""  # a directive's arguments
 
 
 def _comment_start(text: str) -> int | None:
@@ -78,7 +86,11 @@ def parse_line(number: int, text: str) -> Line:
         _operand_tokens(line, rest, code[rest:])
         return _sorted(line)
     col = 0
-    if code and not code[0].isspace():
+    if code.startswith(":") and (len(code) == 1 or code[1] in " \t"):
+        line.unnamed = True  # ca65's unnamed label
+        line.tokens.append((0, 1, "label"))
+        col = 1
+    elif code and not code[0].isspace():
         m = LABEL.match(code)
         if m:
             name, colon = m.group(1), m.group(2)
@@ -105,8 +117,14 @@ def parse_line(number: int, text: str) -> Line:
             _operand_tokens(line, o_start, stripped)
     elif word.startswith((".", "!")) or word in KICK_MACROS:
         line.directive = (start, end, word)
+        line.args = code[end:].strip()
         line.tokens.append((start, end, "directive"))
-        _operand_tokens(line, end, code[end:])
+        named = PROC_NAME.match(code, end) if word.lower() in (".proc", ".scope") else None
+        if named and line.label is None:  # ca65's .proc name: a label
+            line.label = (named.start(1), named.end(1), named.group(1))
+            line.tokens.append((named.start(1), named.end(1), "label"))
+        else:
+            _operand_tokens(line, end, code[end:])
     elif line.label is None and not code[0].isspace():
         line.label = (start, end, word)
         line.tokens.append((start, end, "label"))
@@ -114,6 +132,7 @@ def parse_line(number: int, text: str) -> Line:
 
 
 KICK_MACROS = {"BasicUpstart", "BasicUpstart2"}
+PROC_NAME = re.compile(r"\s+([A-Za-z_][\w]*)")
 
 
 def _is_directive(word: str) -> bool:
@@ -258,6 +277,81 @@ DIRECTIVE_NAMES = {
     "zp",
     "define",
     "importbinary",
+    # ca65
+    "endproc",
+    "export",
+    "exportzp",
+    "importzp",
+    "global",
+    "globalzp",
+    "res",
+    "setcpu",
+    "autoimport",
+    "macpack",
+    "feature",
+    "asciiz",
+    "lobytes",
+    "hibytes",
+    "bankbytes",
+    "zeropage",
+    "rodata",
+    "bss",
+    "code",
+    "data",
+    "scope",
+    "endscope",
+    "endstruct",
+    "enum",
+    "endenum",
+    "endunion",
+    "mac",
+    "endmac",
+    "delmacro",
+    "exitmacro",
+    "exitmac",
+    "repeat",
+    "endrep",
+    "endrepeat",
+    "elseif",
+    "ifblank",
+    "ifnblank",
+    "ifconst",
+    "ifp02",
+    "undefine",
+    "local",
+    "localchar",
+    "org",
+    "reloc",
+    "warning",
+    "fatal",
+    "out",
+    "incbin",
+    "dbyt",
+    "faraddr",
+    "tag",
+    "charmap",
+    "fopt",
+    "fileopt",
+    "debuginfo",
+    "case",
+    "smart",
+    "p02",
+    "pc02",
+    "a8",
+    "a16",
+    "i8",
+    "i16",
+    "condes",
+    "constructor",
+    "destructor",
+    "forceimport",
+    "interruptor",
+    "linecont",
+    "list",
+    "listbytes",
+    "pagelength",
+    "dbg",
+    "ascii",
 }
 
 
@@ -285,6 +379,9 @@ def value(expr: str, symbols: dict[str, int]) -> int | None:
     expr = expr.strip()
     if not expr:
         return None
+    func = BYTE_FUNC.fullmatch(expr)
+    if func and _balanced(func.group(2)):  # ca65's .lobyte(x) / .hibyte(x)
+        expr = ("<" if func.group(1).lower() == "lobyte" else ">") + "(" + func.group(2) + ")"
     if expr[0] in "<>" and len(expr) > 1:
         v = value(expr[1:], symbols)
         if v is None:
@@ -321,6 +418,9 @@ def value(expr: str, symbols: dict[str, int]) -> int | None:
     return symbols.get(expr)
 
 
+BYTE_FUNC = re.compile(r"\.(lobyte|hibyte)\s*\((.*)\)", re.I)
+
+
 def _balanced(s: str) -> bool:
     depth = 0
     for ch in s:
@@ -330,9 +430,13 @@ def _balanced(s: str) -> bool:
     return depth == 0
 
 
-def addressing_mode(mnemonic: str, operand: str, symbols: dict[str, int]) -> str | None:
+def addressing_mode(
+    mnemonic: str, operand: str, symbols: dict[str, int], *, zero_page: bool = False
+) -> str | None:
     """The mode an operand selects (None: the instruction has no such mode). A plain
-    address is zero page when its value is known and below $100, else absolute."""
+    address is zero page when its value is known and below $100, or ``zero_page`` (a
+    symbol ca65 knows is on the zero page), else absolute; ca65's ``z:`` / ``a:`` prefixes
+    choose."""
     ins = op.INSTRUCTIONS.get(mnemonic.upper())
     if ins is None:
         return None
@@ -356,8 +460,12 @@ def addressing_mode(mnemonic: str, operand: str, symbols: dict[str, int]) -> str
     index = ""
     if low.endswith((",x", ",y")):
         index, o = low[-1], o[:-2]
-    v = value(o, symbols)
-    zero_page = v is not None and 0 <= v <= 0xFF
+    size = o[:2].lower()
+    if size in ("z:", "a:"):  # ca65: the address size, whatever the value
+        zero_page, o = size == "z:", o[2:]
+    else:
+        v = value(o, symbols)
+        zero_page = (v is not None and 0 <= v <= 0xFF) or (v is None and zero_page)
     if index == "x":
         candidates = [op.ZPX, op.ABSX] if zero_page else [op.ABSX, op.ZPX]
     elif index == "y":
@@ -379,7 +487,8 @@ def cycles(line: Line, symbols: dict[str, int]) -> Cycles | None:
     if line.mnemonic is None:
         return None
     ins = op.INSTRUCTIONS[line.mnemonic[2]]
-    mode = addressing_mode(ins.name, line.operand[2] if line.operand else "", symbols)
+    operand = line.operand[2] if line.operand else ""
+    mode = addressing_mode(ins.name, operand, symbols, zero_page=line.zero_page)
     if mode is None:
         return None
     o = ins.modes[mode]
@@ -395,6 +504,7 @@ def parse(text: str) -> tuple[list[Line], dict[str, int], dict[str, int]]:
     lines = [parse_line(i, t) for i, t in enumerate(text.splitlines())]
     symbols: dict[str, int] = {}
     defined: dict[str, int] = {}
+    zp = zero_page_names(lines)
     for _ in range(2):  # constants that use later constants
         for ln in lines:
             if ln.label is not None:
@@ -405,5 +515,70 @@ def parse(text: str) -> tuple[list[Line], dict[str, int], dict[str, int]]:
                     symbols[ln.constant[0]] = v
     for ln in lines:
         if ln.mnemonic is not None:
-            ln.mode = addressing_mode(ln.mnemonic[2], ln.operand[2] if ln.operand else "", symbols)
+            operand = ln.operand[2] if ln.operand else ""
+            base = BASE_NAME.match(re.sub(r"^[#(]+", "", operand.strip()))
+            ln.zero_page = base is not None and base.group(0) in zp
+            ln.mode = addressing_mode(ln.mnemonic[2], operand, symbols, zero_page=ln.zero_page)
     return lines, symbols, defined
+
+
+BASE_NAME = re.compile(r"[A-Za-z_@][\w@]*")
+ZP_IMPORT = re.compile(r"\.(?:importzp|exportzp|globalzp)\b(.*)", re.I)
+SEGMENT = re.compile(r"\.segment\s*\"(\w+)\"|\.(zeropage|code|rodata|data|bss)\b", re.I)
+
+
+def zero_page_names(lines: list[Line]) -> set[str]:
+    """ca65's zero page symbols: named by ``.importzp`` / ``.exportzp`` / ``.globalzp``, or
+    labels in the ``ZEROPAGE`` segment (``.zeropage``, ``.segment "ZEROPAGE"``)."""
+    out: set[str] = set()
+    in_zp = False
+    for ln in lines:
+        if ln.directive is not None:
+            text = f"{ln.directive[2]} {ln.args}"
+            d = ZP_IMPORT.match(text)
+            if d:
+                out.update(n.strip().split(":")[0] for n in d.group(1).split(",") if n.strip())
+                continue
+            seg = SEGMENT.match(text)
+            if seg:
+                in_zp = (seg.group(1) or seg.group(2) or "").upper() in ("ZEROPAGE", "ZP")
+                continue
+        if in_zp and ln.label is not None:
+            out.add(ln.label[2].rstrip(":"))
+    return out
+
+
+UNNAMED_REF = re.compile(r":(\++|-+)")
+
+
+def label_line(lines: list[Line], name: str, at: int, defined: dict[str, int]) -> int | None:
+    """The line that defines ``name`` as used on line ``at``: a ca65 unnamed label
+    reference (``:+`` the next ``:``, ``:--`` the second one back; the label on the line
+    itself counts as back), a cheap local label (``@x``: the one between the ordinary
+    labels around ``at``), else the label or constant ``defined`` names."""
+    m = UNNAMED_REF.fullmatch(name)
+    if m:
+        count = len(m.group(1))
+        if m.group(1)[0] == "+":
+            ahead = [ln.number for ln in lines[at + 1 :] if ln.unnamed]
+            return ahead[count - 1] if len(ahead) >= count else None
+        back = [ln.number for ln in reversed(lines[: at + 1]) if ln.unnamed]
+        return back[count - 1] if len(back) >= count else None
+    if name.startswith("@"):
+        start = 0
+        for ln in reversed(lines[: at + 1]):
+            if _scope_label(ln):
+                start = ln.number
+                break
+        for ln in lines[start:]:
+            if ln.number > start and _scope_label(ln):
+                break
+            if ln.label is not None and ln.label[2].rstrip(":") == name:
+                return ln.number
+        return None
+    return defined.get(name, defined.get(name.rstrip(":")))
+
+
+def _scope_label(ln: Line) -> bool:
+    """An ordinary label (not ``@local``, not a constant): it ends a cheap local scope."""
+    return ln.label is not None and ln.constant is None and not ln.label[2].startswith("@")

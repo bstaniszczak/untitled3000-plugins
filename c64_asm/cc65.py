@@ -7,6 +7,11 @@ What a build compiles: the C file (``.c``) or header (``.h``) being edited and e
 cc65 project builds with one key; a loose file builds alone. An ``X.s`` next to an ``X.c``
 is skipped (cc65's own output, compiling it again would define every symbol twice).
 
+A pure assembly program (ca65 ``.s`` files, no ``.c`` in the folder) builds from every
+``.s`` file of the folder with ca65 and ld65's stock ``c64-asm.cfg`` and cc65's BASIC
+header (``-u __EXEHDR__``: ``10 SYS 2061``, the code starts at $080D), see
+:func:`asm_plan`.
+
 The plugin runs cc65, ca65 and ld65 itself rather than ``cl65``: ``cl65`` writes its
 temporary ``X.s`` next to the source, which would overwrite (and delete) a hand-written
 ``X.s`` there. The ``c64_asm.cl65`` setting names the suite: its folder holds the other
@@ -163,6 +168,76 @@ def sources_for(source: Path) -> tuple[list[Path], list[Path]] | str:
             "plugin builds small projects: one folder)"
         )
     return c_files + s_files, skipped
+
+
+def has_c_files(folder: Path) -> bool:
+    """Whether ``folder`` holds a ``.c`` file (worker thread: it lists the folder). A
+    ``.s`` file there is part of a cc65 C program, so it is ca65's."""
+    try:
+        with os.scandir(folder) as entries:
+            for n, entry in enumerate(entries):
+                if n > 4096:
+                    return False
+                if entry.name.lower().endswith(".c") and entry.is_file():
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+def asm_sources_for(source: Path) -> list[Path] | str:
+    """The ``.s`` files of a pure ca65 program: every one in ``source``'s folder (not its
+    subfolders); files a source includes should be named ``.inc``."""
+    folder = source.parent
+    try:
+        entries = sorted(folder.iterdir(), key=lambda p: p.name.lower())
+    except OSError as e:
+        return f"cannot list {folder}: {e}"
+    found = [p for p in entries if p.suffix.lower() == ".s" and p.is_file()]
+    if source.suffix.lower() == ".s" and source not in found:
+        found.insert(0, source)
+    if not found:
+        return f"no .s file in {folder}"
+    if len(found) > MAX_SOURCES:
+        return (
+            f"{folder} has over {MAX_SOURCES} .s files; build it with a makefile (the "
+            "plugin builds small projects: one folder)"
+        )
+    return found
+
+
+def asm_plan(
+    source: Path, sources: list[Path], suite: Suite, settings: CSettings, out_dir: Path
+) -> asm.Build:
+    """A pure ca65 program: each ``.s`` assembled by ca65 (``-t c64 -g``) into ``obj/``,
+    linked by ld65 with the stock ``c64-asm.cfg`` and cc65's BASIC header (``-u
+    __EXEHDR__``, from ``c64.lib``), the debug file, VICE labels and a map. With a
+    ``-C`` / ``--config`` of the user's own in ``c64_asm.ld65_args`` that config is used
+    instead (and no BASIC header is asked for)."""
+    names = [p for p in sources if p.suffix.lower() == ".s"]
+    main = next((p for p in names if p.stem.lower() == "main"), None)
+    name = (main or source).stem
+    obj = out_dir / "obj"
+    prg = out_dir / f"{name}.prg"
+    dbg, lbl, mapfile = (out_dir / f"{name}{ext}" for ext in (".dbg", ".lbl", ".map"))
+    home = suite.home
+    asminc = ["--include-dir", str(home / "asminc")] if home else []
+    libs = ["--lib-path", str(home / "lib"), "--cfg-path", str(home / "cfg")] if home else []
+    own_config = any(a in ("-C", "--config") or a.startswith("--config=")
+                     for a in settings.ld65_args)  # fmt: skip
+    config = [] if own_config else ["-C", "c64-asm.cfg", "-u", "__EXEHDR__"]
+    steps: list[list[str]] = []
+    objects: list[str] = []
+    for src in sources:
+        src = src.absolute()
+        out = obj / f"{src.stem}.s.o"
+        steps.append([suite.ca65, "-t", TARGET, "-g", *asminc, "-o", str(out), str(src)])
+        objects.append(str(out))
+    steps.append([suite.ld65, *config, *libs, "-o", str(prg), "--dbgfile", str(dbg),
+                  "-Ln", str(lbl), "-m", str(mapfile), *settings.ld65_args, *objects,
+                  f"{TARGET}.lib"])  # fmt: skip
+    return asm.Build("ca65", steps[0], prg, lbl, None, source, steps=tuple(steps),
+                     debug_info=dbg, extra_outputs=(mapfile, obj))  # fmt: skip
 
 
 def program_name(source: Path, sources: list[Path]) -> str:
