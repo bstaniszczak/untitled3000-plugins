@@ -567,16 +567,18 @@ def test_a_symbolic_link_d64_is_not_written_through(
 KICK = "BasicUpstart2(start)\nstart: inc $d020\n  jmp start\n"
 
 
-@pytest.mark.parametrize(("trusted", "runs"), [(None, True), (True, True), (False, False)])
+@pytest.mark.parametrize(("trusted", "runs"), [(None, False), (True, True), (False, False)])
 def test_kickassembler_needs_a_trusted_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, trusted: bool | None, runs: bool
 ) -> None:
     """KickAssembler runs the Java plugins a source names: with ctx.is_trusted (editor 0.6.0)
-    an untrusted folder is not built; older editors build as before."""
+    an untrusted folder is not built, nor with an older editor (no trust to ask)."""
     jar = str(tmp_path / "KickAss.jar")
     ctx, window, view = start(tmp_path, text=KICK, kickass_jar=jar)
     asked: list[Any] = []
-    if trusted is not None:
+    if trusted is None:
+        ctx.is_trusted = None  # type: ignore[assignment]  # an editor before 0.6.0
+    else:
         ctx.is_trusted = lambda path=None: asked.append(path) or trusted  # type: ignore[attr-defined]
     ran = fake_acme(monkeypatch)
     build(ctx, window, view)
@@ -598,3 +600,38 @@ def test_acme_builds_in_an_untrusted_folder(
     view.set_text('!to "game.prg", cbm\n' + SRC)  # type: ignore[attr-defined]
     build(ctx, window, view)
     assert ran and ran[0][0] == "/bin/acme"
+
+
+def test_a_symbol_list_symlink_is_not_written_through(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "build").mkdir()
+    target = tmp_path / "precious.txt"
+    target.write_text("keep")
+    try:
+        (tmp_path / "build" / "game.sym").symlink_to(target)
+    except OSError:
+        pytest.skip("no symbolic links here (Windows without the right)")
+    ctx, window, view = start(tmp_path)
+    ran = fake_acme(monkeypatch)
+    view.set_text('!sl "../x.sym"\n' + SRC)  # type: ignore[attr-defined]
+    build(ctx, window, view)
+    assert ran == [] and "game.sym is a symbolic link" in window.errors[-1]
+    assert target.read_text() == "keep"
+
+
+def test_the_build_passes_its_own_symbol_list_despite_the_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, window, view = start(tmp_path)
+    ran = fake_acme(monkeypatch)
+    view.set_text('!sl "../../escape.txt"\n' + SRC)  # type: ignore[attr-defined]
+    build(ctx, window, view)
+    (argv,) = ran
+    assert argv[argv.index("-l") + 1] == str(tmp_path / "build" / "game.sym")
+
+
+def test_a_project_monitor_port_is_ignored(tmp_path: Path) -> None:
+    """The debugger connects to this port: a cloned project must not choose it."""
+    start(tmp_path, project={"monitor_port": 4000}, monitor_port=0)
+    assert plugin.PLUGIN is not None and plugin.PLUGIN.get("monitor_port", 0) == 0

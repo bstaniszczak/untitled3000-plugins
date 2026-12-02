@@ -1,7 +1,7 @@
 {
   "name": "django_map",
   "display_name": "Django Map",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A map of a Django project: go to definition and hover for URL names and template names, a URLs pane, model and migration diagrams (Mermaid), views using a template. Reads the project with its own Python and Django (also in WSL and Docker), never the database unless asked; falls back to a static reading of the source.",
   "author": "Marcin Staniszczak",
   "entry": "main:activate",
@@ -65,10 +65,12 @@
     ],
     "settings": {
       "settings_module": {
+        "scope": "machine",
         "default": "",
         "description": "The project's DJANGO_SETTINGS_MODULE (e.g. \"mysite.settings.dev\"); empty: what manage.py sets with os.environ.setdefault(\"DJANGO_SETTINGS_MODULE\", …), else the environment's"
       },
       "manage_dir": {
+        "scope": "machine",
         "default": "",
         "description": "The folder with manage.py, relative to the project folder (it goes first on sys.path, like manage.py does); empty: the project folder, else the first manage.py up to two folders below it"
       },
@@ -77,6 +79,7 @@
         "description": "Never start the project's Python: read the project statically (ast) only"
       },
       "allow_database": {
+        "scope": "machine",
         "default": false,
         "description": "Let the project's own code connect to the database while Django is set up and read (some projects query at import time). Off: such a connection fails and the plugin falls back to static mode, saying why. Django: Check Applied Migrations reads the database either way"
       },

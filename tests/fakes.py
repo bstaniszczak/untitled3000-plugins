@@ -397,14 +397,17 @@ class FakeEvents(api.Events):
 
 
 class FakeSettings(api.Settings):
-    def __init__(self, own: dict[str, Any] | None = None) -> None:
-        self.own: dict[str, Any] = dict(own or {})
+    def __init__(
+        self, own: dict[str, Any] | None = None, project: dict[str, Any] | None = None
+    ) -> None:
+        self.own: dict[str, Any] = dict(own or {})  # the user layer
+        self.project: dict[str, Any] = dict(project or {})  # the project.json layer
 
     def get(self, key: str, default: Any = None, *, syntax: str | None = None) -> Any:
         return default
 
     def get_own(self, key: str, default: Any = None) -> Any:
-        return self.own.get(key, default)
+        return {**self.own, **self.project}.get(key, default)
 
     # -- API 1.3 (stubs)
     def set(self, key: str, value: Any, *, scope: api.SettingScope = "user") -> api.Pending[None]:
@@ -414,7 +417,15 @@ class FakeSettings(api.Settings):
         raise NotImplementedError
 
     def inspect(self, key: str) -> api.SettingLayers:
-        raise NotImplementedError
+        merged = {**self.own, **self.project}
+        return api.SettingLayers(
+            key=key,
+            value=merged.get(key),
+            user=self.own.get(key),
+            project=self.project.get(key),
+            has_user=key in self.own,
+            has_project=key in self.project,
+        )
 
 
 class FakeTask(api.Task):
@@ -451,18 +462,26 @@ class FakeContext(api.PluginContext):
         settings: dict[str, Any] | None = None,
         *,
         chain: SaveChain | None = None,
+        project_settings: dict[str, Any] | None = None,
+        trusted: bool = True,
     ) -> None:
+        self.trusted = trusted  # what ctx.is_trusted answers (plugin API 1.4)
+        self.trust_asked: list[Path | str | None] = []
         self.subscriptions = api.Subscriptions()
         self._name = name
         self._window = window
         self._commands = FakeCommands(self.subscriptions)
         self._events = FakeEvents(self.subscriptions)
-        self._settings = FakeSettings(settings)
+        self._settings = FakeSettings(settings, project_settings)
         self._log = FakeLogger()
         self.chain = chain if chain is not None else SaveChain()
         self.chain.contexts.append(self)
         self.pending: list[_Pending] = []
         self.errors: list[BaseException] = []
+
+    def is_trusted(self, path: Path | str | None = None) -> bool:
+        self.trust_asked.append(path)
+        return self.trusted
 
     @property
     def name(self) -> str:
@@ -626,13 +645,6 @@ class FakeContext(api.PluginContext):
 
     def watch(self, paths_or_globs: Any, fn: Any, **kwargs: Any) -> api.Disposable:
         raise NotImplementedError
-
-    # -- API 1.4
-    trusted = True
-    """What :meth:`is_trusted` answers for every folder (a test sets it on the instance)."""
-
-    def is_trusted(self, path: Path | str | None = None) -> bool:
-        return self.trusted
 
 
 class FakePreviewProvider(api.PreviewProvider):
