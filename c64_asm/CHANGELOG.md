@@ -114,6 +114,12 @@ All notable changes to this plugin are documented here. The format follows
 
 ### Fixed
 
+- The plugin no longer runs out of the editor's highlight slots (8, shared by all plugins;
+  a key keeps its slot once used): the syntax colours, the 6502 Code pane's line and the
+  debugger's breakpoint and PC lines needed 9, so with all of them used — and with any other
+  plugin's highlights — painting failed. Breakpoints are now a red dot in the plugin gutter
+  column (a click removes it), and the C line of the 6502 Code row under the mouse a bar
+  there; only the colours and the PC line use highlight slots (7).
 - Assembly files are split into lines at `\r\n`, `\r` and `\n` only, as the editor does:
   a form feed, `\x85` or U+2028 in a file no longer shifts the colours, cycles, hovers and
   F12 targets of the lines below it (CRLF files were fine).
