@@ -740,6 +740,7 @@ def outside(ctx: CadContext, tmp_path: Path) -> CadView:
 
 
 def test_a_file_outside_the_project_is_not_run_on_its_own(ctx: CadContext, tmp_path: Path) -> None:
+    ctx.is_trusted = lambda path=None: False  # type: ignore[method-assign]
     view = outside(ctx, tmp_path)
     surface = ctx.open_preview(view)
     ctx.run_all()
@@ -791,3 +792,18 @@ def test_show_preview_says_it_runs_the_file() -> None:
     manifest = json.loads(Path(plugin.__file__).with_name("plugin.json").read_text("utf-8"))
     cmds = {c["id"]: c for c in manifest["contributes"]["commands"]}
     assert "runs the script" in cmds["cad.show_preview"]["description"]
+
+
+def test_an_editor_without_trust_runs_nothing_on_its_own(ctx: CadContext) -> None:
+    ctx.is_trusted = None  # type: ignore[assignment,method-assign]  # an editor before 0.6.0
+    view = script(ctx)  # even inside the project folder
+    surface = ctx.open_preview(view)
+    ctx.run_all()
+    assert backend(ctx).runs == 0
+    assert "Not run" in surface.last("status")["summary"]
+    cad(ctx).on_saved(cad(ctx).tabs[view.id])
+    ctx.run_all()
+    assert backend(ctx).runs == 0
+    ctx.run_cmd("cad.run", view)  # the explicit command still runs
+    ctx.run_all()
+    assert backend(ctx).runs == 1

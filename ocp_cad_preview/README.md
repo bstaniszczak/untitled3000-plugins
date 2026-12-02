@@ -21,8 +21,8 @@ Install: `https://github.com/mstaniszczak/untitled3000-plugins#ocp_cad_preview` 
 
 > **Trusted folders.** The preview *runs* your script (CadQuery / build123d). On its own — the
 > first preview, run on save, autoreload — it does so only for a file in a folder the editor
-> trusts (*Project: Trust This Folder*, Untitled 3000 0.6.0; on an older editor: a file inside
-> the project folder). Otherwise the pane says "Not run: the file is outside a trusted
+> trusts (*Project: Trust This Folder*, Untitled 3000 0.6.0; an older editor has no trust, so nothing
+> runs on its own there). Otherwise the pane says "Not run: the file is outside a trusted
 > folder"; *CAD: Run* runs it once.
 
 Open a Python file that imports `cadquery` or `build123d` and run **CAD: Show 3D Preview**
@@ -32,7 +32,7 @@ the editor and the script runs. Then it runs again **every time you save** the f
 script or a module of your project that the script imported (*autoreload*, like CQ-editor's
 "watch imported modules": `ocp_cad_preview.autoreload`, `ocp_cad_preview.watch_imports`). In
 the script call `show_object(obj, name=…)` (CQ-editor style) or `show(…)` (ocp_vscode
-style); `debug(…)`, `log(…)` and `rand_color()` are there too. **CAD: Debug Script** runs it
+style); `debug(…)`, `log(…)` and `rand_color()` are there too. **CAD: Debug Script** (an explicit command, like **CAD: Run**, so it runs the file whatever the folder's trust) runs it
 under the editor's debugger ([below](#debugging-a-script)).
 
 - The 3D preview is there only for Python files that import `cadquery` or `build123d`: on

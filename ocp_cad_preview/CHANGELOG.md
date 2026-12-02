@@ -8,8 +8,8 @@ All notable changes to this plugin are documented here. The format follows
 
 ### Security
 - The plugin no longer runs a script on its own unless the editor trusts its folder
-  (`ctx.is_trusted`, Untitled 3000 0.6.0; on an older editor: unless the file is inside the
-  project folder). Before, a `.py` file opened from outside a trusted project was executed
+  (`ctx.is_trusted`, Untitled 3000 0.6.0); an older editor has no trust, so nothing runs on
+  its own there (*CAD: Run* and *CAD: Debug Script* still run the file, explicitly). Before, a `.py` file opened from outside a trusted project was executed
   by the first preview, by run on save and by autoreload. The pane now says "Not run: the
   file is outside a trusted folder"; *CAD: Run* still runs it once. `cad.show_preview`
   documents that the preview runs the script.

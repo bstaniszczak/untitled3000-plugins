@@ -784,27 +784,16 @@ class CadPreview:
 
     def auto_run_allowed(self, view: api.View) -> bool:
         """May the plugin run the file on its own (first preview, on save, autoreload)? Only
-        when the editor trusts its folder (0.6.0, ``ctx.is_trusted``); an older editor has no
-        trust, so only a file inside the project folder (or not yet saved) counts. A file
-        opened from elsewhere runs only through *CAD: Run*, once."""
-        path = view.path
+        when the editor trusts its folder (0.6.0, ``ctx.is_trusted``). An older editor has no
+        trust: nothing runs on its own there. A file in an untrusted folder runs only
+        through *CAD: Run*, once."""
         is_trusted = getattr(self.ctx, "is_trusted", None)
-        if is_trusted is not None:
-            try:
-                return bool(is_trusted(path))
-            except Exception:
-                return False
-        if path is None:
-            return True
-        window = self.ctx.window
-        root = view.project_root or (window.project_root if window is not None else None)
-        if root is None:
+        if is_trusted is None:
             return False
         try:
-            Path(path).resolve().relative_to(Path(root).resolve())
-        except (ValueError, OSError):
+            return bool(is_trusted(view.path))
+        except Exception:
             return False
-        return True
 
     def not_run_untrusted(self, tab: Tab) -> None:
         text = NOT_RUN_UNTRUSTED
