@@ -234,10 +234,13 @@ def test_build_writes_the_prg(tmp_path: Path) -> None:
 
 
 def test_build_errors(tmp_path: Path) -> None:
-    ctx, window, view, c64 = open_file(tmp_path, "game.bas", "10 print\n5 print\n")
+    ctx, window, view, c64 = open_file(
+        tmp_path, "game.bas", "10 print\n5 print\n", basic_files="always"
+    )
     c64.build(view, lambda b: None)
     ctx.drain()
     assert "build failed" in window.statuses[-1]
+    assert "line 5 after line 10" in window.statuses[-1]  # BASIC's check, not an assembler's
     assert not (tmp_path / "build" / "game.prg").exists()
 
 
