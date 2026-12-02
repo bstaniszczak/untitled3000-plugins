@@ -6,6 +6,8 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-02
+
 The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
 
 ### Added
@@ -41,3 +43,5 @@ The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
 - A `code_peek.max_files` that is not a positive number falls back to 5000 instead of
   failing every request.
 - The hover's code fence is longer than any run of backticks in the skeleton.
+
+[0.1.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/code_peek/v0.1.0
