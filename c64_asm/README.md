@@ -368,7 +368,7 @@ compiles as you type (on older editors only once you open it, by command).
   with the `.prg` autostarted (injected into RAM) and the labels loaded into its monitor
   (`ALT+H` / `ALT+M` in VICE). Running again closes the VICE started before.
 - **Debugging** (**C64: Debug in VICE**, F5 in an assembly file):
-  - F9 sets a breakpoint on the caret's line (a red mark); breakpoints set while the program
+  - F9 sets a breakpoint on the caret's line (a red dot in the gutter); breakpoints set while the program
     runs reach VICE at once.
   - The file is built, VICE starts with its binary monitor (on a free local port) and the labels, the breakpoints
     are set on the addresses of their lines (from the assembler's listing — ACME or 64tass;
