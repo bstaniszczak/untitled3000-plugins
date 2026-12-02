@@ -6,10 +6,16 @@ tree** shows what each connection holds; table and column names **complete as yo
 results appear in a panel below the editor; a toolbar above it picks the connection; risky
 statements ask before they run; passwords stay in the system keychain.
 
-Version 0.2.0 needs **Untitled 3000 0.5.0** (plugin API 1.3: tree views, completion
-providers, the preview layout, settings writes, file dialogs, diagnostics — on top of 1.2's
-plugin backends, web views, secrets, preview providers, tab toolbars and per-tab state). On
-Untitled 3000 0.4.0 use `sql_client/v0.1.0`.
+| Plugin version | Needs Untitled 3000 | Plugin API |
+|---|---|---|
+| next release (unreleased: trusted folders, see [Project connections and trust](#project-connections-and-trust)) | **0.6.0** | 1.4 |
+| 0.2.0 – 0.2.1 | 0.5.0 | 1.3 |
+| 0.1.0 | 0.4.0 | 1.2 |
+
+Plugin API 1.4 adds trusted folders (`ctx.is_trusted`, the `trust_changed` event, settings
+of the scope `"machine"`); 1.3 tree views, completion providers, the preview layout,
+settings writes, file dialogs, diagnostics — on top of 1.2's plugin backends, web views,
+secrets, preview providers, tab toolbars and per-tab state.
 
 ## Install
 
@@ -49,9 +55,11 @@ Connections live in the settings, `sql_client.connections` — a list. In your u
 | `path` | SQLite: the database file — relative paths start at the project folder; `:memory:` works too |
 | `read_only` | `true`: the session itself refuses writes (default `false`, see [Safety](#safety)) |
 | `confirm_risky` | `false`: no confirmation before risky statements on this connection (default `true`) |
-| `options` | driver options: PostgreSQL connection parameters (`sslmode`, `sslrootcert`, `options` …), PyMySQL arguments (`ssl_ca`, `charset`, `read_default_file` …), SQLite `create` (`true`: create a missing file; by default a missing file is an error, not a new empty database) and `timeout` (seconds to wait for a lock) |
+| `options` | driver options: PostgreSQL connection parameters (`sslmode`, `sslrootcert`, `options` …), PyMySQL arguments (`ssl_ca`, `charset`, `read_default_file` …), SQLite `create` (`true`: create a missing file; by default a missing file is an error, not a new empty database) and `timeout` (seconds to wait for a lock). Never `local_infile` (a MySQL server could read any file of your computer with it) or `autocommit` (the plugin sets it): both are refused with a warning |
 
 **Never a password** — the plugin ignores one in the settings and warns about it.
+
+### Project connections and trust
 
 A project can add its own connections in `.untitled/project.json`:
 
@@ -63,8 +71,46 @@ A project can add its own connections in `.untitled/project.json`:
 }
 ```
 
-The toolbar offers the user's connections and the project's; **a project entry wins by
-name** (same name = the project's replaces yours in that project).
+That file comes with the repository — anyone who can commit to it wrote it — so its
+connections get less than yours:
+
+- **Only in a trusted folder.** Until you run *Project: Trust This Folder*, a project's
+  connections and its `default_connection` are not listed, never connected and never
+  warmed up; the Problems pane says so on the `project.json` (the editor holds
+  `sql_client.connections` and `sql_client.default_connection` back itself too: they are
+  settings of the scope `"machine"`). Trusting or untrusting a folder takes effect at once.
+- **Never in place of yours.** A project connection with the name of one of your
+  connections (ignoring case) is not used; the Problems pane asks to rename it. A project's
+  `default_connection` may pick only one of the project's own connections.
+- **Their own passwords.** A project connection's password is kept under a key bound to the
+  project folder and the server (dialect, host, port, user, the TLS options; the SQLite
+  file) — so a project file that later weakens the encryption gets a new key — never under
+  your connection's key, so a project cannot borrow your saved `prod` password by naming a
+  connection `prod`. The password dialog says "(project connection)" and names the folder.
+- **No credentials of your machine.** No `MYSQL_PWD`, no `~/.my.cnf`, no `PGPASSWORD`, no
+  `~/.pgpass`, no libpq service (`PGSERVICE` set refuses the connection), no client
+  certificate, no Kerberos handshake (`gssencmode=disable`) and no Windows / Kerberos single
+  sign-on — only a password you type for it. (This uses libpq's `require_auth` and
+  `sslcertmode`: libpq 16 or newer, which psycopg's binary package brings.) A PostgreSQL /
+  MySQL project connection needs an explicit `host` and `user`, so the driver never fills in
+  the local server or your login name.
+- **Harmless options only**: PostgreSQL `sslmode`, `sslrootcert` (a file inside the project
+  or `system`), `sslcrl`, `sslcrldir`, `sslsni`, `ssl_min_protocol_version`,
+  `ssl_max_protocol_version`, `connect_timeout`, `application_name`, `client_encoding`,
+  `keepalives*`, `tcp_user_timeout`, `target_session_attrs`; MySQL `charset`, `collation`,
+  `connect_timeout`, `read_timeout`, `write_timeout`, `ssl_ca` (inside the project),
+  `ssl_verify_cert`, `ssl_verify_identity`, `ssl_disabled`; SQLite `create`, `timeout`.
+  Timeouts are kept in a sane range; any other option is dropped and named in the Problems
+  pane. `host` must be a host name or an IP address (no socket path, list or network path).
+- **Files inside the project.** A SQLite `path` (and a certificate path) is relative to the
+  project folder or absolute inside it — not a network path (`\\server\share`,
+  `//server/share`, `\\?\…`), not `..` out of the project, not through a symbolic link or
+  junction that leads out. The text is checked before anything touches the file system, so
+  a network path is never opened.
+
+A connection that needs more — your `~/.pgpass`, a client certificate, a socket — belongs in
+your user settings. After updating from 0.2.x, **project connections ask for their password
+once more** (their keys changed); your own connections keep theirs.
 
 ### The connection form
 
@@ -74,7 +120,9 @@ database (PostgreSQL / MySQL·MariaDB / SQLite), host, port, database, user, pas
 SQLite file and *create the file when it is missing*), *read-only*, *confirm risky
 statements*, driver options as JSON, and where to save it — **your user settings** or **this
 project** (`.untitled/project.json`). **Test connection** connects with what the form says
-(through the plugin's backend) and shows the server's version or the error.
+(through the plugin's backend, by the rules of where it is saved) and shows the server's
+version or the error. In a folder that is not trusted the form saves only to your user
+settings.
 
 Saving writes `sql_client.connections` through the editor, which edits the settings file in
 place: its comments, its layout and everything else in it stay as they are (other entries of
@@ -82,7 +130,9 @@ the list too, also ones the plugin cannot use). Moving a connection between user
 settings removes it from the other file. A settings file that is not valid JSON right now is
 left alone (fix it first: the form says so). The password
 goes to the system keychain, never into a file; leave the field empty to keep a saved one
-(or tick *forget the saved password*). Renaming a connection moves its saved password.
+(or tick *forget the saved password*). Renaming a connection, moving it between user and
+project settings or pointing a project connection at another server in the form moves its
+saved password along.
 
 ### Passwords
 
@@ -91,13 +141,16 @@ system keychain* keeps it: Windows Credential Manager, the macOS Keychain, the S
 Service on Linux — under `untitled3000/plugin/sql_client/<connection name>`). When a saved
 password is refused, you are asked again.
 
-Before asking, the drivers' own sources are used when no password is saved: PostgreSQL's
+Before asking, the drivers' own sources are used for **your own** connections when no
+password is saved (never for a project's — see
+[Project connections and trust](#project-connections-and-trust)): PostgreSQL's
 `PGPASSWORD` and `~/.pgpass` (`%APPDATA%\postgresql\pgpass.conf` on Windows), MySQL's
 `MYSQL_PWD` and the `[client]` section of `~/.my.cnf` (or `options.read_default_file`).
 
 A connection name becomes the key of its password as it is, case-sensitive; characters the
 keychain keys do not allow (spaces, non-ASCII letters, `:`) are written as `:` + 4 hex digits
-(`Prod DB` → `Prod:0020DB`).
+(`Prod DB` → `Prod:0020DB`). A project connection's password has a key of its own,
+`project::` + a hash of the project folder and the server.
 
 ## Running SQL
 
@@ -190,7 +243,10 @@ its own layout afterwards, also across restarts.
   memory) or **this page…**, to a file you pick in the system's Save dialog (it starts in
   the project folder).
   UTF-8, `,` between fields (`sql_client.csv_delimiter`), quotes where needed, NULL as an
-  empty field, binary data as `\x` + hex.
+  empty field, binary data as `\x` + hex. A text (or column name) that starts with `=`,
+  `+`, `-`, `@`, a tab or a carriage return is written with a `'` in front, so a
+  spreadsheet shows it instead of running it as a formula (numbers stay as they are:
+  `-5` is written `-5`).
 
 PostgreSQL queries are read through a scrollable server-side cursor, so every page comes
 from the server. MySQL and SQLite read forward: the rows read so far are kept for paging
@@ -321,6 +377,6 @@ statements and the schema cache — against SQLite always, against PostgreSQL, M
 MariaDB when `U3K_TEST_POSTGRES=postgresql://user:password@host:port/db` /
 `U3K_TEST_MYSQL=mysql://user:password@host:port/db` / `U3K_TEST_MARIADB=mysql://…` name a
 server (the CI's *Tests* workflow starts all three as service containers).
-`editor_tests/test_sql_client_in_editor.py` runs the plugin in the real editor (CI: editor
-0.5.0) — running, cancel, consoles, the tree
+`editor_tests/test_sql_client_in_editor.py` runs the plugin in the real editor (editor
+0.6.0) — running, cancel, consoles, the tree
 loading lazily, completion after `alias.`, the Results toggle.

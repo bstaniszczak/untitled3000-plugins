@@ -10,8 +10,8 @@ import pytest
 from sql_client import connections as cx
 
 
-def conn(obj: dict, source: str = "user") -> cx.Connection:
-    c, problems = cx.parse(obj, source=source)
+def conn(obj: dict, source: str = "user", root: str | Path | None = None) -> cx.Connection:
+    c, problems = cx.parse(obj, source=source, root=root)
     assert c is not None, problems
     return c
 
@@ -99,21 +99,23 @@ def test_to_backend_resolves_a_relative_sqlite_path(tmp_path: Path) -> None:
     assert mem.to_backend(tmp_path)["path"] == ":memory:"
 
 
-def test_merge_by_name_project_wins() -> None:
+def test_merge_never_lets_a_project_entry_replace_a_user_one() -> None:
     user = [conn({"name": n, "dialect": "mysql", "host": "u"}) for n in ("a", "b", "c")]
     project = [
-        conn({"name": "b", "dialect": "mysql", "host": "p"}, "project"),
-        conn({"name": "z", "dialect": "mysql"}, "project"),
-        conn({"name": "A", "dialect": "mysql", "host": "p"}, "project"),  # names are case-sensitive
+        conn({"name": "b", "dialect": "mysql", "host": "p", "user": "u"}, "project", root="/p"),
+        conn({"name": "z", "dialect": "mysql", "host": "q", "user": "u"}, "project", root="/p"),
+        conn({"name": "A", "dialect": "mysql", "host": "p", "user": "u"}, "project", root="/p"),
     ]
-    merged = cx.merge(user, project)
+    merged, problems = cx.merge(user, project)
     assert [(c.name, c.host, c.source) for c in merged] == [
         ("a", "u", "user"),
-        ("b", "p", "project"),
+        ("b", "u", "user"),
         ("c", "u", "user"),
-        ("z", "", "project"),
-        ("A", "p", "project"),
+        ("z", "q", "project"),
     ]
+    # names compare ignoring case: "A" would look like the user's "a"
+    assert len(problems) == 2
+    assert "'b' is not used" in problems[0] and "'A' is not used" in problems[1]
 
 
 def test_parse_list_duplicates_and_bad_values() -> None:
@@ -132,29 +134,43 @@ USER = [
     {"name": "shared", "dialect": "mysql", "host": "user-host"},
 ]
 PROJECT = [
-    {"name": "shared", "dialect": "mysql", "host": "project-host"},
+    {"name": "shared", "dialect": "mysql", "host": "project-host", "user": "app"},
     {"name": "local", "dialect": "sqlite", "path": "app.db"},
 ]
 
 
-def test_layers_and_effective() -> None:
-    layers = cx.layers_of(USER, PROJECT)
+def test_layers_and_effective(tmp_path: Path) -> None:
+    layers = cx.layers_of(USER, PROJECT, root=tmp_path)
     assert layers.problems == []
-    merged = cx.effective(layers)
+    merged, problems = cx.effective(layers, trusted=True)
     assert [(c.name, c.source) for c in merged] == [
         ("dev", "user"),
-        ("shared", "project"),
+        ("shared", "user"),
         ("local", "project"),
     ]
-    assert merged[1].host == "project-host"
+    assert merged[1].host == "user-host"
+    assert len(problems) == 1 and "'shared' is not used" in problems[0]
     assert layers.user_raw == USER and layers.project_raw == PROJECT
 
 
-def test_a_layer_that_does_not_set_the_key() -> None:
-    layers = cx.layers_of(None, PROJECT, has_user=False)
+def test_an_untrusted_folder_offers_only_the_users_connections(tmp_path: Path) -> None:
+    layers = cx.layers_of(USER, PROJECT, root=tmp_path)
+    merged, problems = cx.effective(layers, trusted=False)
+    assert [(c.name, c.source) for c in merged] == [("dev", "user"), ("shared", "user")]
+    assert problems == [cx.UNTRUSTED]
+    # nothing from the project: nothing to say
+    assert cx.effective(cx.layers_of(USER, None, has_project=False), trusted=False) == (
+        merged,
+        [],
+    )
+
+
+def test_a_layer_that_does_not_set_the_key(tmp_path: Path) -> None:
+    layers = cx.layers_of(None, PROJECT, has_user=False, root=tmp_path)
     assert layers.user is None and layers.user_raw is None
-    assert [c.name for c in cx.effective(layers)] == ["shared", "local"]
-    assert cx.effective(cx.layers_of(None, None, has_user=False, has_project=False)) == []
+    assert [c.name for c in cx.effective(layers, trusted=True)[0]] == ["shared", "local"]
+    empty = cx.layers_of(None, None, has_user=False, has_project=False)
+    assert cx.effective(empty, trusted=True) == ([], [])
 
 
 def test_layers_report_problems_and_keep_the_raw_list() -> None:
@@ -195,7 +211,7 @@ def test_plan_save_renames_in_place() -> None:
 def test_plan_save_moves_between_layers() -> None:
     layers = cx.layers_of(USER, PROJECT)
     original = conn({"name": "dev", "dialect": "postgresql"}, "user")
-    moved = conn({"name": "dev", "dialect": "postgresql", "host": "h"}, "project")
+    moved = conn({"name": "dev", "dialect": "postgresql", "host": "h", "user": "u"}, "project")
     writes = cx.plan_save(moved, layer="project", layers=layers, original=original)
     assert [s for s, _ in writes] == ["project", "user"]
     assert [c["name"] for c in writes[0][1] or []] == ["shared", "local", "dev"]
@@ -204,10 +220,16 @@ def test_plan_save_moves_between_layers() -> None:
     only = cx.layers_of([{"name": "x", "dialect": "mysql"}], None, has_project=False)
     x = conn({"name": "x", "dialect": "mysql"}, "user")
     writes = cx.plan_save(
-        conn({"name": "x", "dialect": "mysql"}, "project"), layer="project", layers=only, original=x
+        conn({"name": "x", "dialect": "mysql", "host": "h", "user": "u"}, "project"),
+        layer="project",
+        layers=only,
+        original=x,
     )
     assert writes == [
-        ("project", [{"name": "x", "dialect": "mysql", "port": 3306}]),
+        (
+            "project",
+            [{"name": "x", "dialect": "mysql", "host": "h", "port": 3306, "user": "u"}],
+        ),
         ("user", None),
     ]
 
@@ -253,3 +275,11 @@ def test_secret_keys_pass_the_editors_check(name: str) -> None:
     from untitled3000.core.secrets_naming import check_key
 
     assert check_key(cx.secret_key(name)) is None
+
+
+def test_a_project_layer_without_its_folder_is_never_used() -> None:
+    project = [{"name": "p", "dialect": "mysql", "host": "h", "user": "u"}]
+    layers = cx.layers_of(USER, project)  # no root
+    assert layers.project and not layers.project[0].root
+    merged, problems = cx.effective(layers, trusted=True)
+    assert [c.source for c in merged] == ["user", "user"] and problems == [cx.UNTRUSTED]

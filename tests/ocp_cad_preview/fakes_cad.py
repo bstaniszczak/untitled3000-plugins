@@ -754,6 +754,9 @@ class CadContext(FakeContext):
         cmd = self._commands.registered[command_id]
         cmd.fn(api.CommandContext(self.window, view, "palette"), **args)
 
+    def is_trusted(self, path: Any = None) -> bool:  # editor 0.6.0: trusted unless a test says no
+        return True
+
     def open_preview(self, view: api.View) -> FakeSurface:
         """The tab shows its 3D preview: the factory runs, the page says hello."""
         surface = FakeSurface(f"ocp_cad_preview.viewer.{view.id}")

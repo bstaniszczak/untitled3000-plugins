@@ -310,8 +310,11 @@ class DjContext(FakeContext):
         settings: dict[str, Any] | None = None,
         *,
         live: api.Backend | None = None,
+        trusted: bool | None = True,
     ) -> None:
-        super().__init__("django_map", window, settings)
+        super().__init__("django_map", window, settings, trusted=bool(trusted))
+        if trusted is None:  # an editor before 0.6.0: no ctx.is_trusted
+            self.is_trusted = None  # type: ignore[assignment,method-assign]
         DjContext.made.append(self)
         self.live: Any = live if live is not None else ScriptedBackend()
         self.static = StaticBackend()

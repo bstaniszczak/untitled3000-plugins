@@ -54,8 +54,19 @@ connect. The only command that reads the database is **Django: Check Applied Mig
 Django's `MigrationRecorder` (`has_table` / `applied_migrations` — never a write; a
 missing SQLite file is not created) of the database `django_map.database` (`default`).
 
+**Trusted folders only.** Live mode **imports and runs the project's own code**
+(`django.setup()` imports its settings, apps, models and URLconf), and the plugin does it by
+itself when you open a Django file. So it starts only in a **trusted** folder (*Project:
+Trust This Folder*, Untitled 3000 0.6.0 or newer); in any other folder, and in an editor
+older than 0.6.0 (which has no trust), the plugin stays in static mode and says why. When
+you trust the folder the project is read again in live mode. `django_map.settings_module`,
+`django_map.manage_dir` and `django_map.allow_database` are `"scope": "machine"`: an
+untrusted project's `.untitled/project.json` cannot set them (so it cannot, for example,
+switch the database block off).
+
 **Static mode** — when the live backend cannot start (no project Python, Django not
-installed there, the settings fail to import, a hang, `django_map.static_only`), the plugin
+installed there, the settings fail to import, a hang, `django_map.static_only`, an
+untrusted folder), the plugin
 reads the project's **source** with Python's `ast`, in the editor's own Python — nothing of
 the project runs:
 

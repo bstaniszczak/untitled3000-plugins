@@ -6,6 +6,7 @@ import json
 import os
 import stat
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -197,10 +198,10 @@ def test_flags_allow_list(tmp_path: Path) -> None:
     ]  # fmt: skip
     # tmp_path / "/abs": "/abs" on POSIX, the drive's \\abs on Windows (not absolute there)
     assert tc.safe_flags(args, tmp_path) == [
-        "-I", str(tmp_path / "inc"), "-I", str(tmp_path / "/abs"), "-isystem",
+        f"-I{tmp_path / 'inc'}", f"-I{tmp_path / '/abs'}", "-isystem",
         str(tmp_path / "sys"), "-iquote", str(tmp_path / "q"), "-isystem", str(tmp_path / "/s2"),
-        "-DA=1", "-D", "B", "-UC",
-        "-std=c++20", "-target", "armv7-none-eabi", "--target=riscv32", "-mcpu=esp32",
+        "-DA=1", "-DB", "-UC",
+        "-std=c++20", "--target=armv7-none-eabi", "--target=riscv32", "-mcpu=esp32",
         "-mlongcalls", "-fno-exceptions", "-fvisibility=hidden", "-fno-builtin-memcpy",
         f"--sysroot={tmp_path / 'sr'}",
     ]  # fmt: skip
@@ -236,7 +237,7 @@ def test_compile_commands(tmp_path: Path) -> None:
     assert entry is not None and entry.compiler == "/usr/bin/cc"
     assert entry.directory == tmp_path / "build"
     build = tmp_path / "build"
-    assert entry.flags == ["-DDEBUG", "-I", str(build / "inc"), "-isystem", str(build / "/sys")]
+    assert entry.flags == ["-DDEBUG", f"-I{build / 'inc'}", "-isystem", str(build / "/sys")]
     assert tc.entry_for(db, tmp_path / "nope.c") is None
     assert tc.find_compile_commands(tmp_path / "x" / "y.c", tmp_path / "x") is None
 
@@ -390,3 +391,58 @@ def test_find_program_windows_rules(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert tc.find_program(str(bin_ / "wrap.bat"), path="", windows=True) is None
     assert tc.find_program(str(bin_ / "gcc"), path="", windows=True) == str(bin_ / "gcc.exe")
     assert tc.find_program("sub\\gcc", path=path, windows=True) is None  # relative
+
+
+def test_flag_values_never_start_with_at(tmp_path: Path) -> None:
+    """GCC / clang expand "@file" anywhere in argv, so a separate value after -D / -U /
+    -target (or a relative -I made of "@x") must not get through."""
+    for args in (["-D", "@x"], ["-U", "@x"], ["-target", "@x"], ["-I", "@x"], ["-I@x"],
+                 ["-isystem", "@x"], ["--sysroot", "@x"], ["-D", "-x"]):  # fmt: skip
+        assert tc.safe_flags(args, Path(".")) == [], args
+    # a relative "directory" becomes absolute: "-I@x" cannot be built from "." + "@x"
+    out = tc.safe_flags(["-Iinc", "-I", "sub/x"], Path("."))
+    assert all(os.path.isabs(a[2:]) for a in out)
+    assert tc.safe_flags(["-D", "A=1", "-U", "B", "-target", "arm-none"], tmp_path) == [
+        "-DA=1", "-UB", "--target=arm-none",
+    ]  # fmt: skip
+
+
+def test_depth_and_step_flags_are_dropped(tmp_path: Path) -> None:
+    args = ["-ftemplate-depth=99999", "-fconstexpr-depth=99999", "-fconstexpr-steps=999999999"]
+    assert tc.safe_flags(args, tmp_path) == []
+
+
+def test_plan_refuses_an_at_argument(tmp_path: Path) -> None:
+    ok = tc.plan("c", tmp_path / "a.c", tc.Options(), which=WHICH)
+    assert isinstance(ok, tc.Plan)
+    entry = tc.DbEntry("gcc", tmp_path, ["@evil.rsp"])  # never made by safe_flags: the guard
+    msg = tc.plan("c", tmp_path / "a.c", tc.Options(), which=WHICH, db_entry=entry)
+    assert isinstance(msg, str) and "starts with @" in msg
+    msg = tc.plan("c", tmp_path / "a.c", tc.Options(extra=["@x"]), which=WHICH)
+    assert isinstance(msg, str) and "starts with @" in msg
+
+
+def test_database_search_stops_at_the_project(tmp_path: Path) -> None:
+    (tmp_path / "compile_commands.json").write_text("[]")
+    proj = tmp_path / "proj"
+    (proj / "src").mkdir(parents=True)
+    src = proj / "src" / "a.c"
+    src.write_text("")
+    assert tc.find_compile_commands(src, proj) is None  # the one above the project is not used
+    assert tc.find_compile_commands(src, None) is None  # no project: the file's folder only
+    (proj / "src" / "build").mkdir()
+    (proj / "src" / "build" / "compile_commands.json").write_text("[]")
+    assert tc.find_compile_commands(src, None) == proj / "src" / "build" / "compile_commands.json"
+    (proj / "compile_commands.json").write_text("[]")
+    other = tmp_path / "x" / "b.c"
+    other.parent.mkdir()
+    other.write_text("")
+    assert tc.find_compile_commands(other, proj) is None  # outside the project
+
+
+def test_oversized_database_is_not_read(tmp_path: Path, monkeypatch: Any) -> None:
+    assert tc.MAX_DB == 16 * 1024 * 1024
+    db = tmp_path / "compile_commands.json"
+    db.write_text("[]" + " " * 100)
+    monkeypatch.setattr(tc, "MAX_DB", 50)
+    assert tc.entry_for(db, tmp_path / "a.c") is None

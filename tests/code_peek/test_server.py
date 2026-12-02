@@ -203,3 +203,68 @@ def test_last() -> None:
         "Other",
         "Base",
     ]
+
+
+def test_a_symlink_out_of_the_project_is_not_indexed(project: Path, tmp_path: Path) -> None:
+    outside = tmp_path.parent / (tmp_path.name + "_out")
+    outside.mkdir()
+    secret = outside / "secret.py"
+    secret.write_text("class Leaked:\n    pass\n")
+    try:
+        (project / "pkg" / "link.py").symlink_to(secret)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are not available here")
+    idx = server.Index(str(project))
+    idx.refresh(force=True)
+    assert str(secret.resolve()) not in idx.files
+    assert not any(name == "Leaked" for _p, _l, syms in idx.symbols({}) for name in _names(syms))
+
+
+def _names(syms: Any) -> list[str]:
+    return [t.name for t in syms.types]
+
+
+def test_inside_is_a_path_prefix_check_by_folders() -> None:
+    root = os.path.realpath(os.path.join(os.sep, "tmp", "proj"))
+    assert server.inside(os.path.join(root, "a.py"), root)
+    assert not server.inside(root + "2" + os.sep + "a.py", root)  # proj2 is not under proj
+
+
+def test_a_parser_failure_skips_the_file_and_logs_once(
+    project: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    real = server.extract
+
+    def flaky(lang: str, src: bytes) -> Any:
+        if b"Circle" in src:
+            raise RecursionError("boom")
+        return real(lang, src)
+
+    monkeypatch.setattr(server, "extract", flaky)
+    (project / "pkg" / "second.py").write_text("class Circle2:\n    pass\n")
+    (project / "pkg" / "third.py").write_text("class Circle3:\n    pass\n")
+    idx = server.Index(str(project))
+    with caplog.at_level("WARNING", logger="code_peek"):
+        idx.refresh(force=True)
+    assert idx.files  # the other files are indexed
+    assert len([r for r in caplog.records if r.name == "code_peek"]) == 1
+
+
+def test_a_path_resolving_out_of_the_project_is_not_indexed(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same without needing symlinks: realpath says a file lives outside the root."""
+    secret = tmp_path.parent / (tmp_path.name + "_out") / "secret.py"
+    secret.parent.mkdir()
+    secret.write_text("class Leaked:\n    pass\n")
+    (project / "pkg" / "link.py").write_text("x = 1\n")
+    real = os.path.realpath
+
+    def fake(p: str, *a: Any, **k: Any) -> str:
+        return str(secret) if os.path.basename(p) == "link.py" else real(p, *a, **k)
+
+    monkeypatch.setattr(server.os.path, "realpath", fake)
+    idx = server.Index(str(project))
+    idx.refresh(force=True)
+    assert str(secret) not in idx.files
+    assert idx.files  # the project's own files are there

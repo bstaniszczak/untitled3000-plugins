@@ -404,21 +404,31 @@ class SqlSettings(FakeSettings):
 class FakeDiagnostics(api.DiagnosticCollection):
     def __init__(self, name: str) -> None:
         self._name = name
-        self.items: dict[int, list[api.Diagnostic]] = {}
+        # a view by its id, a file by its absolute path (str); [] clears, like the editor
+        self.items: dict[int | str, list[api.Diagnostic]] = {}
 
     @property
     def name(self) -> str:
         return self._name
 
+    @staticmethod
+    def _key(target: api.View | Path | str) -> int | str:
+        if isinstance(target, api.View):
+            return target.id
+        assert Path(target).is_absolute(), target
+        return str(target)
+
     def set(self, target: api.View | Path | str, items: Sequence[api.Diagnostic]) -> None:
-        assert isinstance(target, api.View)
-        self.items[target.id] = list(items)
+        if items:
+            self.items[self._key(target)] = list(items)
+        else:
+            self.items.pop(self._key(target), None)
 
     def clear(self, target: api.View | Path | str | None = None) -> None:
         if target is None:
             self.items.clear()
-        elif isinstance(target, api.View):
-            self.items.pop(target.id, None)
+        else:
+            self.items.pop(self._key(target), None)
 
     def dispose(self) -> None:
         self.items.clear()
