@@ -119,7 +119,7 @@ def parse_generated(text: str, main_file: str, *, max_rows: int = MAX_ROWS) -> L
     """cc65's assembly of ``main_file`` as rows (see :class:`Row`). Code of a header (a
     ``.dbg line`` naming another file) and code outside any C line has no line."""
     lines, symbols, defined = parse.parse(text)
-    raw = text.splitlines()
+    raw = parse.EOL.split(text)  # as parse.parse splits it
     out = Listing()
     rows = out.rows
     line: int | None = None
@@ -431,7 +431,8 @@ def compile_text(
     with tempfile.TemporaryDirectory(prefix="c64-cview-", ignore_cleanup_errors=True) as tmp:
         folder = Path(tmp)
         source, out = folder / safe, folder / "out.s"
-        source.write_text(text, encoding="utf-8")
+        # the buffer's own line breaks (no "\r\r\n" from Windows' text mode on a CRLF tab)
+        source.write_text(text, encoding="utf-8", newline="")
         argv = compile_argv(cc65, opt, include_dirs, extra, out, source)
         if isinstance(argv, str):
             return Result(error=argv)

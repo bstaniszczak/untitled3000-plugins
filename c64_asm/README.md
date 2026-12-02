@@ -136,7 +136,9 @@ other assemblers, and F12 (*Go to Definition*) on a label goes to it — a cheap
    symbols (`.importzp ptr1`, labels in `.zeropage`) and the `z:` / `a:` prefixes give the
    right cycles; `.lobyte()` / `.hibyte()`, `<` / `>` work in values.
 2. **Build and run.** **Ctrl+Shift+B** / **Ctrl+F5** assemble every `.s` file of the folder
-   with `ca65 -t c64 -g` and link them with `ld65 -C c64-asm.cfg -u __EXEHDR__ … c64.lib`:
+   with `ca65 -t c64 -g` and link them with `ld65 -C c64-asm.cfg -u __EXEHDR__ … c64.lib`
+   (both from cc65's library folder, by their full paths; without that folder nothing is
+   built, as for C):
    cc65's stock configuration for an assembly program, with its BASIC header (`10 SYS
    2061`), so the `.prg` autostarts and your `CODE` segment starts at `$080D`. The program
    is called after `main.s` when there is one, else after the file you are in; the outputs
@@ -213,7 +215,10 @@ instruction, C line and function:
 
 1. **Open it.** In a C64 C file (`.c`), press **Ctrl+K, 6** or run **C64: Show 6502 Code**
    from the command palette (or *View: Toggle Side-by-Side Preview* and pick **6502**). The
-   pane opens on the right; *View: Toggle Side-by-Side Preview* hides it again.
+   pane opens on the right; *View: Toggle Side-by-Side Preview* hides it again. The pane
+   runs cc65 as you type, so with Untitled 3000 0.6.0 or later it compiles only in a
+   folder you trusted: elsewhere it says so, and after *Project: Trust This Folder* it
+   compiles. Older editors have no trusted folders; there it compiles once you open it.
 2. **Read it.** For each C function: its name and total (`Σ 95-102 cycles · 62 bytes`);
    for each C line: its text and the sum of all its instructions (a line whose code comes
    in pieces, like a `for`, shows the same sum at each piece); for each instruction: its
@@ -322,7 +327,8 @@ ask: build untrusted sources the way you would run untrusted programs. cc65, ca6
 have no plugins either; a C build (and the check on save) reads the files the sources
 include. The check on save runs without a command from you, so with Untitled 3000 0.6.0 or
 later it runs only in a trusted folder (like KickAssembler); on older editors it runs when
-your user setting has it on (the default).
+your user setting has it on (the default). The same goes for the 6502 Code pane, which
+compiles as you type (on older editors only once you open it, by command).
 
 ## What it does
 

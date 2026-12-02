@@ -16,6 +16,8 @@ from dataclasses import dataclass, field
 
 from . import opcodes as op
 
+# the line breaks the editor knows
+EOL = re.compile(r"\r\n|\r|\n")
 NUMBER = re.compile(r"\$[0-9A-Fa-f]+|%[01]+|\b\d+\b|'[^']'")
 STRING = re.compile(r'"(?:\\.|[^"\\])*"')
 WORD = re.compile(r"[A-Za-z_.@!][\w.@]*")
@@ -501,7 +503,9 @@ def cycles(line: Line, symbols: dict[str, int]) -> Cycles | None:
 
 def parse(text: str) -> tuple[list[Line], dict[str, int], dict[str, int]]:
     """The lines, the constants' values and where each label / constant is defined."""
-    lines = [parse_line(i, t) for i, t in enumerate(text.splitlines())]
+    # the editor's line breaks only (\r\n, \r, \n): str.splitlines() also breaks at \f,
+    # \x1c-\x1e, \x85, \u2028 …, and the line numbers would no longer be the tab's
+    lines = [parse_line(i, t) for i, t in enumerate(EOL.split(text))]
     symbols: dict[str, int] = {}
     defined: dict[str, int] = {}
     zp = zero_page_names(lines)

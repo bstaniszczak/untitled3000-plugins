@@ -20,7 +20,9 @@ All notable changes to this plugin are documented here. The format follows
   bands per C line. The pane's optimisation (none, `-O`, `-Oi`, `-Or`, `-Os`) is kept per
   tab and overrides `c64_asm.cc65_optimize` for the pane only. cc65 and its arguments come
   from `c64_asm.cl65` / `c64_asm.cc65_args` (user settings only); cc65's errors show in the
-  pane.
+  pane. Like the check on save, with Untitled 3000 0.6.0 (`ctx.is_trusted`) the pane
+  compiles only in a trusted folder (it says how to trust it, and compiles on
+  `trust_changed`); nothing is compiled without cc65's library folder.
 - **ca65** as an assembler (`c64_asm.assembler` = `ca65`, or picked from the syntax:
   `.segment "CODE"`, `.proc` … `.endproc`, `.import` / `.export`, `.res`, `@local:` and
   unnamed `:` labels …). `.s` files get the features when they are 6502 code: ca65's
@@ -30,8 +32,9 @@ All notable changes to this plugin are documented here. The format follows
 - A pure ca65 program (no `.c` in the folder) builds from the folder's `.s` files with
   `ca65 -t c64 -g` and `ld65 -C c64-asm.cfg -u __EXEHDR__` (cc65's stock configuration with
   its BASIC header, `10 SYS 2061`) into `build/<main>.prg` with the debug file, labels and
-  map; a `-C` in `c64_asm.ld65_args` replaces the configuration. A `.s` file in a folder
-  with `.c` files builds the folder's C program. ca65's errors become diagnostics.
+  map; a `-C` (or `-t`) in `c64_asm.ld65_args` replaces the configuration. The
+  configuration and `c64.lib` come from cc65's library folder by their full paths (not
+  built without it). A `.s` file in a folder with `.c` files builds the folder's C program. ca65's errors become diagnostics.
 - Debugging ca65: breakpoints in `.s` files from ld65's debug file, in pure ca65 programs
   and in the `.s` files of C programs; stopped in a `.s` file, F10 / F11 / Shift+F11 step
   by instructions, on a C line by C lines.
@@ -87,6 +90,12 @@ All notable changes to this plugin are documented here. The format follows
   step-by-step "Using it with C", what a C build compiles, the new settings and the
   limitations (no locals, C64 target only, cc65's C dialect, optimisation and line
   mapping).
+
+### Fixed
+
+- Assembly files are split into lines at `\r\n`, `\r` and `\n` only, as the editor does:
+  a form feed, `\x85` or U+2028 in a file no longer shifts the colours, cycles, hovers and
+  F12 targets of the lines below it (CRLF files were fine).
 
 ## [0.1.0] - 2026-12-02
 

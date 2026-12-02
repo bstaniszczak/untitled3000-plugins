@@ -231,7 +231,7 @@ def test_the_6502_code_pane(frame: Any, tmp_path: Path) -> None:
     compiles the buffer, the rows know their C lines and cycles, an edit compiles again and
     the pane's optimisation choice applies."""
     path = tmp_path / "main.c"
-    path.write_text(C_MAIN)
+    path.write_text(C_MAIN, encoding="utf-8", newline="\n")  # the same on Windows
     frame.open_file(path)
     assert pump(lambda: frame.find_view(path.resolve()) is not None, timeout=TIMEOUT)
     view = frame.find_view(path.resolve())
@@ -295,7 +295,8 @@ def test_a_ca65_file(frame: Any, tmp_path: Path) -> None:
     with cc65 it builds into a .prg with the BASIC header, with VICE too it stops at a
     breakpoint in the .s file."""
     path = tmp_path / "game.s"
-    path.write_text(CA65_SRC)
+    # "\n" line ends on Windows too: the F12 position below is an offset into CA65_SRC
+    path.write_text(CA65_SRC, encoding="utf-8", newline="\n")
     frame.open_file(path)
     assert pump(lambda: frame.find_view(path.resolve()) is not None, timeout=TIMEOUT)
     view = frame.find_view(path.resolve())
@@ -316,6 +317,17 @@ def test_a_ca65_file(frame: Any, tmp_path: Path) -> None:
     api_view = next(v for v in plugin.ctx.window.views() if v.path == path.resolve())
     [loc] = plugin.definition(api_view, CA65_SRC.index("bne @loop") + 5)
     assert loc.line == 4
+    # a CRLF file (as on Windows): the buffer keeps its \r\n, positions come from its text
+    crlf = tmp_path / "crlf" / "game.s"
+    crlf.parent.mkdir()
+    crlf.write_bytes(CA65_SRC.replace("\n", "\r\n").encode())
+    frame.open_file(crlf)
+    assert pump(lambda: frame.find_view(crlf.resolve()) is not None, timeout=TIMEOUT)
+    crlf_view = next(v for v in plugin.ctx.window.views() if v.path == crlf.resolve())
+    assert "\r\n" in crlf_view.text()
+    [loc] = plugin.definition(crlf_view, crlf_view.text().index("bne @loop") + 5)
+    assert (loc.line, loc.column) == (4, 0)
+    frame.focus_view(view)
     if not shutil.which("cl65"):
         return
     assert frame.run_command("c64_asm.build")

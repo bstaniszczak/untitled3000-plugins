@@ -182,6 +182,12 @@ def sources_for(source: Path) -> tuple[list[Path], list[Path]] | str:
     return c_files + s_files, skipped
 
 
+def own_config(settings: CSettings) -> bool:
+    """Whether the user's ``ld65_args`` name a configuration or target (ld65 takes one)."""
+    return any(a in LD65_CONFIG_ARGS or a.startswith(("--config=", "--target="))
+               for a in settings.ld65_args)  # fmt: skip
+
+
 def has_c_files(folder: Path) -> bool:
     """Whether ``folder`` holds a ``.c`` file (worker thread: it lists the folder). A
     ``.s`` file there is part of a cc65 C program, so it is ca65's."""
@@ -224,8 +230,9 @@ def asm_plan(
     """A pure ca65 program: each ``.s`` assembled by ca65 (``-t c64 -g``) into ``obj/``,
     linked by ld65 with the stock ``c64-asm.cfg`` and cc65's BASIC header (``-u
     __EXEHDR__``, from ``c64.lib``), the debug file, VICE labels and a map. With a
-    ``-C`` / ``--config`` of the user's own in ``c64_asm.ld65_args`` that config is used
-    instead (and no BASIC header is asked for)."""
+    ``-C`` / ``--config`` (or ``-t``) of the user's own in ``c64_asm.ld65_args`` that is
+    used instead (and no BASIC header is asked for). The install's configuration and
+    ``c64.lib`` go by their full paths, as in :func:`plan`."""
     names = [p for p in sources if p.suffix.lower() == ".s"]
     main = next((p for p in names if p.stem.lower() == "main"), None)
     name = (main or source).stem
@@ -233,11 +240,10 @@ def asm_plan(
     prg = out_dir / f"{name}.prg"
     dbg, lbl, mapfile = (out_dir / f"{name}{ext}" for ext in (".dbg", ".lbl", ".map"))
     home = suite.home
-    asminc = ["--include-dir", str(home / "asminc")] if home else []
-    libs = ["--lib-path", str(home / "lib"), "--cfg-path", str(home / "cfg")] if home else []
-    own_config = any(a in ("-C", "--config") or a.startswith("--config=")
-                     for a in settings.ld65_args)  # fmt: skip
-    config = [] if own_config else ["-C", "c64-asm.cfg", "-u", "__EXEHDR__"]
+    asminc = ["--include-dir", str(home / "asminc")]
+    libs = ["--lib-path", str(home / "lib"), "--cfg-path", str(home / "cfg")]
+    config = [] if own_config(settings) else [
+        "-C", str(home / "cfg" / "c64-asm.cfg"), "-u", "__EXEHDR__"]  # fmt: skip
     steps: list[list[str]] = []
     objects: list[str] = []
     for src in sources:
@@ -247,7 +253,7 @@ def asm_plan(
         objects.append(str(out))
     steps.append([suite.ld65, *config, *libs, "-o", str(prg), "--dbgfile", str(dbg),
                   "-Ln", str(lbl), "-m", str(mapfile), *settings.ld65_args, *objects,
-                  f"{TARGET}.lib"])  # fmt: skip
+                  str(home / "lib" / f"{TARGET}.lib")])  # fmt: skip
     return asm.Build("ca65", steps[0], prg, lbl, None, source, steps=tuple(steps),
                      debug_info=dbg, extra_outputs=(mapfile, obj))  # fmt: skip
 
@@ -288,9 +294,7 @@ def plan(
     inc = ["--include-dir", str(home / "include")]
     asminc = ["--include-dir", str(home / "asminc")]
     libs = ["--lib-path", str(home / "lib"), "--cfg-path", str(home / "cfg")]
-    own_config = any(a in LD65_CONFIG_ARGS or a.startswith(("--config=", "--target="))
-                     for a in settings.ld65_args)  # fmt: skip
-    config = [] if own_config else ["-C", str(home / "cfg" / f"{TARGET}.cfg")]
+    config = [] if own_config(settings) else ["-C", str(home / "cfg" / f"{TARGET}.cfg")]
     steps: list[list[str]] = []
     objects: list[str] = []
     for src in sources:

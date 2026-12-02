@@ -166,15 +166,20 @@ def test_asm_plan(tmp_path: Path) -> None:
     assert b.steps[0] == ["/x/ca65", "-t", "c64", "-g", "--include-dir", str(home / "asminc"),
                           "-o", str(out / "obj" / "irq.s.o"), str(tmp_path / "irq.s")]  # fmt: skip
     assert b.steps[-1] == [
-        "/x/ld65", "-C", "c64-asm.cfg", "-u", "__EXEHDR__", "--lib-path", str(home / "lib"),
-        "--cfg-path", str(home / "cfg"), "-o", str(out / "main.prg"), "--dbgfile",
-        str(out / "main.dbg"), "-Ln", str(out / "main.lbl"), "-m", str(out / "main.map"),
-        str(out / "obj" / "irq.s.o"), str(out / "obj" / "main.s.o"), "c64.lib",
+        "/x/ld65", "-C", str(home / "cfg" / "c64-asm.cfg"), "-u", "__EXEHDR__", "--lib-path",
+        str(home / "lib"), "--cfg-path", str(home / "cfg"), "-o", str(out / "main.prg"),
+        "--dbgfile", str(out / "main.dbg"), "-Ln", str(out / "main.lbl"), "-m",
+        str(out / "main.map"), str(out / "obj" / "irq.s.o"), str(out / "obj" / "main.s.o"),
+        str(home / "lib" / "c64.lib"),
     ]  # fmt: skip
     own = cc65.CSettings(ld65_args=["-C", "/cfg/my.cfg"])
     b = cc65.asm_plan(tmp_path / "irq.s", sources, suite(tmp_path), own, out)
-    assert "c64-asm.cfg" not in b.steps[-1] and "__EXEHDR__" not in b.steps[-1]
+    assert not any("c64-asm.cfg" in a for a in b.steps[-1]) and "__EXEHDR__" not in b.steps[-1]
     assert b.steps[-1][b.steps[-1].index("-C") + 1] == "/cfg/my.cfg"
+    # ld65 takes one -C / -t: the user's -t replaces the plugin's -C as well
+    b = cc65.asm_plan(tmp_path / "irq.s", sources, suite(tmp_path),
+                      cc65.CSettings(ld65_args=["-t", "c64"]), out)  # fmt: skip
+    assert "-C" not in b.steps[-1]
 
 
 def test_c_files_and_too_many_sources(tmp_path: Path) -> None:
@@ -230,6 +235,41 @@ def test_gnu_and_plain_s_files(tmp_path: Path) -> None:
     assert not c64.is_asm(view)  # the GNU file still is not
 
 
+class EditorLinesView(View):
+    """Lines as the editor has them: broken at \r\n, \r and \n only, a line's region
+    without its line break (a CRLF file on Windows keeps its \r\n in the buffer)."""
+
+    def _line_starts(self) -> list[int]:
+        return [0] + [m.end() for m in parse.EOL.finditer(self._text)]
+
+    def line_region(self, line: int) -> api.Region:
+        starts = self._line_starts()
+        begin = starts[line]
+        end = len(self._text) if line + 1 >= len(starts) else starts[line + 1]
+        while end > begin and self._text[end - 1] in "\r\n":
+            end -= 1
+        return api.Region(begin, end)
+
+
+@pytest.mark.parametrize("eol", ["\r\n", "\r"])
+def test_go_to_label_in_a_crlf_file(tmp_path: Path, eol: str) -> None:
+    """Positions in a CRLF (or CR) buffer: the label's line is the tab's line; a form feed
+    or U+2028 in a comment does not shift the lines (str.splitlines breaks there, the editor
+    does not)."""
+    text = CA65.replace("; a ca65 program", "; a ca65 program \f page \u2028 two")
+    text = text.replace("\n", eol)
+    ctx, _, _, c64 = start(tmp_path)
+    view = EditorLinesView(text, tmp_path / "crlf.s")
+    ctx.window._views.append(view)  # type: ignore[attr-defined]
+    [loc] = c64.definition(view, text.index("bne @loop") + 5) or []
+    assert (loc.line, loc.column) == (7, 0)
+    assert view.substr(view.line_region(loc.line)).startswith("@loop:")
+    [loc] = c64.definition(view, text.index("stx BORDER") + 5) or []
+    assert loc.line == 2
+    h = c64.hover(view, text.index("bne @loop") + 5)
+    assert h is not None and "line 8" in h.markdown
+
+
 def test_hover_and_go_to_label(tmp_path: Path) -> None:
     ctx, _, view, c64 = start(tmp_path)
     text = view.text()
@@ -258,7 +298,8 @@ def test_build_a_pure_ca65_program(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     run(ctx, window, view, "build")  # type: ignore[arg-type]
     ctx.drain()
     assert [Path(a[0]).name for a in ran] == ["ca65", "ca65", "ld65"]
-    assert "c64-asm.cfg" in ran[-1] and "__EXEHDR__" in ran[-1]
+    assert str(tmp_path / "cc65home" / "cfg" / "c64-asm.cfg") in ran[-1]
+    assert "__EXEHDR__" in ran[-1]
     assert "C64: game.prg built (2 bytes, ca65)" in window.statuses
     assert sorted(p.name for p in tmp_path.iterdir()) == ["build", "game.s", "irq.s"]
 

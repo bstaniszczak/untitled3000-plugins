@@ -11,7 +11,13 @@ tab and overrides ``c64_asm.cc65_optimize`` for the pane only.
 
 cc65 and its arguments come from the same user-layer settings as the C build
 (``c64_asm.cl65``, ``c64_asm.cc65_args``); include folders: the file's own folder and cc65's
-``include`` folder. Nothing is written outside a temporary folder.
+``include`` folder (no compile without cc65's library folder, as for a build). Nothing is
+written outside a temporary folder.
+
+The pane compiles as you type, without a command, like the check on save: on an editor
+that knows trust (0.6.0, ``ctx.is_trusted``) only in a trusted folder — elsewhere the pane
+says how to trust it and compiles once the folder is trusted (``trust_changed``). Older
+editors have no trust; there the pane compiles once you open it.
 """
 
 from __future__ import annotations
@@ -28,6 +34,7 @@ if TYPE_CHECKING:
 PROVIDER = "code"
 HIGHLIGHT = "c64_asm.code_line"
 DEBOUNCE_MS = 600
+TRUST_COMMAND = "Project: Trust This Folder"
 MAX_SOURCE_TEXT = 160  # characters of a C line shown above its code
 
 
@@ -43,6 +50,12 @@ class CodeView:
             PROVIDER, title="6502", entry="web/cview.html", globs=["*.c"], placement="side",
             mode="toggle", factory=self.factory, debounce_ms=DEBOUNCE_MS, applies=self.applies,
         )  # fmt: skip
+        if hasattr(self.ctx, "is_trusted"):  # editor 0.6.0: compile once a folder is trusted
+            self.ctx.events.on("trust_changed", self.on_trust_changed)
+
+    def on_trust_changed(self, _e: Any = None) -> None:
+        for session in list(self.sessions.values()):
+            session.compile()
 
     def applies(self, view: api.View) -> bool:
         return self.c64.c.is_c64(view)
@@ -110,14 +123,21 @@ class CodeSession(api.PreviewSession):
         text = view.text()
         path = view.path
         cl65, opt, extra = self.owner.settings(self.state.get("opt"))
+        if self.owner.c64.trusted(path) is False:
+            self.job = None
+            self.last = {
+                "kind": "result", "label": f"cc65 · {path.name}", "rows": [], "opt": opt,
+                "error": f"This folder is not trusted: the 6502 code pane runs cc65 on the file "
+                         f"as you type. Run {TRUST_COMMAND} if you trust it.",
+            }  # fmt: skip
+            self.surface.post(self.last)
+            return
 
         def work() -> tuple[str, cgen.Result]:
             suite = cc65.find_suite(cl65)
             if isinstance(suite, str):
                 return "", cgen.Result(error=suite)
-            include = [path.parent]
-            if suite.home is not None:
-                include.append(suite.home / "include")
+            include = [path.parent, suite.home / "include"]
             result = cgen.compile_text(suite.cc65, text, path.name, opt=opt, include_dirs=include,
                                        extra=extra, cwd=path.parent, job=job)  # fmt: skip
             return f"cc65 {'' if opt.lower() == 'none' else opt} · {path.name}", result

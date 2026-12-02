@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from untitled3000 import api
 
-from c64_asm import cgen, cview
+from c64_asm import cc65, cgen, cview
 
 from .test_cgen import GEN
 from .test_csupport import fake_suite, run, start
@@ -20,6 +20,9 @@ from .test_plugin import Provider, Surface
 MAIN_C = "#include <c64.h>\n" + "\n" * 3 + "int add(int a, int b) { return a + b; }\n" + "\n" * 4
 MAIN_C += "    for (i = 0; i < 10; ++i) {\n        VIC.bordercolor = i;\n"
 MAIN_C += '\n\n    if (n > 3) cputs("hi");\n'
+
+
+REAL_FIND_SUITE = cc65.find_suite
 
 
 class StateSurface(Surface):
@@ -183,3 +186,52 @@ def test_hover_and_click_go_to_the_c_line(tmp_path: Path, monkeypatch: pytest.Mo
 def test_the_key_needs_a_c64_c_file(tmp_path: Path) -> None:
     ctx, _, _, _ = start(tmp_path, text="#include <c64.h>\n", name="x.h")
     assert ("c64_asm.c_file", False) in ctx.contexts and ("c64_asm.file", True) in ctx.contexts
+
+
+def test_the_pane_compiles_only_in_a_trusted_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pane runs cc65 as you type, like the check on save: with ctx.is_trusted (editor
+    0.6.0) not in an untrusted folder — the pane says how to trust it — and once the folder
+    is trusted (trust_changed) it compiles. Editor 0.5.0 (no is_trusted): the other tests."""
+    ctx, _, _, c64, surface, session, calls = pane(tmp_path, monkeypatch)
+    trusted = False
+    ctx.is_trusted = lambda path=None: trusted  # type: ignore[attr-defined]
+    session.shown()
+    ctx.drain()
+    assert calls == []
+    [msg] = results(surface)
+    assert "not trusted" in msg["error"] and cview.TRUST_COMMAND in msg["error"]
+    assert msg["rows"] == []
+    trusted = True
+    c64.code_view.on_trust_changed()
+    ctx.drain()
+    assert len(calls) == 1 and results(surface)[-1]["error"] is None
+
+
+def test_trust_changed_is_followed_on_an_editor_with_trust(tmp_path: Path) -> None:
+    from c64_asm import main as plugin
+
+    from .test_csupport import Window
+    from .test_plugin import Ctx
+
+    old = Ctx(Window(tmp_path))
+    plugin.activate(old)
+    assert not [n for n, _ in old.events.handlers if n == "trust_changed"]  # type: ignore[attr-defined]
+    new = Ctx(Window(tmp_path))
+    new.is_trusted = lambda path=None: True  # type: ignore[attr-defined]
+    plugin.activate(new)
+    assert [n for n, _ in new.events.handlers if n == "trust_changed"]  # type: ignore[attr-defined]
+
+
+def test_no_compile_without_cc65s_library_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As for a build: without cc65's library folder cc65 is not run, the pane says why."""
+    ctx, _, _, _, surface, session, calls = pane(tmp_path, monkeypatch)
+    monkeypatch.setattr(cview.cc65, "find_suite", REAL_FIND_SUITE)
+    monkeypatch.setattr(cview.cc65, "library_home", lambda _exe: None)
+    monkeypatch.setattr(cview.cc65.asm, "find_program", lambda n, **kw: n)
+    session.shown()
+    ctx.drain()
+    assert calls == [] and "CC65_HOME" in results(surface)[-1]["error"]
