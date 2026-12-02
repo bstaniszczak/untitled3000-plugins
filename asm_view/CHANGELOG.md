@@ -6,6 +6,8 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-02
+
 ### Security
 - `compile_commands.json` is used only when the editor trusts the file's folder
   (`ctx.is_trusted`, Untitled 3000 0.6.0); otherwise (or on an editor without trust) only
@@ -69,5 +71,6 @@ The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
   from the user settings only; a project's values for them are ignored (said once).
 - Compile errors in the pane; for Rust and Go (no language server) also as diagnostics.
 
+[0.2.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/asm_view/v0.2.0
 [0.1.1]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/asm_view/v0.1.1
 [0.1.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/asm_view/v0.1.0
