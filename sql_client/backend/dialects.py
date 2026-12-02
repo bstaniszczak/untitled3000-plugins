@@ -8,9 +8,20 @@ needed, so a missing one only affects its own dialect.
   ``PGPASSWORD`` / ``~/.pgpass``.
 * MySQL / MariaDB — PyMySQL: autocommit, ``SET SESSION TRANSACTION READ ONLY``,
   ``KILL QUERY`` from a second connection; rows are streamed (``SSCursor``). Without a
-  password: ``MYSQL_PWD``, then the ``[client]`` section of ``~/.my.cnf``.
+  password: ``MYSQL_PWD``, then the ``[client]`` section of ``~/.my.cnf``. Never
+  ``LOAD DATA LOCAL`` (``local_infile`` is off whatever the options say).
 * SQLite — the standard library: ``mode=ro`` (read-only) or ``mode=rw`` URIs (``rwc``
   with the option ``"create": true``), ``interrupt()``.
+
+A **project connection** (``cfg["layer"] == "project"``, ``cfg["root"]`` its folder) gets the
+rules of :mod:`policy` once more here — only its harmless options, files inside the project
+(links followed one by one, before anything opens them) — and **none of this machine's
+credentials**: no ``MYSQL_PWD`` or ``~/.my.cnf``; for libpq an explicit empty password (not
+``PGPASSWORD``), a password file that does not exist (not ``~/.pgpass``), no service (a
+``PGSERVICE`` in the environment refuses the connection), no client certificate
+(``sslcertmode=disable``) and no Windows / Kerberos single sign-on
+(``require_auth=!gss,!sspi``: libpq would answer a server's SSPI request with the Windows
+login's NTLM handshake). Its password is the one the editor sends, or none.
 """
 
 from __future__ import annotations
@@ -24,9 +35,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from . import policy
+
 DIALECTS = ("postgresql", "mysql", "sqlite")
 CONNECT_TIMEOUT_S = 10
+CATALOG_READ_TIMEOUT_S = 30
+"""PyMySQL's read / write timeout of a schema cache connection (its catalog queries)."""
 APP_NAME = "Untitled 3000"
+NO_PASSFILE = str(Path(__file__).with_name("no-such.pgpass"))
+"""The libpq password file of a project connection: one that does not exist."""
+PROJECT_REQUIRE_AUTH = "!gss,!sspi"
+LIBPQ_REQUIRE_AUTH = 160000
+"""The first libpq with ``require_auth`` and ``sslcertmode`` (16)."""
+_CLIENT_LOCAL_FILES = 1 << 7  # PyMySQL's CLIENT.LOCAL_FILES capability
 
 
 class ConnectError(Exception):
@@ -62,6 +83,37 @@ def _clean(params: Mapping[str, Any]) -> dict[str, Any]:
 
 def _first_line(text: str) -> str:
     return text.strip().splitlines()[0] if text.strip() else text
+
+
+def is_project(cfg: Mapping[str, Any]) -> bool:
+    """A connection from a project's ``.untitled/project.json``."""
+    return cfg.get("layer") == policy.PROJECT
+
+
+def _root(cfg: Mapping[str, Any]) -> str | None:
+    return str(cfg.get("root") or "") or None
+
+
+def driver_options(dialect_name: str, cfg: Mapping[str, Any]) -> dict[str, Any]:
+    """``cfg["options"]`` as the driver may get them (:func:`policy.check_options` by the
+    connection's layer); a project's files followed link by link — a link out of the project
+    raises :class:`ConnectError` before anything opens it."""
+    project = is_project(cfg)
+    root = _root(cfg)
+    options = policy.check_options(
+        dialect_name,
+        cfg.get("options") or {},
+        layer=policy.PROJECT if project else policy.USER,
+        root=root,
+    )[0]
+    if project:
+        for key in sorted(policy.PATH_OPTIONS & options.keys()):
+            if key == "sslrootcert" and options[key] == "system":
+                continue
+            why = policy.escapes_root(str(options[key]), root or "")
+            if why is not None:
+                raise ConnectError(f'the option "{key}": {why}')
+    return options
 
 
 class Dialect:
@@ -117,9 +169,8 @@ class Postgres(Dialect):
     concurrent_results = True
     server_cursor = True
 
-    def connect(self, cfg: Mapping[str, Any], password: str | None) -> Any:
-        import psycopg
-
+    def params(self, cfg: Mapping[str, Any], password: str | None) -> dict[str, Any]:
+        """The keyword arguments of ``psycopg.connect`` (without ``autocommit``)."""
         params = _clean(
             {
                 "host": cfg.get("host"),
@@ -129,9 +180,32 @@ class Postgres(Dialect):
                 "password": password,
                 "connect_timeout": CONNECT_TIMEOUT_S,
                 "application_name": APP_NAME,
-                **dict(cfg.get("options") or {}),
+                **driver_options(self.name, cfg),
             }
         )
+        if is_project(cfg):
+            # none of this machine's credentials for a server a project file names
+            if os.environ.get("PGSERVICE"):
+                raise ConnectError(
+                    "PGSERVICE is set in the environment: a project connection does not use "
+                    "libpq services (they can hold passwords) — put the connection in your "
+                    "user settings"
+                )
+            params["password"] = password if password is not None else ""  # not PGPASSWORD
+            params["passfile"] = NO_PASSFILE  # not ~/.pgpass, not PGPASSFILE
+            params["require_auth"] = PROJECT_REQUIRE_AUTH  # no SSPI / Kerberos sign-on
+            params["sslcertmode"] = "disable"  # no client certificate of this machine
+        return params
+
+    def connect(self, cfg: Mapping[str, Any], password: str | None) -> Any:
+        import psycopg
+
+        params = self.params(cfg, password)
+        if is_project(cfg) and psycopg.pq.version() < LIBPQ_REQUIRE_AUTH:
+            raise ConnectError(
+                f"project connections need libpq 16 or newer (this is {psycopg.pq.version()}):"
+                " older ones cannot refuse single sign-on and client certificates"
+            )
         try:
             conn = psycopg.connect(autocommit=True, **params)
         except psycopg.OperationalError as e:
@@ -146,6 +220,8 @@ class Postgres(Dialect):
                 )
             )
             raise ConnectError(_first_line(text), auth=auth) from None
+        except (psycopg.Error, TypeError, ValueError) as e:  # a bad option
+            raise ConnectError(_first_line(str(e)) or type(e).__name__) from None
         if cfg.get("read_only"):
             conn.execute("SET default_transaction_read_only = on")
         return conn
@@ -218,9 +294,13 @@ class MySQL(Dialect):
     name = "mysql"
 
     def _params(self, cfg: Mapping[str, Any], password: str | None) -> dict[str, Any]:
+        try:
+            port = int(cfg.get("port") or 3306)
+        except (TypeError, ValueError):
+            raise ConnectError(f"bad port {cfg.get('port')!r}") from None
         params: dict[str, Any] = {
             "host": cfg.get("host") or "localhost",
-            "port": int(cfg.get("port") or 3306),
+            "port": port,
             "user": cfg.get("user") or None,
             "database": cfg.get("database") or None,
             "connect_timeout": CONNECT_TIMEOUT_S,
@@ -228,28 +308,38 @@ class MySQL(Dialect):
             "charset": "utf8mb4",
             "program_name": APP_NAME,
         }
-        if password is None:
+        project = is_project(cfg)
+        if password is None and not project:  # a project connection: never MYSQL_PWD
             password = os.environ.get("MYSQL_PWD")
         params["password"] = password or ""
-        options = dict(cfg.get("options") or {})
-        if "read_default_file" not in options and not password:
-            mycnf = Path.home() / ".my.cnf"
+        options = driver_options(self.name, cfg)
+        if not project and "read_default_file" not in options and not password:
+            mycnf = Path.home() / ".my.cnf"  # a project connection: never ~/.my.cnf
             if mycnf.is_file():
                 options["read_default_file"] = str(mycnf)
         params.update(options)
+        params["local_infile"] = False  # LOAD DATA LOCAL: a server could read any file
+        if "client_flag" in params:
+            try:
+                params["client_flag"] = int(params["client_flag"]) & ~_CLIENT_LOCAL_FILES
+            except (TypeError, ValueError):
+                raise ConnectError(f"bad client_flag {params['client_flag']!r}") from None
+        if cfg.get("catalog"):  # the schema cache: its catalog queries never hang for ever
+            params["read_timeout"] = params["write_timeout"] = CATALOG_READ_TIMEOUT_S
         return params
 
     def connect(self, cfg: Mapping[str, Any], password: str | None) -> Any:
         import pymysql
 
+        params = self._params(cfg, password)
         try:
-            conn = pymysql.connect(**self._params(cfg, password))
+            conn = pymysql.connect(**params)
         except pymysql.err.OperationalError as e:
             code = e.args[0] if e.args else None
             msg = e.args[1] if len(e.args) > 1 else str(e)
             raise ConnectError(str(msg), auth=code == MYSQL_ACCESS_DENIED) from None
-        except (pymysql.err.MySQLError, OSError) as e:
-            raise ConnectError(str(e)) from None
+        except (pymysql.err.MySQLError, OSError, TypeError, ValueError, LookupError) as e:
+            raise ConnectError(str(e) or type(e).__name__) from None
         if cfg.get("read_only"):
             with conn.cursor() as cur:
                 cur.execute("SET SESSION TRANSACTION READ ONLY")
@@ -333,7 +423,22 @@ class SQLite(Dialect):
         path = str(cfg.get("path") or "")
         if not path:
             raise ConnectError('no SQLite database file ("path") is set')
-        options = dict(cfg.get("options") or {})
+        options = driver_options(self.name, cfg)
+        if is_project(cfg) and path != ":memory:":
+            # the text first (no network path, nothing outside the project), then link by
+            # link — all before resolve() and sqlite3 open anything
+            root = _root(cfg) or ""
+            full, why = policy.project_path(path, root or None)
+            if full is None:
+                raise ConnectError(f"{path}: {why}")
+            why = policy.escapes_root(full, root)
+            if why is not None:
+                raise ConnectError(why)
+            path = full
+        try:
+            timeout = float(options.get("timeout", 5.0))
+        except (TypeError, ValueError):
+            raise ConnectError(f"bad timeout {options.get('timeout')!r}") from None
         uri = sqlite_uri(
             path, read_only=bool(cfg.get("read_only")), create=bool(options.get("create"))
         )
@@ -341,7 +446,7 @@ class SQLite(Dialect):
             conn = sqlite3.connect(
                 uri,
                 uri=True,
-                timeout=float(options.get("timeout", 5.0)),
+                timeout=timeout,
                 check_same_thread=False,
                 isolation_level=None,  # autocommit: BEGIN / COMMIT are the user's
             )

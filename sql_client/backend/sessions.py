@@ -164,7 +164,7 @@ class ResultSet:
 
 
 def _config_key(cfg: Mapping[str, Any]) -> tuple[Any, ...]:
-    keys = ("dialect", "host", "port", "database", "user", "path", "read_only")
+    keys = ("dialect", "host", "port", "database", "user", "path", "read_only", "layer", "root")
     opts = cfg.get("options") or {}
     return (*[cfg.get(k) for k in keys], tuple(sorted((str(k), repr(v)) for k, v in opts.items())))
 
