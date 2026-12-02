@@ -14,6 +14,7 @@ import json
 import shutil
 import sqlite3
 import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -218,17 +219,28 @@ def test_the_databases_tree_loads_lazily(frame: Any, tmp_path: Path) -> None:
 def test_completion_offers_the_columns_after_an_alias(frame: Any, tmp_path: Path) -> None:
     view = focused(frame, open_sql(frame, tmp_path / "c.sql", "select  from items i"))
     tab_of(view)
-    view.GotoPos(len("select "))
     feats = frame.lsp.features
-    for ch in "i.":  # typed as the keyboard would: "." is the provider's trigger
-        view.AddText(ch)
-        frame.lsp.char_typed(view, ord(ch))
-        frame.lsp.caret_moved(view)
 
     def labels() -> list[str]:
         return [r.label for r in feats.popup().rows] if feats.completion_visible() else []
 
-    assert pump(lambda: labels() == ["id", "name"], timeout=TIMEOUT), labels()
+    # In this test the first "." is the backend's first request: it starts the process,
+    # connects and reads the schema, which on a slow CI machine takes longer than the
+    # provider's 2 s timeout (COMPLETE_TIMEOUT_S) — that answer is dropped and nothing asks
+    # again. So, like a user would, type "i." again until the list comes (the backend is
+    # warm by then); the overall limit stays TIMEOUT.
+    deadline = time.monotonic() + TIMEOUT
+    while True:
+        view.SetText("select  from items i")
+        view.GotoPos(len("select "))
+        for ch in "i.":  # typed as the keyboard would: "." is the provider's trigger
+            view.AddText(ch)
+            frame.lsp.char_typed(view, ord(ch))
+            frame.lsp.caret_moved(view)
+        if pump(lambda: labels() == ["id", "name"], timeout=5) or time.monotonic() > deadline:
+            break
+        feats.completion_cancel()
+    assert labels() == ["id", "name"], labels()
     feats.completion_accept()
     assert view.GetLine(0).startswith("select i.id from items i")
 
