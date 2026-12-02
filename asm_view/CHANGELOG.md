@@ -6,6 +6,8 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-02
+
 The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
 
 ### Added
@@ -34,3 +36,5 @@ The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
 - The settings that name programs or flags (`cc`, `cxx`, `cflags`, `rustc`, `go`) are read
   from the user settings only; a project's values for them are ignored (said once).
 - Compile errors in the pane; for Rust and Go (no language server) also as diagnostics.
+
+[0.1.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/asm_view/v0.1.0
