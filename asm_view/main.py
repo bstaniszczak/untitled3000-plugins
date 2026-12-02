@@ -13,7 +13,6 @@ Only ``untitled3000.api`` and the standard library are imported here.
 from __future__ import annotations
 
 import asyncio
-import shutil
 from typing import Any
 
 from untitled3000 import api
@@ -73,6 +72,11 @@ class AsmView:
             extra=[str(x) for x in extra] if isinstance(extra, list) else [],
             edition=str(get("rust_edition", "2021") or "2021"),
         )
+
+    def stop_all(self) -> None:
+        """The plugin stops: kill every running compile."""
+        for session in list(self.sessions.values()):
+            session.stop()
 
     def factory(self, view: api.View, surface: api.WebSurface) -> AsmSession | None:
         session = AsmSession(self, view, surface)
@@ -165,7 +169,8 @@ class AsmSession(api.PreviewSession):
                 opts.go,
                 tc.db_compiler_lookup(entry),
             }
-            which = {n: shutil.which(n) for n in names if n}
+            # absolute paths from PATH's absolute folders only (never the current folder)
+            which = {n: tc.find_program(n) for n in names if n}
             plan = tc.plan(lang, path, opts, which=which, db_entry=entry)
             if isinstance(plan, str):
                 return "", False, runner.Result(error=plan)
@@ -293,3 +298,4 @@ def activate(ctx: api.PluginContext) -> None:
         mode="toggle", factory=plugin.factory, debounce_ms=600,
     )  # fmt: skip
     ctx.commands.register(f"{NAME}.show", plugin.cmd_show)
+    ctx.on_dispose(plugin.stop_all)

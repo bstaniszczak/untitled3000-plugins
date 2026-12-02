@@ -91,6 +91,7 @@ class CSupport:
         self.index_error: str | None = None
         self.index_failed = 0.0  # time.monotonic() of the last failure
         self.checks: dict[str, int] = {}  # path -> the latest scheduled check
+        self.check_errors: set[str] = set()  # why a check did not run, reported once
 
     # -- which C files ----------------------------------------------------------------------------
     def files_setting(self) -> str:
@@ -169,8 +170,6 @@ class CSupport:
             suite = cc65.find_suite(name)
             if isinstance(suite, str):
                 return suite
-            if suite.home is None:
-                return "cc65's library folder (include/) not found; set CC65_HOME"
             return suite.home, cheaders.build(suite.home / "include")
 
         def done(result: tuple[Path, cheaders.Index] | str) -> None:
@@ -194,6 +193,7 @@ class CSupport:
         self.index = None
         self.home = None
         self.index_error = None
+        self.check_errors.clear()
         self.folders.clear()
         self.redecorate()
 
@@ -210,7 +210,7 @@ class CSupport:
             return None
         reg = api.Region(region.a + token.start(), region.a + token.end())
         word = token.group(0)
-        if word[0].isdigit():
+        if word[0].isascii() and word[0].isdigit():
             value = parse.value(word, {})
             if value is None:
                 return None
@@ -399,9 +399,13 @@ class CSupport:
         self.decorate(view)  # an #include <c64.h> may have been added
         if not self.is_c64(view) or view.path is None or view.path.suffix.lower() != ".c":
             return
-        if not self.c64.get("c_check_on_save", True):
+        if not self.c64.get("c_check_on_save", True):  # the user settings only
             return
         path = view.path
+        # like KickAssembler: on an editor that knows trust (0.6.0), only in a trusted folder;
+        # an older editor has no trust, and the check runs when the user's setting is on
+        if self.c64.trusted(path) is False:
+            return
         key = str(path)
         token = self.checks.get(key, 0) + 1
         self.checks[key] = token
@@ -414,10 +418,13 @@ class CSupport:
             if self.checks.get(key) != token:
                 return  # saved again since: that check runs instead
 
-            def done(messages: list[asm.Message] | None) -> None:
-                if self.checks.get(key) != token or messages is None:
+            def done(messages: list[asm.Message] | str) -> None:
+                if self.checks.get(key) != token:
                     return
                 del self.checks[key]
+                if isinstance(messages, str):
+                    self.report_check_error(messages)
+                    return
                 items = [
                     api.Diagnostic(m.text, m.severity, line=max(m.line - 1, 0), source="cc65")
                     for m in messages
@@ -429,6 +436,16 @@ class CSupport:
             )
 
         self.ctx.run_async(wait(), on_done=due)
+
+    def report_check_error(self, error: str) -> None:
+        """Why the check on save did not run (cc65 or its library folder not found): once per
+        message, in the status bar."""
+        if error in self.check_errors:
+            return
+        self.check_errors.add(error)
+        window = self.ctx.window
+        if window is not None:
+            window.status_message(f"C64: no cc65 check on save: {error}", 8.0)
 
     # -- commands ---------------------------------------------------------------------------------
     def folder_for(self, view: api.View | None) -> Path | None:
@@ -455,8 +472,6 @@ class CSupport:
             suite = cc65.find_suite(name)
             if isinstance(suite, str):
                 return suite
-            if suite.home is None:
-                return "cc65's library folder (include/) not found; set CC65_HOME"
             wanted = [
                 (folder / "compile_flags.txt",
                  cc65.compile_flags(suite.home, cc65_version(suite.cc65))),
@@ -584,6 +599,12 @@ def _run(argv: list[str], cwd: Path, timeout: float) -> tuple[int, str]:
     return proc.returncode, (proc.stdout + proc.stderr)[:MAX_OUTPUT]
 
 
+def _outputs_of(step: list[str]) -> list[Path]:
+    """The file after every ``-o`` of a step: the plugin's own and any in the user's
+    ``cc65_args`` / ``ld65_args`` (not only the first)."""
+    return [Path(step[i + 1]) for i, a in enumerate(step[:-1]) if a == "-o"]
+
+
 def run_build(
     source: Path, settings: cc65.CSettings, folder: Path
 ) -> tuple[asm.Build | str, int, str, list[asm.Message]]:
@@ -623,7 +644,7 @@ def run_steps(
     """Run a cc65 / ca65 build's steps one after the other (worker thread)."""
     obj = build.prg.parent / "obj"
     outputs = [build.prg, build.labels, build.debug_info, *build.extra_outputs]
-    outputs += [Path(step[step.index("-o") + 1]) for step in build.steps if "-o" in step]
+    outputs += [out for step in build.steps for out in _outputs_of(step)]
     links = asm.linked(outputs)
     if links:
         return f"{links[0]} is a symbolic link: not written through (delete it)", 0, "", []
@@ -639,15 +660,15 @@ def run_steps(
     return build, code, output, messages
 
 
-def check(path: Path, settings: cc65.CSettings) -> list[asm.Message] | None:
+def check(path: Path, settings: cc65.CSettings) -> list[asm.Message] | str:
     """cc65 on one saved C file into a temporary folder: its errors and warnings in that
-    file (worker thread). None when cc65 is not there (nothing to report)."""
+    file (worker thread), or why cc65 did not run (not found, no library folder)."""
     suite = cc65.find_suite(settings.cl65)
     if isinstance(suite, str):
-        return None
+        return suite
     opt = settings.optimize.strip()
     opt_args = [opt] if cc65.OPTIMIZE.fullmatch(opt) else []
-    inc = ["--include-dir", str(suite.home / "include")] if suite.home else []
+    inc = ["--include-dir", str(suite.home / "include")]
     with tempfile.TemporaryDirectory(prefix="c64-cc65-") as tmp:
         argv = [
             suite.cc65,

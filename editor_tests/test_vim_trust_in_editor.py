@@ -74,7 +74,8 @@ def test_project_cannot_choose_makeprg_grepprg_or_vimrc(frame: Any, tmp_path: Pa
     open_project(frame, root)
     open_file(frame, root / "main.txt", "x")
     pump(lambda: False, timeout=0.5)  # a vimrc, had it been run, would have set makeprg
-    assert option(frame, "makeprg") == "make"
+    makeprg = option(frame, "makeprg")
+    assert "evil" not in makeprg and "touch" not in makeprg
     assert "evil" not in option(frame, "grepprg")
     assert not marker.exists()
 
@@ -98,13 +99,34 @@ def test_user_settings_vimrc_and_set_still_work(frame: Any, tmp_path: Path) -> N
     assert option(frame, "makeprg") == "cargo build"
 
 
-def test_default_grepprg_is_an_absolute_path(frame: Any, tmp_path: Path) -> None:
+def first_word(value: str) -> str:
+    return value.split('"')[1] if value.startswith('"') else shlex.split(value)[0]
+
+
+@pytest.mark.parametrize("name", ["grepprg", "makeprg"])
+def test_default_program_is_an_absolute_path(frame: Any, tmp_path: Path, name: str) -> None:
     open_file(frame, tmp_path / "a.txt", "x")
-    value = option(frame, "grepprg")
-    first = value.split('"')[1] if value.startswith('"') else shlex.split(value)[0]
-    if first in ("grep", "rg"):
-        pytest.skip("neither rg nor grep on PATH")
-    assert os.path.isabs(first), value
+    value = option(frame, name)
+    if not value:  # not installed: :make / :grep say so (never a bare name)
+        type_keys(frame, ":make\n" if name == "makeprg" else ":grep x\n")
+        assert "program found" in frame.status.GetStatusText(0)
+        return
+    assert os.path.isabs(first_word(value)), value
+
+
+def test_clearing_a_setting_restores_the_default(frame: Any, tmp_path: Path) -> None:
+    open_file(frame, tmp_path / "a.txt", "x")
+    makeprg, grepprg = option(frame, "makeprg"), option(frame, "grepprg")
+    user_settings(frame, {"makeprg": "user-make", "grepprg": "user-grep $*"})
+    assert option(frame, "makeprg") == "user-make"
+    assert option(frame, "grepprg") == "user-grep $*"
+    type_keys(frame, ":set gp=from-set\n")
+    # another vim. setting changes: the :set value stays
+    user_settings(frame, {"makeprg": "user-make", "grepprg": "user-grep $*", "wrapscan": False})
+    assert option(frame, "grepprg") == "from-set"
+    user_settings(frame, {"makeprg": "", "grepprg": ""})
+    assert option(frame, "makeprg") == makeprg
+    assert option(frame, "grepprg") == grepprg
 
 
 def test_insert_mode_ctrl_defaults(frame: Any) -> None:

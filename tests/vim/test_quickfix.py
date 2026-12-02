@@ -142,7 +142,41 @@ def test_default_grepprg_uses_the_quoted_path() -> None:
         '"C:\\Program Files\\rg.exe" --vimgrep $*'
     )
     assert quickfix.grepprg(None, "/bin/grep") == "/bin/grep -rn $* ."
-    assert quickfix.grepprg(None, None) == quickfix.DEFAULTS["grepprg"]
+    assert quickfix.grepprg(None, None) == ""  # not a bare grep (a grep.bat in the project)
+
+
+def test_default_makeprg_uses_the_quoted_path() -> None:
+    assert quickfix.makeprg("'/usr/bin/make'") == "'/usr/bin/make'"
+    assert quickfix.makeprg('"C:\\tools\\make.exe"') == '"C:\\tools\\make.exe"'
+    assert quickfix.makeprg(None) == ""  # not a bare make (a make.bat in the project)
+
+
+def test_no_make_or_grep_program_found() -> None:
+    eng, buf = Engine(), FakeBuffer("|x")
+    eng.shared.prg_defaults.update(makeprg="", grepprg="")
+    eng.shared.makeprg = eng.shared.grepprg = ""
+    eff = feed(eng, buf, ":make<CR>")
+    assert eff.shell is None
+    assert eff.message == "E35: no make program found (:set makeprg=… or the setting vim.makeprg)"
+    eff = feed(eng, buf, ":grep foo<CR>")
+    assert eff.shell is None
+    assert eff.message == "E35: no grep program found (:set grepprg=… or the setting vim.grepprg)"
+    feed(eng, buf, ":set mp=cargo\\ build<CR>")  # :set still works without the default
+    eff = feed(eng, buf, ":make<CR>")
+    assert eff.shell is not None and eff.shell.command == "cargo build"
+
+
+def test_set_empty_makeprg_then_back_to_the_default() -> None:
+    eng, buf = Engine(), FakeBuffer("|x")
+    eng.shared.prg_defaults["makeprg"] = eng.shared.makeprg = "'/usr/bin/make'"
+    feed(eng, buf, ":set mp=<CR>")  # as in Vim: empty for the session
+    assert eng.shared.makeprg == ""
+    assert feed(eng, buf, ":set mp?<CR>").message == "  makeprg="
+    eff = feed(eng, buf, ":make<CR>")
+    assert eff.shell is None
+    assert eff.message == "E35: 'makeprg' is empty (:set makeprg& for the default)"
+    feed(eng, buf, ":set mp&<CR>")
+    assert eng.shared.makeprg == "'/usr/bin/make'"
 
 
 def test_grep_byte_columns_become_character_columns() -> None:

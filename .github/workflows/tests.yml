@@ -267,9 +267,12 @@ jobs:
           uv venv --python 3.14 .cad-venv
           uv pip install --python .cad-venv "cadquery>=2.8.0"
           echo "U3K_TEST_CAD_PYTHON=$(cygpath -w "$PWD/.cad-venv/Scripts/python.exe")" >> "$GITHUB_ENV"
+      # one process per test file, and a file that hit wx's "unbalanced wxRecursionGuards"
+      # assertion run once more (tools/run_editor_tests.py): that assertion breaks the
+      # process's wx.App, and every later test would fail with it
       - name: pytest editor_tests
         working-directory: editor
-        run: env -u UV_PYTHON uv run python -m pytest -c ../editor_tests/pytest.ini ../editor_tests
+        run: env -u UV_PYTHON uv run python ../tools/run_editor_tests.py ../editor_tests
 
   cad-preview-linux:
     # OCP CAD Preview's 3D page in the real editor on Linux: WebKitGTK under Xvfb (does it

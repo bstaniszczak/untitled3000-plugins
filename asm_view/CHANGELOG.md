@@ -6,6 +6,25 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-02
+
+### Security
+- `-m…` flags from `compile_commands.json` are kept only from a fixed list of target flags
+  for x86, ARM, RISC-V and Xtensa (with their `-mno-…` forms); `-mllvm` / `-Xclang` /
+  `-Xassembler` … are dropped together with their argument.
+- Programs are looked up as full paths in PATH's absolute folders only, never the current
+  folder; on Windows only `.exe` / `.com` run (a `.bat` / `.cmd` compiler shim is not
+  found), and the process tree is stopped with `%SYSTEMROOT%\System32\taskkill.exe`.
+- The settings that name programs or flags (`cc`, `cxx`, `cflags`, `rustc`, `go`) are marked
+  `"scope": "machine"` (Untitled 3000 0.6.0 holds them back from an untrusted folder by
+  itself; the plugin still reads them from the user settings only).
+
+### Changed
+- `compile_commands.json` is parsed again only when it changes (up to 256 MB); running
+  compiles are stopped when the plugin stops.
+
+## [0.1.0] - 2026-12-02
+
 The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
 
 ### Added
@@ -34,3 +53,6 @@ The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
 - The settings that name programs or flags (`cc`, `cxx`, `cflags`, `rustc`, `go`) are read
   from the user settings only; a project's values for them are ignored (said once).
 - Compile errors in the pane; for Rust and Go (no language server) also as diagnostics.
+
+[0.1.1]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/asm_view/v0.1.1
+[0.1.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/asm_view/v0.1.0
