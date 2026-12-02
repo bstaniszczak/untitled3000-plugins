@@ -69,13 +69,20 @@ async def run(
     return ProcessResult(proc.returncode, out, err)
 
 
+def _taskkill() -> str:
+    """``taskkill`` by its absolute System32 path: a bare name is looked up in the current
+    folder first on Windows, and that is the project's."""
+    root = os.environ.get("SYSTEMROOT") or os.environ.get("WINDIR") or r"C:\Windows"
+    return os.path.join(root, "System32", "taskkill.exe")
+
+
 async def kill_tree(proc: asyncio.subprocess.Process) -> None:
     """Kill ``proc`` and its descendants and reap it. Never raises."""
     if proc.returncode is None:
         if sys.platform == "win32":
             with contextlib.suppress(OSError, TimeoutError):
                 tk = await asyncio.create_subprocess_exec(
-                    "taskkill",
+                    _taskkill(),
                     "/F",
                     "/T",
                     "/PID",

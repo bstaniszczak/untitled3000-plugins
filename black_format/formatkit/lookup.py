@@ -2,6 +2,9 @@
 
 Order (:func:`resolve_native`), first hit wins:
 
+0. **only in a trusted folder** (the editor's ``ctx.is_trusted``; an editor without it counts
+   as "not trusted") steps 2 and 3 run; an untrusted folder must not choose which program
+   runs on save, so there only 1, 4 and 5 apply (``tool_path`` from the user's settings);
 1. the plugin's ``tool_path`` setting — a path (relative ones against the project root),
    a command on ``PATH``, or a list ``["python", "-m", "black"]``; when it is set but
    cannot be found that is an error (no silent fallback to another tool);
@@ -12,6 +15,10 @@ Order (:func:`resolve_native`), first hit wins:
 4. the tool on ``PATH``;
 5. ``uvx <tool>`` (or ``uv tool run <tool>``) when uv is installed.
 
+Programs are found with :func:`find_program`: only absolute folders of ``PATH`` are
+searched, never the current one (``shutil.which`` on Windows looks there first, and the
+current folder of a run is the project's).
+
 Blocking file checks: run off the GUI thread. ``search_path`` replaces ``PATH`` and
 ``windows`` the platform (tests).
 """
@@ -19,7 +26,6 @@ Blocking file checks: run off the GUI thread. ``search_path`` replaces ``PATH`` 
 from __future__ import annotations
 
 import os
-import shutil
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -75,8 +81,35 @@ def project_python(root: Path | None) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
-def _which(name: str, search_path: str | None) -> str | None:
-    return shutil.which(name, path=search_path) if search_path is not None else shutil.which(name)
+def find_program(name: str, path: str | None = None, *, windows: bool | None = None) -> str | None:
+    """The absolute path of the program ``name`` in the folders of ``path`` (default: the
+    ``PATH`` environment variable), with ``PATHEXT``'s extensions on Windows; None when it
+    is not there. Only absolute folders are searched, never the current one:
+    ``shutil.which`` on Windows looks in the current folder first, like ``cmd.exe``, and
+    ``PATH`` may hold ``.`` or an empty entry."""
+    if windows is None:
+        windows = IS_WINDOWS
+    if path is None:
+        path = os.environ.get("PATH", os.defpath)
+    exts = [""]
+    if windows:
+        pathext = os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").lower().split(";")
+        pathext = [e for e in pathext if e.startswith(".")]
+        if not any(name.lower().endswith(e) for e in pathext):
+            exts = pathext
+    for folder in path.split(os.pathsep):
+        folder = folder.strip().strip('"') if windows else folder
+        if not folder or not os.path.isabs(folder):
+            continue
+        for ext in exts:
+            candidate = os.path.join(folder, name + ext)
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+    return None
+
+
+def _which(name: str, search_path: str | None, windows: bool = IS_WINDOWS) -> str | None:
+    return find_program(name, search_path, windows=windows)
 
 
 def _has_dir(value: str, windows: bool) -> bool:
@@ -94,8 +127,10 @@ def _locate(value: str, root: Path | None, search_path: str | None, windows: boo
             p = root / p
         if p.is_file():
             return str(p)
-        return shutil.which(str(p))
-    return _which(v, search_path)
+        if windows and p.is_absolute():  # "C:\tools\black" → black.exe (PATHEXT)
+            return find_program(p.name, str(p.parent), windows=True)
+        return None
+    return _which(v, search_path, windows)
 
 
 def _bin_dir(venv: Path, windows: bool) -> Path:
@@ -138,11 +173,18 @@ def resolve_native(
     python: str | None = None,
     search_path: str | None = None,
     windows: bool = IS_WINDOWS,
+    trusted: bool = True,
 ) -> Resolved:
-    """See the module docstring. Raises :class:`ConfigError` for a ``tool_path`` that is
-    not there and :class:`ToolNotFound` when every step came up empty."""
+    """See the module docstring. ``trusted`` False: no project interpreter (``python``), no
+    ``.venv`` / ``venv`` and a relative ``tool_path`` is not resolved against the project.
+    Raises :class:`ConfigError` for a ``tool_path`` that is not there and
+    :class:`ToolNotFound` when every step came up empty."""
+    if not trusted:
+        python, venv_root = None, None
+    else:
+        venv_root = root
     if tool_path:
-        exe = _locate(tool_path[0], root, search_path, windows)
+        exe = _locate(tool_path[0], root if trusted else None, search_path, windows)
         if exe is None:
             raise ConfigError(f"tool_path {tool_path[0]!r} not found")
         return Resolved((exe, *tool_path[1:]), "setting")
@@ -151,18 +193,18 @@ def resolve_native(
         script = _next_to_interpreter(exe, tool, windows) if exe else None
         if script is not None:
             return Resolved((str(script),), "project")
-    if root is not None:
+    if venv_root is not None:
         for name in VENV_DIRS:
-            script = _script(_bin_dir(root / name, windows), tool, windows)
+            script = _script(_bin_dir(venv_root / name, windows), tool, windows)
             if script is not None:
                 return Resolved((str(script),), "venv")
-    found = _which(tool, search_path)
+    found = _which(tool, search_path, windows)
     if found:
         return Resolved((found,), "path")
-    uvx = _which("uvx", search_path)
+    uvx = _which("uvx", search_path, windows)
     if uvx:
         return Resolved((uvx, tool), "uvx")
-    uv = _which("uv", search_path)
+    uv = _which("uv", search_path, windows)
     if uv:
         return Resolved((uv, "tool", "run", tool), "uvx")
     raise ToolNotFound(

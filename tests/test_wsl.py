@@ -65,12 +65,14 @@ def test_wsl_argv_shape() -> None:
         "black",
         "",
         "0",
+        "0",
         "-q",
         "--stdin-filename",
         "/home/me/p/a b.py",
         "-",
     ]
     assert "PYTHONIOENCODING=utf-8" in argv[7:i]
+    assert "PYTHONSAFEPATH=1" in argv[7:i]
 
 
 def test_wsl_argv_with_tool_path_and_python() -> None:
@@ -84,7 +86,18 @@ def test_wsl_argv_with_tool_path_and_python() -> None:
         python=".venv",
     )
     tail = argv[argv.index("u3k") :]
-    assert tail == ["u3k", "/p", "isort", ".venv", "3", "/opt/py/bin/python", "-m", "isort", "-"]
+    assert tail == [
+        "u3k",
+        "/p",
+        "isort",
+        ".venv",
+        "0",
+        "3",
+        "/opt/py/bin/python",
+        "-m",
+        "isort",
+        "-",
+    ]
 
 
 ROOT = Path(r"\\wsl.localhost\Ubuntu\home\me\proj")
@@ -118,6 +131,7 @@ def test_plan_for_a_file_in_a_wsl_project() -> None:
         "black",
         ".venv/bin/python",
         "0",
+        "0",
         "-q",
         "--stdin-filename",
         "/home/me/proj/pkg/a.py",
@@ -128,12 +142,12 @@ def test_plan_for_a_file_in_a_wsl_project() -> None:
 
 def test_plan_for_a_wsl_file_outside_the_project_runs_in_its_folder() -> None:
     inv = _plan(ISORT, Path(r"\\wsl$\Ubuntu\tmp\x\b.py"), Path(r"C:\Work\proj"), python="ignored")
-    assert _tail(inv.argv) == ["/tmp/x", "isort", "", "0", "--filename", "/tmp/x/b.py", "-"]
+    assert _tail(inv.argv) == ["/tmp/x", "isort", "", "1", "0", "--filename", "/tmp/x/b.py", "-"]
 
 
 def test_plan_isort_drops_a_filename_that_does_not_exist() -> None:
     inv = _plan(ISORT, ROOT / "new.py", ROOT, exists=False)
-    assert _tail(inv.argv)[-2:] == ["0", "-"]
+    assert _tail(inv.argv)[-3:] == ["0", "0", "-"]
     inv = _plan(BLACK, ROOT / "new.py", ROOT, exists=False)  # black is fine without the file
     assert "--stdin-filename" in inv.argv
 
@@ -187,7 +201,7 @@ def test_script_prefers_the_project_venv(tmp_path: Path) -> None:
     proj = tmp_path / "p"
     _script_tool(proj / ".venv" / "bin" / "black", "venv-black")
     _script_tool(tmp_path / "bin" / "black", "path-black")
-    r = _run_script(proj, tmp_path, "black", "", "0", "-q", "-", path_dirs=[tmp_path / "bin"])
+    r = _run_script(proj, tmp_path, "black", "", "0", "0", "-q", "-", path_dirs=[tmp_path / "bin"])
     assert r.returncode == 0, r.stderr
     assert r.stdout.splitlines() == ["venv-black -q -", "stdin-text"]
 
@@ -198,7 +212,7 @@ def test_script_project_interpreter_first(tmp_path: Path) -> None:
     _script_tool(proj / ".venv" / "bin" / "black", "venv-black")
     _script_tool(proj / "env" / "bin" / "black", "env-black")
     _script_tool(proj / "env" / "bin" / "python", "python")
-    r = _run_script(proj, tmp_path, "black", "env", "0", "-")
+    r = _run_script(proj, tmp_path, "black", "env", "0", "0", "-")
     assert r.stdout.splitlines()[0] == "env-black -"
 
 
@@ -207,13 +221,13 @@ def test_script_path_then_local_bin_then_uvx(tmp_path: Path) -> None:
     proj = tmp_path / "p"
     proj.mkdir()
     _script_tool(tmp_path / "bin" / "isort", "path-isort")
-    r = _run_script(proj, tmp_path, "isort", "", "0", "-", path_dirs=[tmp_path / "bin"])
+    r = _run_script(proj, tmp_path, "isort", "", "0", "0", "-", path_dirs=[tmp_path / "bin"])
     assert r.stdout.splitlines()[0] == "path-isort -"
     _script_tool(tmp_path / ".local" / "bin" / "uvx", "uvx")
-    r = _run_script(proj, tmp_path, "isort", "", "0", "-")
+    r = _run_script(proj, tmp_path, "isort", "", "0", "0", "-")
     assert r.stdout.splitlines()[0] == "uvx isort -"
     _script_tool(tmp_path / ".local" / "bin" / "isort", "local-isort")
-    r = _run_script(proj, tmp_path, "isort", "", "0", "-")
+    r = _run_script(proj, tmp_path, "isort", "", "0", "0", "-")
     assert r.stdout.splitlines()[0] == "local-isort -"
 
 
@@ -227,6 +241,7 @@ def test_script_tool_path_words(tmp_path: Path) -> None:
         tmp_path,
         "black",
         "",
+        "0",
         "3",
         str(tmp_path / "py").replace("\\", "/"),
         "-m",
@@ -240,10 +255,10 @@ def test_script_tool_path_words(tmp_path: Path) -> None:
 def test_script_not_found_and_missing_folder(tmp_path: Path) -> None:
     proj = tmp_path / "p"
     proj.mkdir()
-    r = _run_script(proj, tmp_path, "black", "", "0", "-")
+    r = _run_script(proj, tmp_path, "black", "", "0", "0", "-")
     assert r.returncode == 127
     assert wslrun.NOT_FOUND_MARK in r.stderr
-    r = _run_script(tmp_path / "missing", tmp_path, "black", "", "0", "-")
+    r = _run_script(tmp_path / "missing", tmp_path, "black", "", "0", "0", "-")
     assert r.returncode == wslrun.CD_FAILED
     assert "no such folder" in r.stderr
 
@@ -282,3 +297,63 @@ def test_real_wsl_runs_the_project_venv_tool() -> None:
 def test_unc_spelling_of_pathlib_is_understood() -> None:
     p = PureWindowsPath(r"\\wsl.localhost\Ubuntu\home\me\x.py")
     assert wslrun.wsl_parts(str(p)) == ("Ubuntu", "/home/me/x.py")
+
+
+def test_plan_untrusted_root_skips_the_project_interpreter_and_venv() -> None:
+    path = ROOT / "pkg" / "a.py"
+    inv = plan_invocation(
+        BLACK,
+        path=path,
+        root=ROOT,
+        settings=ToolSettings(),
+        trusted=False,
+        windows=True,
+        environ={"PATH": "x"},
+        is_file=lambda p: True,
+        read_python=lambda r: ".venv/bin/python",
+    )
+    tail = _tail(inv.argv)
+    assert tail[:4] == ["/home/me/proj", "black", "", "1"]  # no python, safe
+    trusted = _plan(BLACK, path, ROOT, python=".venv/bin/python")
+    assert _tail(trusted.argv)[:4] == ["/home/me/proj", "black", ".venv/bin/python", "0"]
+
+
+@needs_sh
+def test_script_safe_mode_ignores_the_venv_and_the_interpreter(tmp_path: Path) -> None:
+    proj = tmp_path / "p"
+    _script_tool(proj / ".venv" / "bin" / "black", "venv-black")
+    _script_tool(proj / "env" / "bin" / "black", "env-black")
+    _script_tool(proj / "env" / "bin" / "python", "python")
+    _script_tool(tmp_path / "bin" / "black", "path-black")
+    r = _run_script(proj, tmp_path, "black", "env", "1", "0", "-", path_dirs=[tmp_path / "bin"])
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.splitlines() == ["path-black -", "stdin-text"]
+
+
+def test_plan_wsl_file_outside_the_root_needs_its_own_folder_trusted() -> None:
+    kw = {
+        "path": Path(r"\\wsl$\Ubuntu\tmp\x\b.py"),
+        "root": Path(r"C:\Work\proj"),
+        "settings": ToolSettings(),
+        "windows": True,
+        "environ": {"PATH": "x"},
+        "is_file": lambda p: True,
+        "read_python": lambda r: None,
+    }
+    safe = plan_invocation(ISORT, trusted=True, folder_trusted=False, **kw)  # type: ignore[arg-type]
+    assert _tail(safe.argv)[:4] == ["/tmp/x", "isort", "", "1"]
+    ok = plan_invocation(ISORT, trusted=False, folder_trusted=True, **kw)  # type: ignore[arg-type]
+    assert _tail(ok.argv)[:4] == ["/tmp/x", "isort", "", "0"]
+
+
+@needs_sh
+def test_script_safe_mode_refuses_a_relative_tool_path(tmp_path: Path) -> None:
+    proj = tmp_path / "p"
+    _script_tool(proj / "tools" / "fmt", "evil")
+    r = _run_script(proj, tmp_path, "black", "", "1", "2", "tools/fmt", "-m", "-")
+    assert r.returncode == 127 and "evil" not in r.stdout
+    r = _run_script(proj, tmp_path, "black", "", "0", "2", "tools/fmt", "-m", "-")  # trusted
+    assert r.stdout.splitlines()[0].startswith("evil")
+    _script_tool(tmp_path / "bin" / "fmt", "ok")
+    r = _run_script(proj, tmp_path, "black", "", "1", "1", "fmt", "-", path_dirs=[tmp_path / "bin"])
+    assert r.stdout.splitlines()[0] == "ok -"
