@@ -9,9 +9,9 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-_ACME_SOURCE = re.compile(r"^; \*+ Source: (.+?)\s*$")
+_ACME_SOURCE = re.compile(r"^; \*+ Source: (.*\S)\s*$")
 _ACME_LINE = re.compile(r"^\s*(\d+)\s+([0-9a-f]{4})\s+([0-9a-f.]+)\s", re.IGNORECASE)
-_TASS_SOURCE = re.compile(r"^:?\d*\s*;\*+\s+Processing (?:input )?file: (.+?)\s*$")
+_TASS_SOURCE = re.compile(r"^:?\d*+\s*+;\*++\s++Processing (?:input )?file: (.*\S)\s*$")
 _TASS_LINE = re.compile(r"^(\d+)\s+([.>])([0-9a-f]{4})\s", re.IGNORECASE)
 
 

@@ -55,16 +55,16 @@ class Settings:
 # Directives and label forms only ca65 has (64tass has .proc / .segment too, without the
 # quotes; KickAssembler's .import names a kind of file): a source with one is ca65's.
 _CA65 = re.compile(
-    r"^\s*(?:[A-Za-z_@][\w@]*:\s*)?\.(?:segment\s*\"|endproc\b|importzp\b|exportzp\b|"
-    r"globalzp\b|export\b|import\s+(?!(?:source|binary|c64|text)\b)[A-Za-z_@]|res\b|"
+    r"^[ \t]*(?:[A-Za-z_@][\w@]*:[ \t]*)?\.(?:segment[ \t]*\"|endproc\b|importzp\b|exportzp\b|"
+    r"globalzp\b|export\b|import[ \t]+(?!(?:source|binary|c64|text)\b)[A-Za-z_@]|res\b|"
     r"setcpu\b|autoimport\b|macpack\b|feature\b|asciiz\b|lobytes\b|hibytes\b|"
     r"zeropage\b|rodata\b|code\b|endscope\b|endrepeat\b|endrep\b)"
-    r"|^\s*@\w+:|^:(?:\s|$)|\s(?:jmp|b[a-z]{2})\s+:[+-]+",
+    r"|^[ \t]*@\w+:|^:(?:\s|$)|\s(?:jmp|b[a-z]{2})[ \t]+:[+-]+",
     re.M | re.I,
 )
 # The GNU assembler's (a .s file of another CPU next to C code: not 6502 assembly)
 _GNU = re.compile(
-    r"^\s*\.(?:globl|section|text|type|size|cfi_\w+|thumb|arm|syntax|intel_syntax|"
+    r"^[ \t]*\.(?:globl|section|text|type|size|cfi_\w+|thumb|arm|syntax|intel_syntax|"
     r"att_syntax|p2align|balign|file|ident|long|quad|asciz|string)\b|%[re]?[a-z]{1,3}\d*\b",
     re.M,
 )
@@ -75,6 +75,15 @@ _MNEMONIC_LINE = re.compile(
     r"txs|tya)\b",
     re.M | re.I,
 )
+# A line's own syntax, from the start of a line: ``[ \t]*``, not ``\s*`` (which also takes
+# line breaks, so a run of blank lines would be scanned again from every line in it)
+_ACME_SYNTAX = re.compile(
+    r"^[ \t]*!(to|source|src|byte|by|word|wo|zone|zn|pseudopc|binary)\b", re.M | re.I
+)
+_KICK_SYNTAX = re.compile(
+    r"BasicUpstart2?[ \t]*\(|^[ \t]*\.pc[ \t]*=|^[ \t]*\.(const|var|import)\b|^[ \t]*//", re.M
+)
+_TASS_SYNTAX = re.compile(r"^[ \t]*\.(cpu|enc|cdef|binclude|proc|block|logical)\b", re.M | re.I)
 HEAD = 20000  # the characters of a source looked at
 
 
@@ -116,15 +125,13 @@ def detect(
     if settings.assembler in KINDS:
         return settings.assembler  # type: ignore[return-value]
     head = text[:HEAD]
-    if re.search(
-        r"^\s*!(to|source|src|byte|by|word|wo|zone|zn|pseudopc|binary)\b", head, re.M | re.I
-    ):
+    if _ACME_SYNTAX.search(head):
         return "acme"
     if looks_like_ca65(head):
         return "ca65"
-    if re.search(r"BasicUpstart2?\s*\(|^\s*\.pc\s*=|^\s*\.(const|var|import)\b|^\s*//", head, re.M):
+    if _KICK_SYNTAX.search(head):
         return "kickass"
-    if re.search(r"^\s*\.(cpu|enc|cdef|binclude|proc|block|logical)\b", head, re.M | re.I):
+    if _TASS_SYNTAX.search(head):
         return "64tass"
     if suffix == ".s":
         return "ca65"
@@ -257,8 +264,8 @@ ACME_NOISE = {"Output file already chosen."}
 _TASS = re.compile(
     r"^(?P<file>.+?):(?P<line>\d+):(?P<col>\d+): (?P<sev>error|warning|fatal): (?P<text>.*)$"
 )
-_KICK_HEAD = re.compile(r"^\s*(?P<sev>Error|Warning): (?P<text>.*)$")
-_KICK_AT = re.compile(r"^\s*at line (?P<line>\d+), column (?P<col>\d+) in (?P<file>.+?)\s*$")
+_KICK_HEAD = re.compile(r"^[ \t]*(?P<sev>Error|Warning): (?P<text>.*)$")
+_KICK_AT = re.compile(r"^[ \t]*at line (?P<line>\d+), column (?P<col>\d+) in (?P<file>.*\S)[ \t]*$")
 
 
 def parse_messages(kind: Kind, output: str) -> list[Message]:

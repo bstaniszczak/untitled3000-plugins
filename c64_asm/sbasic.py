@@ -490,8 +490,11 @@ class _Compiler:
             return False
         last = max((i for i, t in enumerate(toks) if t.kind == "colon"), default=-1)
         first = toks[last + 1] if last + 1 < len(toks) else None
-        return first is not None and first.kind == "kw" and first.text in (
-            "goto", "return", "end", "run", "stop")
+        return (
+            first is not None
+            and first.kind == "kw"
+            and first.text in ("goto", "return", "end", "run", "stop")
+        )
 
     def cond_jump(self, cond: list[Tok], label: str, at: Tok, negate: bool) -> None:
         """``IF (cond)=0 THEN label`` (negate) or ``IF cond THEN label``."""

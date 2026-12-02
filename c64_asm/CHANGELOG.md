@@ -124,6 +124,22 @@ All notable changes to this plugin are documented here. The format follows
 - Assembly files are split into lines at `\r\n`, `\r` and `\n` only, as the editor does:
   a form feed, `\x85` or U+2028 in a file no longer shifts the colours, cycles, hovers and
   F12 targets of the lines below it (CRLF files were fine).
+- No more freeze on a `.s` file with a long run of blank lines: the patterns that tell a
+  `.s` file's assembler (ca65's, the GNU assembler's, ACME's, KickAssembler's, 64tass's)
+  matched `^\s*` across line breaks, so 20 000 blank lines took seconds on the GUI thread at
+  every edit. Every regular expression of the plugin was checked for the same kind of
+  slowdown (a run rescanned from each position in it, a lazy `.+?` before `\s*$`, an
+  unclosed `"` or `[` scanned to the end again from each one) and fixed; a test runs each
+  one on 20 000 characters of blanks and repeated tokens.
+- Whether a `.s` file is 6502 code is looked at again only after the tab changed (its
+  change count and length), not by hashing its first 20 000 characters on every caret
+  move, hover and completion.
+- A `.c` file created or deleted outside the editor is noticed: the folder is looked at
+  again in a worker after 5 s (and listed again only when its modification time changed).
+- Building an `.asm` / `.inc` file with `c64_asm.assembler` = `ca65` says that ca65
+  assembles `.s` files only (before, nothing was assembled).
+- `trust_changed` compiles only the 6502 Code panes on screen; a hidden one compiles when
+  it is shown.
 
 ## [0.1.0] - 2026-12-02
 

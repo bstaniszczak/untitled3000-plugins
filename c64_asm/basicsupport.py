@@ -63,6 +63,7 @@ _CONTROL_HINT = re.compile(
     r"\$[0-9a-f]{2})\}"
 )
 _LABEL_LINE = re.compile(r"al\s+(?:C:)?([0-9A-Fa-f]{4,6})\s+\.?([\w.@]+)")
+_WORD_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ$#(")
 _PETCAT_ERROR = re.compile(r"line (\d+)\s*-\s*(.+)")
 MEMORY_KEYWORDS = {0x97: "POKE", 0x9E: "SYS", 0x92: "WAIT", 0xC2: "PEEK"}
 ERRORS = (
@@ -599,8 +600,10 @@ class BasicSupport:
                 items.append(api.CompletionItem(name, "constant", detail, insert_text=name + "}",
                                                 replace=replace, sort_text=order))  # fmt: skip
             return items
-        m = re.search(r"[A-Za-z$#(]*$", before[-12:])
-        typed = m.group(0) if m else ""
+        k = len(before)
+        while k > 0 and len(before) - k < 12 and (before[k - 1] in _WORD_CHARS):
+            k -= 1
+        typed = before[k:]
         replace = api.Region(pos - len(typed), pos)
         out = []
         for kw in basic.KEYWORDS:

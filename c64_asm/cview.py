@@ -54,8 +54,10 @@ class CodeView:
             self.ctx.events.on("trust_changed", self.on_trust_changed)
 
     def on_trust_changed(self, _e: Any = None) -> None:
+        """Compile the panes on screen again; a hidden one compiles when it is shown."""
         for session in list(self.sessions.values()):
-            session.compile()
+            if session.visible:
+                session.compile()
 
     def applies(self, view: api.View) -> bool:
         return self.c64.c.is_c64(view)
@@ -102,6 +104,7 @@ class CodeSession(api.PreviewSession):
         if self.state.get("opt") is not None and cgen.optimize_args(str(self.state["opt"])) is None:
             self.state.pop("opt")
         self.job: cgen.Job | None = None
+        self.visible = False  # shown() / hidden(); the editor calls shown() after the factory
         self.last: dict[str, Any] | None = None  # the last result posted (tests, diagnosis)
         surface.on_message(self.on_message)
 
@@ -214,9 +217,11 @@ class CodeSession(api.PreviewSession):
         self.surface.post({"kind": "cursor", "line": view.line_of(pos) + 1})
 
     def shown(self) -> None:
+        self.visible = True
         self.compile()
 
     def hidden(self) -> None:
+        self.visible = False
         if self.view.is_alive:
             self.view.clear_decorations(HIGHLIGHT)
 
