@@ -6,6 +6,8 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-02
+
 ### Added
 - **Surround** (surround.vim): `ys{motion}{target}`, `yss`, visual `S`, `cs{old}{new}`,
   `ds{target}`, with brackets (a blank inside for `( [ {`), quotes, any character and tags
@@ -142,4 +144,5 @@ Needs Untitled 3000 0.5.0 (plugin API 1.3); on 0.3.0 / 0.4.0 stay on 0.3.0.
   (`handle_keys`). On macOS, Vim's Ctrl is the physical Control key.
 - Commands **Vim: Toggle Emulation**, **Vim: Show Key Log**, **Vim: Diagnose**.
 
+[0.5.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/vim/v0.5.0
 [0.3.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/vim/v0.3.0
