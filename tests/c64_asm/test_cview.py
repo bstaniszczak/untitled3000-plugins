@@ -172,9 +172,12 @@ def test_programs_come_from_the_user_settings(
 def test_hover_and_click_go_to_the_c_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _, _, view, _, surface, session, _ = pane(tmp_path, monkeypatch)
     surface.send({"kind": "hover", "line": 11})
-    regions, _ = view.lit[cview.HIGHLIGHT]
-    assert view.substr(regions[0]) == "        VIC.bordercolor = i;"
+    (band,) = view.regions[cview.HIGHLIGHT]
+    assert (band.start_line, band.end_line, band.style) == (10, 10, "band")
+    assert view.substr(view.line_region(band.start_line)) == "        VIC.bordercolor = i;"
+    assert cview.HIGHLIGHT not in view.lit  # no highlight key used
     surface.send({"kind": "hover", "line": None})
+    assert cview.HIGHLIGHT not in view.regions
     surface.send({"kind": "goto", "line": 11})
     assert view.selections()[0].a == view.line_region(10).a + 8
     surface.send({"kind": "goto", "line": 999})  # out of range: nothing
