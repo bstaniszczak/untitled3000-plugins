@@ -1,0 +1,845 @@
+"""C64 Studio — 6502 assembly for the Commodore 64 in Untitled 3000.
+
+* Colours for instructions, labels, numbers, directives, strings and comments (the editor
+  has no 6502 syntax, so they are highlights).
+* The cycles of every instruction in the gutter (``4``, ``4+`` with a page crossing,
+  ``2+`` for branches) and the sum for the selection in the status bar.
+* Hover: an instruction's modes, opcodes, sizes, cycles and flags; a number's value in
+  hex / decimal / binary and what lives there on a C64 (``$D020``: the border colour); a
+  label or constant's definition.
+* Completion: instructions, the assembler's directives, the file's labels and constants.
+* Build (ACME, 64tass or KickAssembler) with the errors as diagnostics, and run in VICE
+  with the labels in its monitor.
+
+Only ``untitled3000.api`` and the standard library are imported here.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import re
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+
+from untitled3000 import api
+
+from . import assemblers as asm
+from . import c64map, parse, sprite
+from . import opcodes as op
+from .debugger import PANE as DEBUG_PANE
+from .debugger import Debugger
+
+NAME = "c64_asm"
+GLOBS = ["*.asm", "*.a", "*.a65", "*.s65", "*.tas", "*.inc", "*.6502", "*.65s"]
+SUFFIXES = {g[1:] for g in GLOBS}
+COLORS = {
+    "mnemonic": "#3b82f6",
+    "label": "#c026d3",
+    "number": "#d97706",
+    "directive": "#0d9488",
+    "string": "#dc2626",
+    "comment": "#6b8e23",
+}
+SPRITE_PANE = "sprite"
+TOKEN_AT = re.compile(r"[$%]?[\w.@!]+")
+BUILD_TIMEOUT = 120.0
+# The assembler's messages are parsed on the GUI thread: at most this much of them.
+MAX_OUTPUT = 1_000_000
+# Colours and cycle markers follow typing: the file is parsed again a moment after the last
+# change, and not at all above this size (multi-MB generated data files are common).
+DECORATE_DELAY = 0.25
+MAX_LIVE_CHARS = 400_000
+# Settings that name a program to run or its arguments: read from the defaults and the
+# user settings only. A project's .untitled/project.json comes with a cloned repository, so
+# it must not choose what runs on the next build / run / debug.
+PROGRAM_KEYS = frozenset(
+    {"acme", "tass", "java", "kickass_jar", "vice", "c1541", "extra_args", "vice_args"}
+)
+DEFAULT_OUTPUT_DIR = "build"
+TRUST_COMMAND = "Project: Trust This Folder"
+
+
+def wait_for_save(path: Path, text: str, timeout: float = 3.0) -> None:
+    """Wait (in a worker thread) until the saved file has the buffer's text: a save can run
+    the editor's save participants first."""
+    deadline = time.monotonic() + timeout
+    want = text.replace("\r\n", "\n")
+    while time.monotonic() < deadline:
+        try:
+            if path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n") == want:
+                return
+        except OSError:
+            pass
+        time.sleep(0.05)
+
+
+def is_asm(view: api.View | None) -> bool:
+    return view is not None and view.path is not None and view.path.suffix.lower() in SUFFIXES
+
+
+class C64:
+    def __init__(self, ctx: api.PluginContext) -> None:
+        self.ctx = ctx
+        self.diagnostics = ctx.diagnostics("c64_asm")
+        self.status = ctx.status_field("cycles", width=170, order=40, collapse_when_empty=True)
+        self.parsed: dict[int, tuple[int, list[parse.Line], dict[str, int], dict[str, int]]] = {}
+        self.vice: subprocess.Popen[bytes] | None = None
+        self.last_asm_view: int | None = None  # the sprite pane writes into this tab
+        self.debugger = Debugger(self)
+        self.sprite_pane = ctx.web_pane(SPRITE_PANE)
+        self.sprite_pane.on_message(self.from_sprite_pane)
+        self.decorate_tokens: dict[int, int] = {}  # view id -> the latest scheduled update
+        self.too_big: set[int] = set()  # views told they are over MAX_LIVE_CHARS
+        self.ignored: set[tuple[str, str]] = set()  # (key, project value) reported once
+
+    def get(self, key: str, default: Any) -> Any:
+        if key in PROGRAM_KEYS:
+            return self.user_setting(key, default)
+        value = self.ctx.settings.get_own(key, default)
+        return default if value is None else value
+
+    def user_setting(self, key: str, default: Any) -> Any:
+        """A program- or argument-valued setting from the defaults and the user settings; a
+        project's value is ignored (and reported once)."""
+        lay = self.ctx.settings.inspect(key)
+        if lay.has_user and lay.user is not None:
+            value = lay.user
+        elif lay.has_default and lay.default is not None:
+            value = lay.default
+        else:
+            value = default
+        if lay.has_project and lay.project != value:
+            seen = (key, repr(lay.project))
+            if seen not in self.ignored:
+                self.ignored.add(seen)
+                window = self.ctx.window
+                if window is not None:
+                    window.status_message(
+                        f"C64: c64_asm.{key} from the project settings ignored; programs and "
+                        "their arguments come from your user settings only",
+                        8.0,
+                    )
+        return value
+
+    def output_dirs(self) -> tuple[str | None, str, bool]:
+        """``c64_asm.output_dir``: the project's value (None without one), then the value to
+        fall back on and whether it may name any folder. The user's own value may; a
+        project's value and the default must stay in the source's folder (checked in the
+        worker, :func:`assemblers.output_folder`)."""
+        lay = self.ctx.settings.inspect("output_dir")
+        default = lay.default if lay.has_default and isinstance(lay.default, str) else None
+        user = lay.user if lay.has_user and isinstance(lay.user, str) else None
+        project = None
+        if lay.has_project and lay.project != user:
+            project = lay.project if isinstance(lay.project, str) else ""
+        if user is not None:
+            return project, user, True
+        return project, default or DEFAULT_OUTPUT_DIR, False
+
+    def report_output_dir(self, rejected: str, used: Path) -> None:
+        """Once per value: a project's c64_asm.output_dir leading out of the source's folder."""
+        seen = ("output_dir", rejected)
+        window = self.ctx.window
+        if seen in self.ignored or window is None:
+            return
+        self.ignored.add(seen)
+        window.status_message(
+            f"C64: c64_asm.output_dir {rejected!r} from the project settings ignored: it must be "
+            f"a folder inside the source's folder; building into {used}",
+            8.0,
+        )
+
+    def kickass_allowed(self, source: Path) -> bool:
+        """KickAssembler runs Java plugins a source names (``.plugin``): only for a trusted
+        folder when the editor knows trust (0.6.0, ``ctx.is_trusted``). Older editors have no
+        trust, so KickAssembler builds as before there (the README warns)."""
+        is_trusted = getattr(self.ctx, "is_trusted", None)
+        if is_trusted is None:
+            return True
+        try:
+            return bool(is_trusted(source))
+        except Exception:
+            return False
+
+    def settings(self) -> asm.Settings:
+        extra = self.get("extra_args", [])
+        return asm.Settings(
+            assembler=str(self.get("assembler", "auto")),
+            acme=str(self.get("acme", "acme")),
+            tass=str(self.get("tass", "64tass")),
+            kickass_jar=str(self.get("kickass_jar", "")),
+            java=str(self.get("java", "java")),
+            output_dir=str(self.get("output_dir", "build")),
+            extra=[str(x) for x in extra] if isinstance(extra, list) else [],
+        )
+
+    # -- reading a tab -------------------------------------------------------------------------
+    def lines_of(self, view: api.View) -> tuple[list[parse.Line], dict[str, int], dict[str, int]]:
+        text = view.text()
+        key = hash(text)
+        cached = self.parsed.get(view.id)
+        if cached is None or cached[0] != key:
+            cached = (key, *parse.parse(text))
+            self.parsed[view.id] = cached
+        return cached[1], cached[2], cached[3]
+
+    def decorate(self, view: api.View) -> None:
+        if not is_asm(view) or not view.is_alive:
+            return
+        self.ctx.set_context(f"{NAME}.file", True, view=view)
+        self.last_asm_view = view.id
+        self.debugger.show_breakpoints(view)
+        if view.length() > MAX_LIVE_CHARS:
+            self.clear_decorations(view)
+            if view.id not in self.too_big and self.ctx.window is not None:
+                self.too_big.add(view.id)
+                self.ctx.window.status_message(
+                    f"C64: {view.path.name if view.path else 'the file'} is over "
+                    f"{MAX_LIVE_CHARS // 1000} K characters: no colours or cycle counts",
+                    6.0,
+                )
+            return
+        self.too_big.discard(view.id)
+        lines, symbols, _ = self.lines_of(view)
+        if self.get("colors", True):
+            by_class: dict[str, list[api.Region]] = {c: [] for c in COLORS}
+            for ln in lines:
+                start = view.line_region(ln.number).a
+                for a, b, cls in ln.tokens:
+                    by_class[cls].append(api.Region(start + a, start + b))
+            for cls, regions in by_class.items():
+                view.highlight(f"{NAME}.{cls}", regions, style="text", color=COLORS[cls])
+        if self.get("show_cycles", True):
+            markers: dict[int, api.MarginMarker] = {}
+            for ln in lines:
+                c = parse.cycles(ln, symbols)
+                if c is None:
+                    continue
+                text = str(c.low) + ("+" if c.high > c.low else "")
+                name = ln.mnemonic[2] if ln.mnemonic else ""
+                syntax = op.MODE_SYNTAX.get(ln.mode or "", "")
+                span = f"{c.low}-{c.high}" if c.high > c.low else f"{c.low}"
+                tip = f"{name} {syntax}: {span} cycles, {c.size} bytes"
+                if c.note:
+                    tip += f" ({c.note})"
+                markers[ln.number] = api.MarginMarker(
+                    text=text, tooltip=tip.strip(), color="#d97706" if c.high > c.low else None
+                )
+            view.set_margin_markers(f"{NAME}.cycles", markers)
+        else:
+            view.clear_margin_markers(f"{NAME}.cycles")
+
+    def clear_decorations(self, view: api.View) -> None:
+        for cls in COLORS:
+            view.clear_decorations(f"{NAME}.{cls}")
+        view.clear_margin_markers(f"{NAME}.cycles")
+
+    def schedule_decorate(self, view: api.View) -> None:
+        """Decorate ``view`` once typing pauses (DECORATE_DELAY after the last change)."""
+        token = self.decorate_tokens.get(view.id, 0) + 1
+        self.decorate_tokens[view.id] = token
+
+        def due(_r: Any) -> None:
+            if self.decorate_tokens.get(view.id) != token:
+                return
+            del self.decorate_tokens[view.id]
+            if not view.is_alive:
+                return
+            self.decorate(view)
+            window = self.ctx.window
+            active = window.active_view() if window is not None else None
+            if active is not None and active.id == view.id:
+                self.status.set(self.selection_cycles(view))
+
+        self.ctx.run_async(asyncio.sleep(DECORATE_DELAY), on_done=due)
+
+    def selection_cycles(self, view: api.View) -> str:
+        sel = view.selections()
+        if not sel or view.length() > MAX_LIVE_CHARS:
+            return ""
+        a, b = sorted((sel[0].a, sel[0].b))
+        first, last = view.line_of(a), view.line_of(max(a, b - 1) if b > a else b)
+        lines, symbols, _ = self.lines_of(view)
+        low = high = size = 0
+        count = 0
+        for ln in lines[first : last + 1]:
+            c = parse.cycles(ln, symbols)
+            if c is not None:
+                low, high, size, count = low + c.low, high + c.high, size + c.size, count + 1
+        if count == 0:
+            return ""
+        cyc = f"{low}" if low == high else f"{low}-{high}"
+        return f"Σ {cyc} cycles · {size} bytes" if count > 1 else f"{cyc} cycles · {size} bytes"
+
+    # -- events -------------------------------------------------------------------------------
+    def on_opened(self, e: api.Event) -> None:
+        if is_asm(e.view):
+            self.decorate(e.view)  # type: ignore[arg-type]
+
+    def on_text(self, e: api.Event) -> None:
+        if is_asm(e.view):
+            self.schedule_decorate(e.view)  # type: ignore[arg-type]
+
+    def on_activated(self, e: api.Event) -> None:
+        if is_asm(e.view):
+            self.decorate(e.view)  # type: ignore[arg-type]
+            self.status.set(self.selection_cycles(e.view))  # type: ignore[arg-type]
+        else:
+            self.status.set("")
+
+    def on_caret(self, e: api.Event) -> None:
+        # while an update is pending the text changed: that update sets the sum
+        if is_asm(e.view) and e.view.id not in self.decorate_tokens:  # type: ignore[union-attr]
+            self.status.set(self.selection_cycles(e.view))  # type: ignore[arg-type]
+
+    def on_closed(self, e: api.Event) -> None:
+        window = self.ctx.window
+        alive = {v.id for v in window.views()} if window is not None else set()
+        for vid in [v for v in self.parsed if v not in alive]:
+            del self.parsed[vid]
+        self.too_big &= alive
+
+    def on_settings(self, e: api.Event) -> None:
+        if any(k.startswith(f"{NAME}.") for k in e.keys):
+            window = self.ctx.window
+            for v in window.views() if window is not None else []:
+                if is_asm(v):
+                    if not self.get("colors", True):
+                        for cls in COLORS:
+                            v.clear_decorations(f"{NAME}.{cls}")
+                    self.decorate(v)
+
+    # -- hover ----------------------------------------------------------------------------------
+    def hover(self, view: api.View, pos: int) -> api.Hover | None:
+        line_no = view.line_of(pos)
+        region = view.line_region(line_no)
+        text = view.substr(region)
+        col = pos - region.a
+        word = None
+        for m in TOKEN_AT.finditer(text):
+            if m.start() <= col <= m.end():
+                word = m
+                break
+        if word is None:
+            return None
+        lines, symbols, defined = self.lines_of(view)
+        ln = lines[line_no] if line_no < len(lines) else None
+        token = word.group(0)
+        if ln is not None and ln.comment is not None and word.start() >= ln.comment:
+            return None
+        reg = api.Region(region.a + word.start(), region.a + word.end())
+        if (
+            token.upper() in op.INSTRUCTIONS
+            and ln is not None
+            and ln.mnemonic is not None
+            and ln.mnemonic[0] == word.start()
+        ):
+            return api.Hover(instruction_markdown(op.INSTRUCTIONS[token.upper()], ln.mode), reg)
+        v = parse.value(token, symbols)
+        if v is not None:
+            md = number_markdown(token, v)
+            if token in defined:
+                md += f"\n\nDefined on line {defined[token] + 1}."
+            return api.Hover(md, reg)
+        if token in defined or token.rstrip(":") in defined:
+            n = defined.get(token, defined.get(token.rstrip(":"), 0))
+            return api.Hover(
+                f"**{token}** · label, line {n + 1}\n\n`{view.substr(view.line_region(n)).strip()}`",  # noqa: E501
+                reg,
+            )
+        return None
+
+    # -- completion ------------------------------------------------------------------------------
+    def complete(self, view: api.View, pos: int) -> list[api.CompletionItem]:
+        _, symbols, defined = self.lines_of(view)
+        kind = asm.detect(view.text(), self.settings(), {})
+        region = view.line_region(view.line_of(pos))
+        before = view.substr(api.Region(region.a, pos))
+        m = re.search(r"[\w.!@]*$", before)
+        replace = api.Region(pos - len(m.group(0)) if m else pos, pos)
+        items = [
+            api.CompletionItem(
+                name.lower(),
+                "keyword",
+                ins.title,
+                _modes_table(ins),
+                replace=replace,
+                sort_text=f"1{name}",
+            )
+            for name, ins in op.INSTRUCTIONS.items()
+        ]
+        for d in DIRECTIVES.get(kind or "acme", []):
+            items.append(
+                api.CompletionItem(
+                    d, "keyword", f"{kind or 'acme'} directive", replace=replace, sort_text=f"2{d}"
+                )
+            )
+        for name, line in defined.items():
+            detail = f"= ${symbols[name]:X}" if name in symbols else f"line {line + 1}"
+            items.append(
+                api.CompletionItem(
+                    name,
+                    "constant" if name in symbols else "reference",
+                    detail,
+                    replace=replace,
+                    sort_text=f"0{name}",
+                )
+            )
+        return items
+
+    # -- build / run ------------------------------------------------------------------------------
+    def build(self, view: api.View, then: Any = None) -> None:
+        window = self.ctx.window
+        if view.path is None:
+            if window is not None:
+                window.status_message("C64: save the file first")
+            return
+        source = view.path
+        text = view.text()
+        settings = self.settings()
+        out_dirs = self.output_dirs()
+        kickass_ok = self.kickass_allowed(source)
+        saving = view.is_dirty
+        if saving:  # the assembler reads the file: save it first, like any IDE
+            self.ctx.commands.execute("file.save")
+
+        project_dir, fallback_dir, any_folder = out_dirs
+        rejected: list[tuple[str, Path]] = []  # (the project's output_dir, the folder used)
+
+        def work() -> tuple[asm.Build | str, int, str]:
+            if saving:
+                wait_for_save(source, text)
+            folder = None
+            if project_dir is not None:
+                folder = asm.output_folder(source, project_dir, any_folder=False)
+            if folder is None:
+                folder = asm.output_folder(source, fallback_dir, any_folder=any_folder)
+                if folder is None:
+                    return (
+                        f"the build folder {fallback_dir!r} (setting c64_asm.output_dir) leads "
+                        "out of the source's folder (a symbolic link?); not built",
+                        0,
+                        "",
+                    )
+                if project_dir is not None:
+                    rejected.append((project_dir, folder))
+            own = dataclasses.replace(settings, output_dir=str(folder))
+            names = {settings.acme, settings.tass, settings.java}
+            which = {n: asm.find_program(n) for n in names if n}
+            kind = asm.detect(text, settings, which)
+            if kind is None:
+                return (
+                    "no assembler found: install ACME or 64tass, or set c64_asm.kickass_jar",
+                    0,
+                    "",
+                )
+            if kind == "kickass" and not kickass_ok:
+                return (
+                    "KickAssembler not run: this folder is not trusted, and KickAssembler runs "
+                    f"the Java plugins its sources name. Run {TRUST_COMMAND} if you trust the "
+                    "code, then build again",
+                    0,
+                    "",
+                )
+            build = asm.plan(kind, source, own, which)
+            if isinstance(build, str):
+                return build, 0, ""
+            links = asm.linked([build.prg, build.labels, build.listing])
+            if links:
+                return f"{links[0]} is a symbolic link: not written through (delete it)", 0, ""
+            build.prg.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                proc = subprocess.run(
+                    build.argv,
+                    capture_output=True,
+                    text=True,
+                    cwd=str(source.parent),
+                    timeout=BUILD_TIMEOUT,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+            except subprocess.TimeoutExpired:
+                return f"the assembler ran longer than {BUILD_TIMEOUT:.0f} s", 1, ""
+            except OSError as e:
+                return f"{build.argv[0]}: {e}", 1, ""
+            return build, proc.returncode, (proc.stdout + proc.stderr)[:MAX_OUTPUT]
+
+        def done(result: tuple[asm.Build | str, int, str]) -> None:
+            build, code, output = result
+            for value, used in rejected:
+                self.report_output_dir(value, used)
+            if isinstance(build, str):
+                if window is not None:
+                    window.show_error(f"C64: {build}")
+                return
+            messages = asm.parse_messages(build.kind, output)
+            self.show_messages(source, messages)
+            if code != 0 or not build.prg.exists():
+                if window is not None:
+                    first = (
+                        messages[0].text
+                        if messages
+                        else (output.strip().splitlines() or ["failed"])[-1]
+                    )
+                    window.status_message(f"C64: build failed — {first}", 8.0)
+                return
+            size = build.prg.stat().st_size
+            if window is not None:
+                window.status_message(
+                    f"C64: {build.prg.name} built ({size} bytes, {build.kind})", 6.0
+                )
+            if then is not None:
+                then(build)
+
+        def failed(exc: BaseException) -> None:
+            if window is not None:
+                window.show_error(f"C64: build failed: {exc}")
+
+        self.ctx.run_async(work, on_done=done, on_error=failed)
+
+    def show_messages(self, source: Path, messages: list[asm.Message]) -> None:
+        by_file: dict[str, list[api.Diagnostic]] = {}
+        for m in messages:
+            path = Path(m.path)
+            if not path.is_absolute():
+                path = source.parent / path
+            by_file.setdefault(str(path.resolve()), []).append(
+                api.Diagnostic(m.text, m.severity, line=max(m.line - 1, 0), source="c64_asm")
+            )
+        self.diagnostics.clear()
+        for path, items in by_file.items():
+            self.diagnostics.set(path, items)
+
+    def run(self, build: asm.Build) -> None:
+        window = self.ctx.window
+        vice = str(self.get("vice", "x64sc"))
+        exe = asm.find_program(vice)
+        if exe is None:
+            if window is not None:
+                window.show_error(f"C64: VICE not found (setting c64_asm.vice): {vice}")
+            return
+        if self.vice is not None and self.vice.poll() is None and self.get("restart_vice", True):
+            self.vice.terminate()
+        extra = self.get("vice_args", [])
+        argv = asm.vice_argv(
+            exe, build.prg, build.labels, [str(x) for x in extra] if isinstance(extra, list) else []
+        )
+        try:
+            self.vice = subprocess.Popen(
+                argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            )
+        except OSError as e:
+            if window is not None:
+                window.show_error(f"C64: VICE did not start: {e}")
+            return
+        if window is not None:
+            window.status_message(f"C64: {build.prg.name} running in {Path(exe).name}", 6.0)
+
+    def stop(self) -> None:
+        if self.vice is not None and self.vice.poll() is None:
+            self.vice.terminate()
+
+    # -- commands -----------------------------------------------------------------------------
+    def cmd_build(self, c: api.CommandContext) -> None:
+        """Assemble the current file into a .prg."""
+        if is_asm(c.view):
+            self.build(c.view)  # type: ignore[arg-type]
+        elif c.window is not None:
+            c.window.status_message("C64: open a 6502 assembly file")
+
+    def cmd_run(self, c: api.CommandContext) -> None:
+        """Assemble the current file and run the .prg in VICE."""
+        if is_asm(c.view):
+            self.build(c.view, then=self.run)  # type: ignore[arg-type]
+        elif c.window is not None:
+            c.window.status_message("C64: open a 6502 assembly file")
+
+    def cmd_toggle_cycles(self, c: api.CommandContext) -> None:
+        """Show or hide the cycle counts in the gutter."""
+        on = not bool(self.get("show_cycles", True))
+        self.ctx.settings.set(f"{NAME}.show_cycles", on)
+
+    # -- debugging ----------------------------------------------------------------------------
+    def cmd_debug(self, c: api.CommandContext) -> None:
+        """Build and debug the current file in VICE (or continue a stopped program)."""
+        if self.debugger.session is not None or is_asm(c.view):
+            self.debugger.start(c.view)  # type: ignore[arg-type]
+        elif c.window is not None:
+            c.window.status_message("C64: open a 6502 assembly file")
+
+    def cmd_toggle_breakpoint(self, c: api.CommandContext) -> None:
+        """Set or clear a breakpoint on the caret's line."""
+        if is_asm(c.view):
+            self.debugger.toggle_breakpoint(c.view)  # type: ignore[arg-type]
+
+    def cmd_pause(self, c: api.CommandContext) -> None:
+        """Pause the program being debugged."""
+        self.debugger.request("pause")
+
+    def cmd_step_over(self, c: api.CommandContext) -> None:
+        """Run the next instruction; a JSR runs to its return."""
+        self.debugger.request("step", {"over": True})
+
+    def cmd_step_into(self, c: api.CommandContext) -> None:
+        """Run the next instruction."""
+        self.debugger.request("step", {"over": False})
+
+    def cmd_step_out(self, c: api.CommandContext) -> None:
+        """Run to the end of the current subroutine (its RTS)."""
+        self.debugger.request("step_out")
+
+    def cmd_stop_debug(self, c: api.CommandContext) -> None:
+        """Stop debugging and close VICE."""
+        self.debugger.stop()
+
+    def cmd_toggle_debug_pane(self, c: api.CommandContext) -> None:
+        """Show or hide the C64 Debug pane."""
+        self.ctx.commands.execute("plugins.toggle_pane", {"pane": f"{NAME}.{DEBUG_PANE}"})
+
+    # -- sprites --------------------------------------------------------------------------------
+    def cmd_sprite_editor(self, c: api.CommandContext) -> None:
+        """Open the sprite editor, with the sprite of the selected byte lines if there is one."""
+        self.sprite_pane.focus()
+        view = c.view
+        if view is not None and is_asm(view):
+            self.last_asm_view = view.id
+            self.send_selected_sprite(view, quiet=True)
+
+    def asm_view(self) -> api.View | None:
+        window = self.ctx.window
+        views = window.views() if window is not None else []
+        return next((v for v in views if v.id == self.last_asm_view and v.is_alive), None)
+
+    def send_selected_sprite(self, view: api.View, *, quiet: bool = False) -> bool:
+        sel = view.selections()
+        data = None
+        if sel and not sel[0].empty:
+            a, b = sorted((sel[0].a, sel[0].b))
+            data = sprite.sprite_from(view.substr(api.Region(a, b)))
+        if data is None:
+            if not quiet and self.ctx.window is not None:
+                self.ctx.window.status_message(
+                    "C64: select the 63 bytes of a sprite (!byte / .byte lines)"
+                )
+            return False
+        self.sprite_pane.post({"kind": "sprite", "bytes": data})
+        return True
+
+    def from_sprite_pane(self, msg: Any) -> None:
+        if not isinstance(msg, dict):
+            return
+        view = self.asm_view()
+        if view is None:
+            if self.ctx.window is not None and msg.get("kind") in ("load", "insert"):
+                self.ctx.window.status_message("C64: open a 6502 assembly file first")
+            return
+        if msg.get("kind") == "load":
+            self.send_selected_sprite(view)
+        elif msg.get("kind") == "insert":
+            data = msg.get("bytes")
+            if (
+                not isinstance(data, list)
+                or len(data) != sprite.SPRITE_BYTES
+                or not all(isinstance(x, int) and not isinstance(x, bool) for x in data)
+            ):
+                return
+            kind = asm.detect(view.text(), self.settings(), {})
+            text = sprite.format_sprite([int(x) & 0xFF for x in data], sprite.directive_for(kind))
+            sel = view.selections()
+            a, b = sorted((sel[0].a, sel[0].b)) if sel else (0, 0)
+            if a == b:  # nothing selected: above the caret's line
+                a = b = view.line_region(view.line_of(a)).a
+            with view.edit():
+                view.replace(api.Region(a, b), text)
+            view.activate()
+
+    # -- disk images ----------------------------------------------------------------------------
+    def cmd_build_disk(self, c: api.CommandContext) -> None:
+        """Build the .prg and put it on a .d64 disk image (VICE's c1541)."""
+        if is_asm(c.view):
+            self.build(c.view, then=self.make_disk)  # type: ignore[arg-type]
+        elif c.window is not None:
+            c.window.status_message("C64: open a 6502 assembly file")
+
+    def make_disk(self, build: asm.Build) -> None:
+        window = self.ctx.window
+        tool = str(self.get("c1541", "c1541"))
+        exe = asm.find_program(tool)
+        if exe is None:
+            if window is not None:
+                window.show_error(
+                    f"C64: c1541 not found (setting c64_asm.c1541, part of VICE): {tool}"
+                )
+            return
+        d64 = build.prg.with_suffix(".d64")
+        name = sprite.disk_name(build.source or build.prg)
+        argv = sprite.c1541_argv(exe, build.prg, d64, name)
+
+        def work() -> tuple[int, str]:
+            if asm.linked([d64]):
+                return 1, f"{d64} is a symbolic link: not written through (delete it)"
+            proc = subprocess.run(
+                argv, capture_output=True, text=True, timeout=60, encoding="utf-8", errors="replace"
+            )
+            return proc.returncode, proc.stdout + proc.stderr
+
+        def done(result: tuple[int, str]) -> None:
+            code, out = result
+            if window is None:
+                return
+            if code == 0 and d64.exists():
+                window.status_message(f'C64: {d64.name} written; LOAD"{name}",8,1', 8.0)
+            else:
+                window.show_error(f"C64: c1541 failed:\n{out.strip()[-600:]}")
+
+        def failed(exc: BaseException) -> None:
+            if window is not None:
+                window.show_error(f"C64: c1541 failed: {exc}")
+
+        self.ctx.run_async(work, on_done=done, on_error=failed)
+
+
+DIRECTIVES: dict[str, list[str]] = {
+    "acme": [
+        "!to",
+        "!source",
+        "!binary",
+        "!byte",
+        "!word",
+        "!fill",
+        "!align",
+        "!text",
+        "!pet",
+        "!scr",
+        "!macro",
+        "!if",
+        "!ifdef",
+        "!for",
+        "!zone",
+        "!cpu",
+        "!pseudopc",
+        "!set",
+        "!warn",
+        "!error",
+    ],
+    "64tass": [
+        ".byte",
+        ".word",
+        ".text",
+        ".null",
+        ".fill",
+        ".align",
+        ".include",
+        ".binary",
+        ".cpu",
+        ".enc",
+        ".logical",
+        ".here",
+        ".proc",
+        ".pend",
+        ".block",
+        ".bend",
+        ".if",
+        ".else",
+        ".endif",
+        ".macro",
+        ".endm",
+        ".rept",
+        ".next",
+        ".var",
+    ],
+    "kickass": [
+        ".byte",
+        ".word",
+        ".text",
+        ".fill",
+        ".align",
+        ".import",
+        ".pc",
+        ".const",
+        ".var",
+        ".label",
+        ".macro",
+        ".function",
+        ".for",
+        ".if",
+        ".print",
+        ".encoding",
+        ".namespace",
+        "BasicUpstart2",
+    ],
+}
+
+
+def _modes_table(ins: op.Instruction, current: str | None = None) -> str:
+    rows = ["| Mode | Syntax | Opcode | Bytes | Cycles |", "|---|---|---|---|---|"]
+    for mode, o in ins.modes.items():
+        cyc = f"{o.cycles}" + ("+1 page" if o.page else "")
+        if ins.branch:
+            cyc = "2 (+1 taken, +1 page)"
+        mark = "**" if mode == current else ""
+        rows.append(
+            f"| {mark}{mode}{mark} | `{ins.name} {op.MODE_SYNTAX[mode]}`".rstrip()
+            + f" | ${o.opcode:02X} | {op.SIZE[mode]} | {cyc} |"
+        )
+    return "\n".join(rows)
+
+
+def instruction_markdown(ins: op.Instruction, mode: str | None) -> str:
+    flags = " ".join(ins.flags) if ins.flags else "none"
+    return f"**{ins.name}** — {ins.title}\n\nFlags changed: {flags}\n\n{_modes_table(ins, mode)}"
+
+
+def number_markdown(token: str, v: int) -> str:
+    parts = [f"**{token}** = ${v:X} · {v}"]
+    if 0 <= v <= 0xFFFF:
+        parts[0] += f" · %{v:08b}" if v <= 0xFF else f" · %{v:016b}"
+    if 0 <= v <= 0xFFFF:
+        what = c64map.describe(v)
+        if what:
+            parts.append(f"C64: {what}")
+    if 0 <= v <= 15:
+        parts.append(f"As a colour: {c64map.COLORS[v]}")
+    return "\n\n".join(parts)
+
+
+PLUGIN: C64 | None = None  # the running instance (tests, diagnosis)
+
+
+def activate(ctx: api.PluginContext) -> None:
+    global PLUGIN
+    c64 = PLUGIN = C64(ctx)
+    ctx.commands.register(f"{NAME}.build", c64.cmd_build)
+    ctx.commands.register(f"{NAME}.run", c64.cmd_run)
+    ctx.commands.register(f"{NAME}.toggle_cycles", c64.cmd_toggle_cycles)
+    ctx.hover_provider(c64.hover, globs=GLOBS)
+    ctx.completion_provider(c64.complete, globs=GLOBS, trigger_characters=["!", "."])
+    ctx.events.on("file_opened", c64.on_opened)
+    ctx.events.on("text_changed", c64.on_text)
+    ctx.events.on("view_activated", c64.on_activated)
+    ctx.events.on("caret_moved", c64.on_caret)
+    ctx.events.on("file_closed", c64.on_closed)
+    ctx.events.on("settings_changed", c64.on_settings)
+    commands = {
+        "debug": c64.cmd_debug,
+        "toggle_breakpoint": c64.cmd_toggle_breakpoint,
+        "pause": c64.cmd_pause,
+        "step_over": c64.cmd_step_over,
+        "step_into": c64.cmd_step_into,
+        "step_out": c64.cmd_step_out,
+        "stop_debug": c64.cmd_stop_debug,
+        "toggle_debug_pane": c64.cmd_toggle_debug_pane,
+        "sprite_editor": c64.cmd_sprite_editor,
+        "build_disk": c64.cmd_build_disk,
+    }
+    for cid, fn in commands.items():
+        ctx.commands.register(f"{NAME}.{cid}", fn)
+    ctx.on_dispose(c64.debugger.end)
+    ctx.on_dispose(c64.stop)
+    window = ctx.window
+    for v in window.views() if window is not None else []:
+        if is_asm(v):
+            c64.decorate(v)

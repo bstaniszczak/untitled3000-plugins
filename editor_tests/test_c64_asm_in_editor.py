@@ -1,0 +1,145 @@
+"""C64 Studio inside the real editor (plugin API 1.3): an assembly file gets its context
+key (the key map's Ctrl+F5 / Ctrl+Shift+B) and the selection's cycles show in the plugin's
+status field.
+
+Run from an editor checkout with API 1.3 (editor 0.5.0); older editors skip it."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from conftest import pump
+from untitled3000 import api
+
+pytestmark = pytest.mark.skipif(
+    not hasattr(api.PluginContext, "diagnostics"),
+    reason="c64_asm needs plugin API 1.3 (editor 0.5.0)",
+)
+
+PLUGIN_SRC = Path(__file__).resolve().parent.parent / "c64_asm"
+TIMEOUT = 30
+SRC = (
+    "BORDER = $d020\nstart:  lda #$00\n        sta BORDER\nloop    lda ($fb),y\n        bne loop\n"
+)
+
+
+@pytest.fixture
+def c64_home(tmp_path: Path) -> Path:
+    home = tmp_path / "home"
+    data = home / "data"
+    (data / "plugins").mkdir(parents=True)
+    shutil.copytree(
+        PLUGIN_SRC, data / "plugins" / "c64_asm", ignore=shutil.ignore_patterns("__pycache__")
+    )
+    (data / "plugins.json").write_text(json.dumps({"c64_asm": {"enabled": True}}))
+    return home
+
+
+@pytest.fixture
+def frame(c64_home: Path, u3k: Any) -> Iterator[Any]:
+    host = u3k.app.plugins
+    host.start(defer=False)
+    yield u3k
+    host.shutdown()
+    for mod in [m for m in sys.modules if m.startswith("u3k_plugins")]:
+        del sys.modules[mod]
+
+
+def test_cycles_of_the_selection(frame: Any, tmp_path: Path) -> None:
+    path = tmp_path / "game.asm"
+    path.write_text(SRC)
+    frame.open_file(path)
+    assert pump(lambda: frame.find_view(path.resolve()) is not None, timeout=TIMEOUT)
+    view = frame.find_view(path.resolve())
+    frame.focus_view(view)
+    assert pump(lambda: frame.context_keys().get("c64_asm.file") is True, timeout=TIMEOUT)
+    start = view.PositionFromLine(1)
+    end = view.GetLineEndPosition(4)
+    view.SetSelection(start, end)
+
+    def field() -> str:
+        return frame.ext.status.text("plugin:c64_asm.cycles")
+
+    assert pump(lambda: field() == "Σ 13-16 cycles · 9 bytes", timeout=TIMEOUT), field()
+    # the plugin's Ctrl+F5 / Ctrl+Shift+B win over the editor's defaults in an assembly file
+    from untitled3000.core.keymap import KeyResolver
+
+    keys = KeyResolver(frame.app.keymap)
+    run = keys.feed("ctrl+f5", frame.context_keys())
+    assert run.binding is not None and run.binding.command == "c64_asm.run"
+    build = keys.feed("ctrl+shift+b", frame.context_keys())
+    assert build.binding is not None and build.binding.command == "c64_asm.build"
+
+
+@pytest.mark.skipif(shutil.which("acme") is None, reason="ACME is not installed")
+def test_build_with_acme(frame: Any, tmp_path: Path) -> None:
+    path = tmp_path / "border.asm"
+    path.write_text('!to "border.prg", cbm\n*= $0801\nstart   inc $d020\n        jmp start\n')
+    frame.open_file(path)
+    assert pump(lambda: frame.find_view(path.resolve()) is not None, timeout=TIMEOUT)
+    view = frame.find_view(path.resolve())
+    frame.focus_view(view)
+    assert frame.run_command("c64_asm.build")
+    prg = tmp_path / "build" / "border.prg"
+    assert pump(prg.exists, timeout=TIMEOUT)
+    assert prg.read_bytes()[:2] == b"\x01\x08"
+    pane = frame.problems
+    pane.ensure_built()
+    view.SetText("*= $0801\nstart   sta BORDR\n")
+    assert frame.run_command("c64_asm.build")
+    assert pump(
+        lambda: [r.message for r in pane.rows] == ["Value not defined (BORDR)."], timeout=TIMEOUT
+    )
+
+
+@pytest.mark.skipif(
+    not (shutil.which("acme") and shutil.which("x64sc")), reason="ACME and VICE are not installed"
+)
+def test_debug_in_vice(frame: Any, tmp_path: Path) -> None:
+    src = (
+        '!to "multi.prg", cbm\n*= $0801\n'
+        "!byte $0c,$08,$0a,$00,$9e,$32,$30,$36,$31,$00,$00,$00\n"
+        "start   jsr sub\nloop    inc $d020\n        jmp loop\nsub     lda #1\n        rts\n"
+    )
+    path = tmp_path / "multi.asm"
+    path.write_text(src)
+    frame.open_file(path)
+    assert pump(lambda: frame.find_view(path.resolve()) is not None, timeout=TIMEOUT)
+    view = frame.find_view(path.resolve())
+    frame.focus_view(view)
+    assert pump(lambda: frame.context_keys().get("c64_asm.file") is True, timeout=TIMEOUT)
+    from untitled3000.core.keymap import KeyResolver
+
+    keys = KeyResolver(frame.app.keymap)
+    assert keys.feed("f5", frame.context_keys()).binding.command == "c64_asm.debug"  # type: ignore[union-attr]
+    assert keys.feed("f9", frame.context_keys()).binding.command == "c64_asm.toggle_breakpoint"  # type: ignore[union-attr]
+    plugin = sys.modules["u3k_plugins.c64_asm.main"].PLUGIN
+    posted: list[Any] = []
+    real = plugin.debugger.pane.post
+    plugin.debugger.pane.post = lambda msg: (posted.append(msg), real(msg))
+    view.GotoLine(6)  # sub     lda #1
+    assert frame.run_command("c64_asm.toggle_breakpoint")
+    assert frame.run_command("c64_asm.debug")
+
+    def stopped() -> dict[str, Any] | None:
+        return next((m for m in reversed(posted) if m.get("kind") == "state"), None)
+
+    try:
+        assert pump(lambda: stopped() is not None, timeout=40), posted[-3:]
+        state = stopped()
+        assert state is not None and state["where"] == {"file": "multi.asm", "line": 7}
+        assert state["registers"]["PC"] == 0x0816 and state["code"][0]["text"] == "LDA #$01"
+        assert frame.context_keys().get("c64_asm.stopped") is True
+        assert keys.feed("f10", frame.context_keys()).binding.command == "c64_asm.step_over"  # type: ignore[union-attr]
+        posted.clear()
+        assert frame.run_command("c64_asm.step_into")
+        assert pump(lambda: (stopped() or {}).get("registers", {}).get("PC") == 0x0818, timeout=20)
+    finally:
+        frame.run_command("c64_asm.stop_debug")
+    assert pump(lambda: plugin.debugger.session is None, timeout=TIMEOUT)

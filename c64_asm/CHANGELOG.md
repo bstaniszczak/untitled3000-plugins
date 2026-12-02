@@ -1,0 +1,72 @@
+# Changelog — C64 Studio (`c64_asm`)
+
+All notable changes to this plugin are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the plugin uses
+[Semantic Versioning](https://semver.org/). Releases are tagged `c64_asm/vX.Y.Z`.
+
+## [Unreleased]
+
+The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
+
+### Added
+
+- 6502 assembly files (`*.asm`, `*.a`, `*.a65`, `*.s65`, `*.tas`, `*.inc`, `*.6502`,
+  `*.65s`) in the syntax of ACME, 64tass and KickAssembler: **colours** for instructions,
+  labels, numbers, directives, strings and comments.
+- **Cycles** of every instruction in the gutter (`4`, `4+` when crossing a page adds one,
+  `2+` for branches; the tooltip has the mode, the range and the size) and the sum for the
+  selection in the status bar (`Σ 13-16 cycles · 9 bytes`). Zero page vs absolute follows
+  the constants the file defines.
+- **Hover**: an instruction's modes with opcodes, sizes and cycles (the line's mode in
+  bold) and the flags it changes; a number or constant in hex, decimal and binary with what
+  lives there on a C64 (VIC-II, SID, CIA registers, KERNAL routines, vectors, screen and
+  colour RAM) and the colour name for 0–15; a label's line.
+- **Completion**: instructions, the assembler's directives (after `!` or `.` too), the
+  file's labels and constants.
+- **C64: Build PRG** (Ctrl+Shift+B in an assembly file; a changed file is saved first) with
+  ACME, 64tass or KickAssembler — chosen by `c64_asm.assembler` or the file's syntax — into
+  `build/<name>.prg` with VICE labels; errors and warnings as diagnostics.
+- **Debugging in VICE** (**C64: Debug in VICE**, F5): breakpoints on lines (F9, marked red,
+  set on the addresses of the ACME / 64tass listing), the program autostarted under VICE's
+  binary monitor (a backend), the stopped line in yellow, F5 / F6 / F10 / F11 / Shift+F11 /
+  Shift+F5 for continue / pause / step over / into / out / stop (only in assembly files and
+  while a session runs), and the **C64 Debug** pane: registers and flags, the disassembly
+  from PC with source lines, a memory window.
+- **Sprite editor** (**C64: Sprite Editor**): hires and multicolor, the C64 palette, clear /
+  invert / flip / shift, a preview; reads the selected `!byte` / `.byte` lines and writes
+  the sprite back one row per line in binary.
+- **C64: Build Disk Image (.d64)** with VICE's `c1541`.
+- **C64: Build and Run in VICE** (Ctrl+F5 in an assembly file): `x64sc` autostarts the
+  `.prg` with the labels in its monitor, at 100 % speed (`+warp +autostart-warp`: VICE
+  otherwise boots and loads in warp mode); the VICE started before is closed first.
+- Colours and cycle counts follow typing 0.25 s after the last change (not on every
+  keystroke); files over 400 K characters get neither (big generated data includes).
+- The program- and argument-valued settings (`acme`, `tass`, `java`, `kickass_jar`, `vice`,
+  `c1541`, `extra_args`, `vice_args`) are read from the user settings only: a project's
+  `.untitled/project.json` cannot choose what runs; an ignored project value is reported
+  once in the status bar.
+- The program and argument settings are marked `"scope": "machine"`: Untitled 3000 0.6.0
+  holds them back from an untrusted folder's `project.json` too.
+- `c64_asm.output_dir` from a project must be a folder inside the source's folder: an
+  absolute or drive path, or `..` or a symbolic link leading out of it, is ignored (reported
+  once) and the build goes to the user's value or `build`. Only the user settings may name
+  a folder elsewhere. A `.prg`, `.vs`, `.lst` or `.d64` that is a symbolic link is not
+  written through.
+- With Untitled 3000 0.6.0 (`ctx.is_trusted`), KickAssembler, which runs the Java plugins a
+  source names, builds only in a trusted folder; the message names *Project: Trust This
+  Folder*. Older editors build as before (the README warns).
+- The debugger reads and parses the assembler's listing in a worker thread (at most
+  32 MB); at most 1 M characters of the assembler's messages are parsed; the sprite pane's
+  bytes are checked before they go into the file.
+- Programs (the assemblers, Java, VICE, c1541) are looked up in PATH's absolute folders
+  only, never in the current or the source's folder (as `shutil.which` does on Windows);
+  a name with a folder must be absolute; on Windows only `.exe` / `.com` run, not a
+  `.bat` / `.cmd` through `cmd.exe`. `c64_asm.kickass_jar` must be a full path.
+- README: a step-by-step "Using it" section (open a file, build, run in VICE, a breakpoint
+  and the debugger, the sprite editor, a `.d64`) with the screenshots.
+- The debugger's binary monitor runs on a free local port picked at each start
+  (`c64_asm.monitor_port` = 0, the default); a set port that is already in use (another
+  VICE) is reported instead of attaching to it.
+- README: VICE 3.5 or newer for debugging, the tested versions (ACME 0.97, 64tass
+  1.60.3243, VICE 3.10, macOS only), where the Windows VICE zip has `x64sc` / `c1541`, and
+  a note that building untrusted sources runs code (KickAssembler's Java plugins).
