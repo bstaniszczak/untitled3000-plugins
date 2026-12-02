@@ -45,6 +45,21 @@ The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
   `c1541`, `extra_args`, `vice_args`) are read from the user settings only: a project's
   `.untitled/project.json` cannot choose what runs; an ignored project value is reported
   once in the status bar.
+- The program and argument settings are marked `"scope": "machine"`: Untitled 3000 0.6.0
+  holds them back from an untrusted folder's `project.json` too.
+- `c64_asm.output_dir` from a project must be a folder inside the source's folder: an
+  absolute or drive path, or `..` or a symbolic link leading out of it, is ignored (reported
+  once) and the build goes to the user's value or `build`. Only the user settings may name
+  a folder elsewhere. A `.prg`, `.vs`, `.lst` or `.d64` that is a symbolic link is not
+  written through.
+- With Untitled 3000 0.6.0 (`ctx.is_trusted`), KickAssembler, which runs the Java plugins a
+  source names, builds only in a trusted folder; the message names *Project: Trust This
+  Folder*. Older editors build as before (the README warns).
+- The debugger reads and parses the assembler's listing in a worker thread (at most
+  32 MB); at most 1 M characters of the assembler's messages are parsed; the sprite pane's
+  bytes are checked before they go into the file.
+- README: a step-by-step "Using it" section (open a file, build, run in VICE, a breakpoint
+  and the debugger, the sprite editor, a `.d64`) with the screenshots.
 - The debugger's binary monitor runs on a free local port picked at each start
   (`c64_asm.monitor_port` = 0, the default); a set port that is already in use (another
   VICE) is reported instead of attaching to it.

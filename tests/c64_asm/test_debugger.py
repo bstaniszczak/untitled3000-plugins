@@ -99,7 +99,8 @@ def test_a_debug_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     caret(view, 4)  # line 5: loop inc $d020
     c64.debugger.toggle_breakpoint(view)
     c64.debugger.launch(build_for(tmp_path))
-    ctx.drain()
+    ctx.drain()  # the listing, read in a worker
+    ctx.drain()  # connect, breakpoints, autostart, pause, resume
     argv = FakeVice.started[-1]
     assert argv[:3] == ["/bin/x64sc", "-binarymonitor", "-binarymonitoraddress"]
     # a free port picked for this session, and the backend connects to that one
@@ -159,6 +160,7 @@ def test_stops_before_the_program_starts_are_ignored(
     ctx, _, _, c64 = setup(tmp_path, monkeypatch)
     monkeypatch.setattr(dbg.subprocess, "Popen", FakeVice)
     c64.debugger.launch(build_for(tmp_path))
+    ctx.drain()  # the listing, read in a worker
     ctx.dbg.event({"kind": "stopped", "pc": 0xFD75})  # connecting stops VICE in the KERNAL
     assert not c64.debugger.session.stopped  # type: ignore[union-attr]
     ctx.drain()  # the start goes on: connect, breakpoints, autostart, pause, resume
@@ -188,6 +190,9 @@ def test_sprite_editor_round_trip(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert pane.focused == 1 and pane.posted[-1]["kind"] == "sprite"
     data = pane.posted[-1]["bytes"]
     new = [0xFF] * 63
+    before = view.text()
+    pane.send({"kind": "insert", "bytes": ["x"] * 63})  # not bytes: ignored
+    assert view.text() == before
     pane.send({"kind": "insert", "bytes": new, "multi": False})
     assert view.text().endswith(sprite.format_sprite(new, "!byte"))
     inserted = view.text().split("sprite\n", 1)[1]
@@ -238,6 +243,18 @@ def test_a_busy_monitor_port_is_reported(tmp_path: Path, monkeypatch: pytest.Mon
         ctx.settings.own["monitor_port"] = port
         c64.debugger.launch(build_for(tmp_path))
         ctx.drain()
+        ctx.drain()
     assert FakeVice.started == [] and ctx.dbg.calls == []
     assert c64.debugger.session is None
     assert f"port {port} is in use" in window.errors[-1]
+
+
+def test_a_huge_listing_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx, window, _, c64 = setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(dbg.subprocess, "Popen", FakeVice)
+    monkeypatch.setattr(dbg, "MAX_LISTING", 10)
+    FakeVice.started.clear()
+    c64.debugger.launch(build_for(tmp_path))
+    ctx.drain()
+    assert FakeVice.started == [] and c64.debugger.session is None
+    assert window.errors[-1].startswith("C64: could not read the listing:")

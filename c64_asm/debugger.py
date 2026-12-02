@@ -30,6 +30,9 @@ BP_COLOR = "#e51400"
 PC_COLOR = "#ffd700"
 PANE = "debug"
 HOST = "127.0.0.1"
+# The listing is read and parsed in a worker thread; a bigger one is refused (a program
+# fits in 64 K, so this is a generated data include gone wrong).
+MAX_LISTING = 32 * 1024 * 1024
 
 
 def monitor_port(wanted: int) -> int | None:
@@ -131,9 +134,31 @@ class Debugger:
                     "C64: debugging needs ACME or 64tass (a listing of addresses per line)"
                 )
             return
-        text = build.listing.read_text(encoding="utf-8", errors="replace")
+        listing = build.listing
         base = build.source.parent if build.source is not None else build.prg.parent
-        smap = (parse_acme_report if build.kind == "acme" else parse_tass_listing)(text, base)
+        parse = parse_acme_report if build.kind == "acme" else parse_tass_listing
+
+        def work() -> SourceMap:
+            size = listing.stat().st_size
+            if size > MAX_LISTING:
+                raise ValueError(
+                    f"{listing.name} is {size // (1024 * 1024)} MB, over the "
+                    f"{MAX_LISTING // (1024 * 1024)} MB a listing may have"
+                )
+            return parse(listing.read_text(encoding="utf-8", errors="replace"), base)
+
+        def failed(exc: BaseException) -> None:
+            if window is not None:
+                window.show_error(f"C64: could not read the listing: {exc}")
+
+        self.ctx.run_async(work, on_done=lambda smap: self.open_session(build, smap),
+                           on_error=failed)  # fmt: skip
+
+    def open_session(self, build: asm.Build, smap: SourceMap) -> None:
+        """Start VICE under the debugger for ``build`` (its lines mapped by ``smap``)."""
+        window = self.ctx.window
+        if self.session is not None:  # F5 pressed twice while building
+            return
         vice = str(self.c64.get("vice", "x64sc"))
         exe = shutil.which(vice)
         if exe is None:

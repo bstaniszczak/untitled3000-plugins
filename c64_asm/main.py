@@ -47,6 +47,8 @@ COLORS = {
 SPRITE_PANE = "sprite"
 TOKEN_AT = re.compile(r"[$%]?[\w.@!]+")
 BUILD_TIMEOUT = 120.0
+# The assembler's messages are parsed on the GUI thread: at most this much of them.
+MAX_OUTPUT = 1_000_000
 # Colours and cycle markers follow typing: the file is parsed again a moment after the last
 # change, and not at all above this size (multi-MB generated data files are common).
 DECORATE_DELAY = 0.25
@@ -464,7 +466,7 @@ class C64:
                 return f"the assembler ran longer than {BUILD_TIMEOUT:.0f} s", 1, ""
             except OSError as e:
                 return f"{build.argv[0]}: {e}", 1, ""
-            return build, proc.returncode, proc.stdout + proc.stderr
+            return build, proc.returncode, (proc.stdout + proc.stderr)[:MAX_OUTPUT]
 
         def done(result: tuple[asm.Build | str, int, str]) -> None:
             build, code, output = result
@@ -639,7 +641,11 @@ class C64:
             self.send_selected_sprite(view)
         elif msg.get("kind") == "insert":
             data = msg.get("bytes")
-            if not isinstance(data, list) or len(data) != sprite.SPRITE_BYTES:
+            if (
+                not isinstance(data, list)
+                or len(data) != sprite.SPRITE_BYTES
+                or not all(isinstance(x, int) and not isinstance(x, bool) for x in data)
+            ):
                 return
             kind = asm.detect(view.text(), self.settings(), {})
             text = sprite.format_sprite([int(x) & 0xFF for x in data], sprite.directive_for(kind))

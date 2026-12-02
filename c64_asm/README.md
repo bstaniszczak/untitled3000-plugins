@@ -39,6 +39,67 @@ build it and run it in VICE, then **F9** on a line and **F5** to stop there in t
 | F6 / F10 / F11 / Shift+F11 | Pause / Step Over / Step Into / Step Out |
 | Shift+F5 | C64: Stop Debugging |
 
+## Using it
+
+A typical session, with the small program of the screenshots (`main.asm`, ACME syntax: a
+greeting printed with the KERNAL and raster bars in the border).
+
+1. **Open or create a source file.** Open the folder with your program and its `.asm`
+   file, or create a new file and save it as `main.asm` (any of the endings above works).
+   The code gets colours, and the gutter shows the cycles of each instruction next to the
+   line numbers (`4+`: one more when a page is crossed, `2+`: a branch). Select a few lines
+   (the raster loop in the first screenshot) and the status bar sums them up:
+   `Σ 24-29 cycles · 19 bytes`. Hover an instruction for its addressing modes and opcodes,
+   or a number such as `$d020` for what lives there; completion offers instructions,
+   directives and the file's labels. **C64: Toggle Cycle Counts** hides the cycles.
+2. **Build.** **Ctrl+Shift+B** (**C64: Build PRG**) saves the file if it changed and
+   assembles it into `build/main.prg` (with the VICE labels `main.vs` and the listing
+   `main.lst`; the folder is `c64_asm.output_dir`). The status bar says
+   `C64: main.prg built (115 bytes, acme)`, bottom left in the first screenshot. Errors and
+   warnings become squiggles: F8 goes to the next one, the Problems pane lists them.
+3. **Run in VICE.** **Ctrl+F5** (**C64: Build and Run in VICE**) builds and starts `x64sc`
+   with the program autostarted, at normal speed, its labels loaded into VICE's monitor
+   (`ALT+H` in VICE opens it):
+
+   ![The example program running in VICE: the text printed by the KERNAL and raster bars in the border](docs/images/vice.png)
+
+   Change the code and press Ctrl+F5 again: the VICE started before is closed first
+   (`c64_asm.restart_vice`).
+4. **Set a breakpoint and debug.** Put the caret on a line with an instruction and press
+   **F9** (**C64: Toggle Breakpoint**): the line gets a red mark. **F5** (**C64: Debug in
+   VICE**) builds the file, starts VICE under the debugger, opens the **C64 Debug** pane at
+   the bottom and autostarts the program. When it reaches the breakpoint, the line lights
+   up in yellow and the pane shows the machine's state:
+
+   ![A debug session stopped on a breakpoint at line 28: the C64 Debug pane with the registers, flags, the disassembly from PC with source lines and the screen memory](docs/images/debug.png)
+
+   On the left: the registers, the NV-BDIZC flags (the ones that changed are highlighted)
+   and the disassembly from PC with the source line of each instruction. On the right: a
+   memory window; type an address (`$0400` or decimal) or pick zero page, stack, screen,
+   VIC-II, SID, colour RAM or CIA from the list. Then **F10** steps over (a JSR runs to its
+   return), **F11** steps into, **Shift+F11** steps out to the RTS, **F5** continues to the
+   next breakpoint, **F6** pauses a running program and **Shift+F5** stops and closes VICE;
+   the pane's buttons (Continue, Pause, Over, Into, Out, Stop) do the same. F9 works while
+   the program runs too. **C64: Toggle Debug Pane** shows or hides the pane. Debugging needs
+   ACME or 64tass: their listing maps lines to addresses.
+5. **Draw a sprite.** Select the 21 `!byte` / `.byte` lines of a sprite (63 bytes) and run
+   **C64: Sprite Editor** from the command palette (without a selection, draw a new one).
+   The **C64 Sprite** pane opens on the right:
+
+   ![The sprite editor with a ship: the 24 x 21 grid, the colours, the tools and the preview](docs/images/sprite.png)
+
+   Click or drag on the grid to paint, right-click to erase. **Hires** or **Multicolor**
+   (then pick the pen: the sprite colour or $D025 / $D026), the background and sprite
+   colours from the C64 palette, **Clear**, **Invert**, flip and shift by a pixel; the
+   preview below shows the sprite at twice its size. **From selection** reads the selected
+   lines again; **Into code** writes the sprite back into the file, 21 lines of three bytes
+   in binary, so the shape shows in the source: it replaces the selection, or goes above
+   the caret's line when nothing is selected.
+6. **Make a disk image.** **C64: Build Disk Image (.d64)** (command palette) builds the
+   program and writes `build/main.d64` with it on (VICE's `c1541`); the status bar gives
+   the line to load it, `LOAD"main",8,1`. Attach the image in VICE (or start
+   `x64sc build/main.d64`) to load it the way a real C64 would.
+
 ## Versions and platforms
 
 - **VICE 3.5 or newer** for debugging: the debugger talks to VICE's binary monitor
@@ -59,13 +120,24 @@ The settings that name a program or its arguments — `c64_asm.acme`, `c64_asm.t
 `c64_asm.java`, `c64_asm.kickass_jar`, `c64_asm.vice`, `c64_asm.c1541`,
 `c64_asm.extra_args` and `c64_asm.vice_args` — are read from your user settings (and the
 defaults) only. A project's `.untitled/project.json` comes with a cloned repository, so its
-values for them are ignored (the status bar says so once). The other settings work per
-project as usual.
+values for them are ignored (the status bar says so once). They are also marked
+`"scope": "machine"`, so Untitled 3000 0.6.0 and later hold them back from an untrusted
+folder's `project.json` as well. The other settings work per project as usual.
+
+**Where builds write.** `c64_asm.output_dir` may differ per project, but a project's value
+must be a folder inside the source's folder: an absolute path, a drive (`C:`), or `..` or a
+symbolic link leading out of it is ignored (the status bar says so once) and the build goes
+to your own value or `build`. Only your user settings may name a folder elsewhere
+(`"c64_asm.output_dir": "/home/me/c64-builds"`). A `.prg`, `.vs`, `.lst` or `.d64` there
+that is a symbolic link is not written through: the build stops and names it.
 
 Building code you did not write is running code you did not write: **KickAssembler** can
 load Java plugins named in the sources (`.plugin`), which run with your rights, and every
-assembler reads whatever files the source includes. Build untrusted sources the way you
-would run untrusted programs.
+assembler reads whatever files the source includes. With Untitled 3000 0.6.0 or later,
+KickAssembler builds only in a folder you trusted (*Project: Trust This Folder*); elsewhere
+the build stops with a message saying so. ACME and 64tass have no plugins and build
+anywhere. Older editors have no trusted folders, so there KickAssembler builds wherever you
+ask: build untrusted sources the way you would run untrusted programs.
 
 ## What it does
 
@@ -89,16 +161,14 @@ would run untrusted programs.
 - **Completion**: instructions, the assembler's directives (also right after `!` or `.`),
   the file's labels and constants.
 - **C64: Build PRG** (Ctrl+Shift+B in an assembly file): saves the file if it changed, then
-  `build/<name>.prg` and VICE labels next to the file; errors and warnings become diagnostics (squiggles, F8, Problems pane).
+  `build/<name>.prg` and VICE labels next to the file (`c64_asm.output_dir`); errors and
+  warnings become diagnostics (squiggles, F8, Problems pane).
   The assembler is `c64_asm.assembler`, or picked from the file: `!to` / `!byte` → ACME,
   `BasicUpstart2` / `.pc =` / `//` comments → KickAssembler, `.cpu` / `.enc` → 64tass, else
   the first one installed.
 - **C64: Build and Run in VICE** (Ctrl+F5 in an assembly file): builds, then starts `x64sc`
   with the `.prg` autostarted (injected into RAM) and the labels loaded into its monitor
   (`ALT+H` / `ALT+M` in VICE). Running again closes the VICE started before.
-
-  ![The example program running in VICE: the text printed by the KERNAL and raster bars in the border](docs/images/vice.png)
-
 - **Debugging** (**C64: Debug in VICE**, F5 in an assembly file):
   - F9 sets a breakpoint on the caret's line (a red mark); breakpoints set while the program
     runs reach VICE at once.
@@ -109,8 +179,6 @@ would run untrusted programs.
     registers and the NV-BDIZC flags (changed ones highlighted), the disassembly from PC
     with source lines, and a memory window (an address, or zero page / stack / screen /
     VIC-II / SID / color RAM / CIA).
-  ![A debug session stopped on a breakpoint at line 28: the C64 Debug pane with the registers, flags, the disassembly from PC with source lines and the screen memory](docs/images/debug.png)
-
   - Keys while debugging: **F5** continue, **F6** pause, **F10** step over (a JSR runs to its
     return), **F11** step into, **Shift+F11** step out (to the RTS), **Shift+F5** stop (closes
     VICE). The pane has the same buttons. They only apply in assembly files / while a C64
@@ -120,10 +188,8 @@ would run untrusted programs.
   invert / flip / shift and a preview. Select the `!byte` / `.byte` lines of a sprite (63
   bytes) to edit it; **Into code** writes it back — one row per line, in binary, so the shape
   shows in the source (`!byte` for ACME, `.byte` for 64tass / KickAssembler).
-
-  ![The sprite editor with a ship: the 24 x 21 grid, the colours, the tools and the preview](docs/images/sprite.png)
 - **Disk images** (**C64: Build Disk Image (.d64)**): builds the `.prg` and writes
-  `build/<name>.d64` with the program on it (VICE's `c1541`); `LOAD"<name>",8,1`. The
+  `<name>.d64` next to the `.prg` with the program on it (VICE's `c1541`); `LOAD"<name>",8,1`. The
   example's disk, as `c1541 -attach build/main.d64 -list` shows it:
 
   ```
@@ -167,11 +233,11 @@ start   inc BORDER
 | Setting | Default | What it does |
 |---|---|---|
 | `c64_asm.assembler` | `"auto"` | `acme`, `64tass`, `kickass` or `auto` (from the file's syntax) |
-| `c64_asm.acme` | `"acme"` | The ACME program |
+| `c64_asm.acme` | `"acme"` | The ACME program (user settings only, like the other program settings) |
 | `c64_asm.tass` | `"64tass"` | The 64tass program |
 | `c64_asm.kickass_jar` | `""` | KickAss.jar |
 | `c64_asm.java` | `"java"` | Java for KickAssembler |
-| `c64_asm.output_dir` | `"build"` | Where the `.prg` and labels go (relative to the file's folder) |
+| `c64_asm.output_dir` | `"build"` | Where the `.prg`, labels, listing and `.d64` go, relative to the file's folder; a project's value must stay inside that folder, only your user settings may name another one |
 | `c64_asm.extra_args` | `[]` | More assembler arguments, e.g. `["-DDEBUG=1"]` |
 | `c64_asm.vice` | `"x64sc"` | The emulator |
 | `c64_asm.vice_args` | `[]` | More VICE arguments. VICE runs at 100 % speed (the plugin passes `+warp +autostart-warp`); `["-warp"]` turns warp mode on, `["-autostart-warp"]` only for the load |
