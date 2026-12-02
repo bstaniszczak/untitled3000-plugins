@@ -345,7 +345,9 @@ class DjangoMap:
             if p.mode == "none":
                 raise NotDjango(p.reason or "not a Django project")
             backend = p.live if p.mode == "live" else p.static
-            assert backend is not None
+            if backend is None:  # the trust was revoked meanwhile: read it statically
+                p.mode, p.info = "unknown", None
+                continue
             try:
                 return await backend.request(method, params, timeout=timeout or cfg.request_timeout)
             except api.BackendError as e:
