@@ -144,7 +144,8 @@ def test_run_statement_at_the_caret(ctx: SqlContext) -> None:
         "select id, name from items order by id — more than 100 rows (" + texts[0].split("(")[-1]
     ]
     assert page.kinds()[-1] == "state"
-    assert ctx.fake_backend.methods() == ["plan", "execute", "schemas"]
+    methods = [m for m in ctx.fake_backend.methods() if m != "complete"]  # not the warm-up
+    assert methods == ["plan", "execute", "schemas"]
     assert not tab.running and tab.connected
     # the next page through the panel
     page.send({"kind": "page", "id": result["result"]["id"], "offset": 100})
@@ -542,6 +543,22 @@ def test_completion_offers_the_columns_of_an_alias(ctx: SqlContext) -> None:
     assert [c.label for c in tables if c.kind == "class"] == ["items"]
     keywords = asyncio.run(fn(view, 0))
     assert {c.kind for c in keywords} == {"keyword"}
+
+
+def test_a_new_sql_tab_warms_the_backend_up_once(ctx: SqlContext) -> None:
+    # The backend starts lazily and its first answer is slower than the completion
+    # provider's timeout: a tab's first sight of a connection asks for a quiet completion.
+    sql_tab(ctx, "select 1")
+    ctx.run_all()
+    backend = ctx.fake_backend
+    assert backend.methods().count("complete") == 1
+    sql_tab(ctx, "select 2")
+    ctx.run_all()
+    assert backend.methods().count("complete") == 1  # same backend, same connection
+    asyncio.run(backend.stop())  # a restarted backend is cold again
+    sql_tab(ctx, "select 3")
+    ctx.run_all()
+    assert backend.methods().count("complete") == 2
 
 
 def test_no_completion_without_a_connection(ctx: SqlContext, home: Path) -> None:

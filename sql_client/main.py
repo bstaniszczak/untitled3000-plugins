@@ -143,6 +143,7 @@ class SqlClient:
         self.results: api.PreviewProvider | None = None
         self.problems_of: api.DiagnosticCollection | None = None
         self._watched: set[int] = set()
+        self._warmed: set[tuple[int, str]] = set()  # (backend, connection) already warmed up
         self.schema_tree = SchemaTree(self)
 
     # == setup ===================================================================================
@@ -294,6 +295,7 @@ class SqlClient:
         for tab in self.tabs.values():  # tabs opened before the connections were known
             if tab.connection is None:
                 tab.connection = self.default_connection()
+                self.warm_up(tab)
         self.refresh_all()
         self.schema_tree.refresh()
         if then is not None:
@@ -325,6 +327,7 @@ class SqlClient:
                 tab.connection = self.default_connection()
             self.apply_results_default(view, state)
             self.refresh(tab)
+            self.warm_up(tab)
         return tab
 
     def apply_results_default(self, view: api.View, state: dict[str, Any]) -> None:
@@ -477,8 +480,37 @@ class SqlClient:
             tab.backend = self.shared_backend()
         return tab.backend
 
+    def warm_up(self, tab: Tab) -> None:
+        """Start the backend (it starts lazily) and let it connect the connection's schema
+        cache before the first completion asks: that cold start takes longer than the
+        completion provider's timeout, so the first list used to be dropped. One quiet
+        background ``complete`` per backend start and connection; it needs no password
+        (a server connection nobody has connected yet answers at once)."""
+        conn = self.find_connection(tab.connection)
+        if conn is None or tab.view.syntax != SYNTAX:
+            return
+        backend = self.shared_backend()
+        key = (id(backend), conn.name)
+        if key in self._warmed:
+            return
+        self._warmed.add(key)
+        text = "select * from "  # a table name is expected there: the catalog is read
+        params = {
+            "connection": conn.to_backend(self.project_root()),
+            "schema": tab.schema,
+            "text": text,
+            "caret": len(text),
+        }
+
+        async def ask() -> None:
+            with contextlib.suppress(Exception):
+                await backend.request("complete", params, timeout=30)
+
+        self.ctx.run_async(ask())
+
     def on_backend_state(self, backend: api.Backend, state: str) -> None:
         if state in ("stopped", "crashed"):
+            self._warmed.clear()
             for tab in self.tabs.values():
                 if tab.backend is backend:
                     tab.connected, tab.server = False, ""
