@@ -44,6 +44,21 @@ All notable changes to this plugin are documented here. The format follows
   project's `.untitled/project.json` (e.g. in a cloned repository) can no longer choose what
   `:make` / `:grep` run or which vimrc runs. A project value is ignored, with a one-time
   status message. `:set makeprg=` / `grepprg=` and the user's vimrc still work.
+- The default `'makeprg'` names `make` by its absolute, quoted path too, so `cmd.exe` cannot
+  run a `make.bat` / `make.exe` planted in the project folder (`:make` runs there). Without
+  `make` on `PATH`, `:make` reports "no make program found"; without `rg` and `grep`,
+  `:grep` reports "no grep program found" instead of running a bare `grep`.
+- The programs are looked up in `PATH`'s absolute folders only, not in the current folder
+  (`shutil.which` on Windows looks there first) nor in a relative `PATH` entry.
+- `vim.makeprg`, `vim.grepprg` and `vim.vimrc` are marked `"scope": "machine"` in
+  `plugin.json`: editor 0.6.0 holds them back from an untrusted folder's settings (older
+  editors ignore the field; the plugin keeps reading them from the user settings only).
+
+### Fixed
+- Changing `vim.makeprg` / `vim.grepprg` back to `""` at runtime restores the default
+  (`make`, `rg` / `grep`) instead of keeping the old command; `vim.clipboard` back to `""`
+  turns the clipboard option off again. A change to another `vim.` setting no longer
+  replaces a value chosen with `:set` or in the vimrc.
 
 
 Needs Untitled 3000 0.5.0 (plugin API 1.3); on 0.3.0 / 0.4.0 stay on 0.3.0.

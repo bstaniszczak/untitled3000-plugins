@@ -16,19 +16,29 @@ from typing import Literal
 
 type Kind = Literal["error", "warning", "info"]
 MAX_ENTRIES = 10_000
-# 'makeprg' / 'grepprg' (the glue uses ``rg --vimgrep`` for grepprg when it is installed,
-# with the program's absolute path: see :func:`grepprg`)
+# 'makeprg' / 'grepprg' of the engine alone; the glue replaces both with the programs'
+# absolute paths (see :func:`makeprg` / :func:`grepprg`), or "" when they are not installed
 DEFAULTS = {"makeprg": "make", "grepprg": "grep -rn $* ."}
 RG_GREPPRG = "rg --vimgrep $*"
 
 
+def makeprg(make: str | None) -> str:
+    """The default ``'makeprg'``: ``make``'s path, already quoted for the shell; "" when it
+    is not installed (:make then says so instead of letting the shell find a ``make.bat``
+    in the project folder)."""
+    return make or ""
+
+
 def grepprg(rg: str | None, grep: str | None = None) -> str:
     """The default ``'grepprg'``: ``rg --vimgrep`` when ripgrep is installed, else
-    ``grep -rn``; ``rg`` / ``grep`` are the programs' paths, already quoted for the shell
-    (None: not found; a bare name then)."""
+    ``grep -rn``; ``rg`` / ``grep`` are the programs' paths, already quoted for the shell.
+    "" when neither is installed (:grep then says so: a bare ``grep`` would let ``cmd.exe``
+    run a ``grep.bat`` from the project folder)."""
     if rg:
         return f"{rg} --vimgrep $*"
-    return f"{grep or 'grep'} -rn $* ."
+    if grep:
+        return f"{grep} -rn $* ."
+    return ""
 
 
 _FILE = r"(?P<file>(?:[A-Za-z]:[\\/])?[^:\n\t\"<>|]+?)"
