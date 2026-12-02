@@ -4,6 +4,7 @@ buffer's text, the assembly read back and turned into rows."""
 from __future__ import annotations
 
 import contextlib
+import ntpath
 import os
 import signal
 import subprocess
@@ -11,6 +12,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -57,7 +59,8 @@ class Job:
             if sys.platform == "win32":
                 proc = subprocess.Popen(
                     argv, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd,
-                    env=env, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+                    env=env,
+                    creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW,
                 )  # fmt: skip
             else:  # its own process group: a kill reaches what it starts (go build, gcc's cc1)
                 proc = subprocess.Popen(
@@ -66,6 +69,16 @@ class Job:
                 )  # fmt: skip
             self._procs.append(proc)
             return proc
+
+
+def taskkill(environ: Mapping[str, str] | None = None) -> str:
+    """The full path of Windows' ``taskkill.exe``: a bare name would be looked up in the
+    current folder first. ``%SYSTEMROOT%`` (an absolute one), else ``C:\\Windows``."""
+    env = os.environ if environ is None else environ
+    root = env.get("SYSTEMROOT") or env.get("SystemRoot") or ""
+    if not ntpath.isabs(root):
+        root = "C:\\Windows"
+    return ntpath.join(root, "System32", "taskkill.exe")
 
 
 def _kill(proc: subprocess.Popen[bytes]) -> None:
@@ -77,7 +90,7 @@ def _kill(proc: subprocess.Popen[bytes]) -> None:
         def tree() -> None:
             flags = subprocess.CREATE_NO_WINDOW
             with contextlib.suppress(OSError, subprocess.SubprocessError):
-                subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                subprocess.run([taskkill(), "/F", "/T", "/PID", str(proc.pid)],
                                capture_output=True, timeout=10, creationflags=flags)  # fmt: skip
             with contextlib.suppress(OSError):
                 proc.kill()
@@ -177,8 +190,13 @@ def compile_text(
 ) -> Result:
     started = time.monotonic()
     job = job or Job()
-    with tempfile.TemporaryDirectory(prefix="asm_view_") as tmp:
+    # ignore_cleanup_errors: on Windows a killed compiler's child may still hold a file for a
+    # moment; a leftover folder in the temp dir is better than a failed compile
+    with tempfile.TemporaryDirectory(prefix="asm_view_", ignore_cleanup_errors=True) as tmp:
         argv = [a.replace("{tmp}", tmp) for a in plan.argv]
+        if not argv or not os.path.isabs(argv[0]):  # a bare name: Windows looks in cwd first
+            program = argv[0] if argv else ""
+            return Result(error=f"{program}: not a full path", seconds=time.monotonic() - started)
         cwd = plan.cwd.replace("{tmp}", tmp) if plan.cwd else None
         if cwd and not os.path.isdir(cwd):
             cwd = tmp
@@ -189,6 +207,7 @@ def compile_text(
             env.setdefault("GOFLAGS", "")
             env["GO111MODULE"] = env.get("GO111MODULE", "auto")
             env["CGO_ENABLED"] = "0"  # cgo would run a C compiler on the buffer's import "C"
+            env["GOWORK"] = "off"  # a go.work above the temporary folder is not the file's
         try:
             run = _run(job, argv, text.encode("utf-8") if plan.stdin else None, cwd=cwd, env=env)
         except FileNotFoundError:
@@ -233,6 +252,8 @@ def compile_text(
 
 
 def _demangle(tool: str, text: str, job: Job) -> str:
+    if not os.path.isabs(tool):
+        return text
     try:
         run = _run(job, [tool], text.encode("utf-8"), timeout=20, cap=2 * MAX_OUTPUT)
     except OSError:
