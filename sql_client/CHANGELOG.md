@@ -6,6 +6,8 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-02
+
 Needs Untitled 3000 **0.6.0** (plugin API 1.4: trusted folders). On 0.5.0 stay on 0.2.1.
 
 ### Security
@@ -193,6 +195,7 @@ The first release. Needs Untitled 3000 0.4.0 (plugin API 1.2).
 - Settings `connections`, `default_connection`, `page_size`, `max_rows`, `csv_delimiter`;
   context key `sql_client.running`.
 
+[0.3.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/sql_client/v0.3.0
 [0.2.1]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/sql_client/v0.2.1
 [0.2.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/sql_client/v0.2.0
 [0.1.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/sql_client/v0.1.0

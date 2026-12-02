@@ -1,7 +1,7 @@
 {
   "name": "sql_client",
   "display_name": "SQL Client",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Run SQL against PostgreSQL, MySQL / MariaDB and SQLite from .sql files and SQL consoles: a Databases tree, completion of table and column names, results below the editor (paging, CSV export), a connection toolbar, read-only connections and a confirmation before risky statements.",
   "author": "Marcin Staniszczak",
   "entry": "main:activate",
