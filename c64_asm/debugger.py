@@ -202,11 +202,15 @@ class Debugger:
         return self._backend
 
     # -- breakpoints --------------------------------------------------------------------------
-    def toggle_breakpoint(self, view: api.View) -> None:
+    def toggle_breakpoint(self, view: api.View, line: int | None = None) -> None:
+        """Toggle the breakpoint on ``line`` (1-based; default: the caret's line)."""
         if view.path is None:
             return
-        sel = view.selections()
-        line = view.line_of(sel[0].b) + 1 if sel else 1
+        if line is None:
+            sel = view.selections()
+            line = view.line_of(sel[0].b) + 1 if sel else 1
+        elif not 1 <= line <= view.line_count():
+            return
         path = norm_path(view.path)
         lines = self.breakpoints.setdefault(path, set())
         lines.symmetric_difference_update({line})
@@ -231,13 +235,24 @@ class Debugger:
             return
         path = norm_path(view.path)
         lines = self.breakpoints.get(path, set())
-        # one line mark for all (the editor has 8 highlight keys per plugin, the colours
-        # take 6); a condition / ignore count shows as a note under the line
-        special = sorted(n for n in lines if self.options.get((path, n)))
-        view.mark_lines(BP_KEY, sorted(n - 1 for n in lines), color=BP_COLOR)
+        # A dot in the plugin gutter column, not a line mark: highlight keys come from a pool
+        # of 8 shared by all plugins, and the colours, the 6502 Code pane and the PC line
+        # already use 7 of them. A click on the dot removes the breakpoint. A breakpoint
+        # with a condition / ignore count is a diamond, and the note under the line says it.
+        markers: dict[int, api.MarginMarker] = {}
         view.clear_decorations(BP_NOTE_KEY)
-        for n in special:
-            view.annotate(BP_NOTE_KEY, n - 1, self.describe_options(self.options[(path, n)]))
+        for n in sorted(lines):
+            opt = self.options.get((path, n))
+            text = self.describe_options(opt) if opt else "breakpoint"
+            tip = text.removeprefix("◆ ")
+            markers[n - 1] = api.MarginMarker(
+                icon="diamond" if opt else "dot", color=BP_COLOR,
+                tooltip=f"{tip[0].upper()}{tip[1:]} (click to remove)",
+                command="c64_asm.toggle_breakpoint",
+            )  # fmt: skip
+            if opt:
+                view.annotate(BP_NOTE_KEY, n - 1, text)
+        view.set_margin_markers(BP_KEY, markers)
 
     @staticmethod
     def describe_options(opt: wt.BreakOptions) -> str:

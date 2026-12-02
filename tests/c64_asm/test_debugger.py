@@ -85,11 +85,41 @@ def test_breakpoints_are_marked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     ctx._commands.registered["c64_asm.toggle_breakpoint"].fn(
         api.CommandContext(window, view, "key")
     )
-    assert view.marks[dbg.BP_KEY] == [4]
-    ctx._commands.registered["c64_asm.toggle_breakpoint"].fn(
-        api.CommandContext(window, view, "key")
-    )
-    assert view.marks[dbg.BP_KEY] == []
+    (dot,) = view.markers[dbg.BP_KEY].values()
+    assert list(view.markers[dbg.BP_KEY]) == [4] and dot.icon == "dot"
+    assert dot.command == "c64_asm.toggle_breakpoint" and dbg.BP_KEY not in view.marks
+    toggle = ctx._commands.registered["c64_asm.toggle_breakpoint"].fn
+    toggle(api.CommandContext(window, view, "key"))
+    assert view.markers[dbg.BP_KEY] == {}
+    # a click on a dot in the gutter passes its (0-based) line, wherever the caret is
+    toggle(api.CommandContext(window, view, "gutter"), line=1)
+    assert list(view.markers[dbg.BP_KEY]) == [1]
+    toggle(api.CommandContext(window, view, "gutter"), line=1)
+    assert view.markers[dbg.BP_KEY] == {}
+    toggle(api.CommandContext(window, view, "gutter"), line=999)  # out of range: nothing
+    toggle(api.CommandContext(window, view, "gutter"), line=True)  # not a line: the caret's
+    assert list(view.markers[dbg.BP_KEY]) == [4]
+
+
+def test_the_plugin_needs_few_highlight_slots() -> None:
+    """The editor has 8 highlight slots shared by all plugins, and a key keeps its slot once
+    used. Only the syntax colours and the PC line may take one; everything else uses margin
+    or region markers."""
+    import ast
+
+    folder = Path(plugin.__file__).parent
+    keys: set[str] = set()
+    for file in folder.rglob("*.py"):
+        for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in ("highlight", "mark_lines")
+                and node.args
+            ):
+                keys.add(ast.unparse(node.args[0]))
+    assert keys == {"f'{NAME}.{cls}'", "PC_KEY"}
+    assert len(plugin.COLORS) + 1 <= 7
 
 
 def test_a_debug_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -409,7 +439,9 @@ def test_breakpoint_conditions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     assert ctx.dbg.calls[-1] == ("breakpoints", {"items": [
         {"id": bid, "address": 0x0810, "condition": "X == $20", "ignore": 2}
     ]})  # fmt: skip
-    assert view.marks[dbg.BP_KEY] == [4]
+    (mark,) = view.markers[dbg.BP_KEY].items()
+    assert mark[0] == 4 and mark[1].icon == "diamond"
+    assert mark[1].tooltip == "Breakpoint if X == $20, ignore 2 hits (click to remove)"
     assert annotations[4] == "◆ breakpoint if X == $20, ignore 2 hits"
     pane.send({"kind": "bp_edit", "id": bid, "condition": "X == `id`", "ignore": 0})
     assert pane.posted[-1]["kind"] == "point_error"

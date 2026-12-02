@@ -161,6 +161,7 @@ class View(FakeView):
         super().__init__(text, path=path, syntax="plain")
         self.lit: dict[str, tuple[list[api.Region], str | None]] = {}
         self.markers: dict[str, dict[int, api.MarginMarker]] = {}
+        self.regions: dict[str, list[api.RegionMarker]] = {}
 
     def highlight(self, key: str, regions: Any, *, style: Any = "box", color: Any = None) -> None:
         self.lit[key] = (list(regions), color)
@@ -170,6 +171,12 @@ class View(FakeView):
 
     def clear_margin_markers(self, key: str | None = None) -> None:
         self.markers.pop(key or "", None)
+
+    def set_region_markers(self, key: str, regions: Any) -> None:
+        self.regions[key] = list(regions)
+
+    def clear_region_markers(self, key: str | None = None) -> None:
+        self.regions.pop(key or "", None)
 
 
 class Settings(FakeSettings):
