@@ -116,7 +116,7 @@ folder.
 | `code_peek.follow_caret` | `true` | The pane follows the caret |
 | `code_peek.hover` | `true` | Hover on a type name shows its skeleton |
 | `code_peek.definitions` | `true` | F12 finds type names |
-| `code_peek.max_files` | `5000` | At most this many source files are indexed (not a positive number: 5000) |
+| `code_peek.max_files` | `5000` | At most this many source files are indexed (not a positive number: 5000); user settings only, a project cannot raise it. Symlinks leading out of the project are not followed |
 
 ## How it works
 

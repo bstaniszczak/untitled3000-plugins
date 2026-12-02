@@ -62,6 +62,7 @@
       },
       "max_files": {
         "default": 5000,
+        "scope": "machine",
         "description": "At most this many source files of the project are indexed"
       }
     }

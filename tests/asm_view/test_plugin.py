@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
 from untitled3000 import api
 
 from asm_view import main as plugin
@@ -250,6 +251,7 @@ def test_compile_commands_never_choose_the_program(monkeypatch: Any, tmp_path: P
          "arguments": ["./evil.sh", "-DX=1", "-fplugin=evil.so", "-c", "a.c"]},
     ]))  # fmt: skip
     ctx, _, surface, session = start(folder=tmp_path)
+    ctx.is_trusted = lambda path=None: True  # type: ignore[attr-defined]
     session.shown()
     ctx.drain()
     plan = calls[-1][0]
@@ -257,6 +259,50 @@ def test_compile_commands_never_choose_the_program(monkeypatch: Any, tmp_path: P
     assert not any("evil" in a for a in plan.argv)
     assert "./evil.sh, which is not run" in plan.hint
     assert surface.last("result")["label"].endswith("compile_commands.json flags")
+
+
+@pytest.mark.parametrize("trust", [False, None])
+def test_database_needs_a_trusted_folder(
+    monkeypatch: Any, tmp_path: Path, trust: bool | None
+) -> None:
+    calls = answer(monkeypatch, [])
+    (tmp_path / "a.c").write_text("int x;\n")
+    (tmp_path / "compile_commands.json").write_text(json.dumps([
+        {"directory": str(tmp_path), "file": "a.c", "arguments": ["gcc", "-DX=1", "-c", "a.c"]},
+    ]))  # fmt: skip
+    ctx, _, surface, session = start(folder=tmp_path)
+    if trust is not None:  # None: an editor without is_trusted
+        ctx.is_trusted = lambda path=None: trust  # type: ignore[attr-defined]
+    session.shown()
+    ctx.drain()
+    assert "-DX=1" not in calls[-1][0].argv
+    label = surface.last("result")["label"]
+    assert "compile_commands.json not used" in label
+    assert "flags" not in label.replace("compile_commands.json not used", "")
+
+
+def test_database_folder_must_be_trusted_too(monkeypatch: Any, tmp_path: Path) -> None:
+    calls = answer(monkeypatch, [])
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "a.c").write_text("int x;\n")
+    (tmp_path / "compile_commands.json").write_text(json.dumps([
+        {"directory": str(tmp_path), "file": "src/a.c", "arguments": ["gcc", "-DX=1", "a.c"]},
+    ]))  # fmt: skip
+    ctx, _view, surface, session = start(folder=src)
+    monkeypatch.setattr(Highlights, "project_root", property(lambda self: tmp_path))
+    asked: list[Any] = []
+
+    def trusted(path: Any = None) -> bool:
+        asked.append(Path(path))
+        return Path(path) == src / "a.c"  # the source's folder yes, the database's no
+
+    ctx.is_trusted = trusted  # type: ignore[attr-defined]
+    session.shown()
+    ctx.drain()
+    assert tmp_path.resolve() in [p.resolve() for p in asked]
+    assert "-DX=1" not in calls[-1][0].argv
+    assert "its folder is not trusted" in surface.last("result")["label"]
 
 
 def test_options_per_tab(monkeypatch: Any) -> None:
