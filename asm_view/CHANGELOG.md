@@ -6,6 +6,8 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-02
+
 ### Security
 - `-m…` flags from `compile_commands.json` are kept only from a fixed list of target flags
   for x86, ARM, RISC-V and Xtensa (with their `-mno-…` forms); `-mllvm` / `-Xclang` /
@@ -52,4 +54,5 @@ The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
   from the user settings only; a project's values for them are ignored (said once).
 - Compile errors in the pane; for Rust and Go (no language server) also as diagnostics.
 
+[0.1.1]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/asm_view/v0.1.1
 [0.1.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/asm_view/v0.1.0

@@ -1,7 +1,7 @@
 {
   "name": "asm_view",
   "display_name": "Assembly View",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "The assembly a C, C++, Rust or Go file compiles to, next to the source and updated as you type: instructions coloured by their source line, the caret's line lights up its instructions, hover or click an instruction to find its line; -O0…-Os and Intel / AT&T syntax per tab; include paths, defines and target flags from compile_commands.json.",
   "author": "Piotr Stankiewicz",
   "entry": "main:activate",
