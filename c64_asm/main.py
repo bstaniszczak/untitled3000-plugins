@@ -73,6 +73,7 @@ PROGRAM_KEYS = frozenset(
         "cc65_args",
         "ld65_args",
         "c_check_on_save",
+        "monitor_port",
     }
 )
 DEFAULT_OUTPUT_DIR = "build"
@@ -205,9 +206,9 @@ class C64:
 
     def kickass_allowed(self, source: Path) -> bool:
         """KickAssembler runs Java plugins a source names (``.plugin``): only for a trusted
-        folder when the editor knows trust (0.6.0, ``ctx.is_trusted``). Older editors have no
-        trust, so KickAssembler builds as before there (the README warns)."""
-        return self.trusted(source) is not False
+        folder. An editor before 0.6.0 has no ``ctx.is_trusted``: nothing says the folder is
+        safe, so there it counts as not trusted."""
+        return self.trusted(source) is True
 
     def settings(self) -> asm.Settings:
         extra = self.get("extra_args", [])
@@ -490,16 +491,16 @@ class C64:
                 )
             if kind == "kickass" and not kickass_ok:
                 return (
-                    "KickAssembler not run: this folder is not trusted, and KickAssembler runs "
-                    f"the Java plugins its sources name. Run {TRUST_COMMAND} if you trust the "
-                    "code, then build again",
+                    "KickAssembler not run: this folder is not trusted (an editor before 0.6.0 "
+                    "has no trusted folders), and KickAssembler runs the Java plugins its "
+                    f"sources name. Run {TRUST_COMMAND} if you trust the code, then build again",
                     0,
                     "",
                 )
             build = asm.plan(kind, source, own, which)
             if isinstance(build, str):
                 return build, 0, ""
-            links = asm.linked([build.prg, build.labels, build.listing])
+            links = asm.linked([build.prg, build.labels, build.listing, build.symbols])
             if links:
                 return f"{links[0]} is a symbolic link: not written through (delete it)", 0, ""
             build.prg.parent.mkdir(parents=True, exist_ok=True)

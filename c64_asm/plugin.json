@@ -229,7 +229,8 @@
       },
       "monitor_port": {
         "default": 0,
-        "description": "The port of VICE's binary monitor while debugging (127.0.0.1); 0: a free port picked at each start. A port already in use is reported instead of attaching to the program there"
+        "description": "The port of VICE's binary monitor while debugging (127.0.0.1); 0: a free port picked at each start. A port already in use is reported instead of attaching to the program there; read from the user settings only (a project's value is ignored)",
+        "scope": "machine"
       },
       "c1541": {
         "default": "c1541",

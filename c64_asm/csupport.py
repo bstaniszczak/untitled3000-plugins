@@ -400,9 +400,9 @@ class CSupport:
         if not self.c64.get("c_check_on_save", True):  # the user settings only
             return
         path = view.path
-        # like KickAssembler: on an editor that knows trust (0.6.0), only in a trusted folder;
-        # an older editor has no trust, and the check runs when the user's setting is on
-        if self.c64.trusted(path) is False:
+        # like KickAssembler: only in a trusted folder; an editor before 0.6.0 has no trust,
+        # which counts as not trusted (cc65 runs what the folder's files name)
+        if self.c64.trusted(path) is not True:
             return
         key = str(path)
         token = self.checks.get(key, 0) + 1

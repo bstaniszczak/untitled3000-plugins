@@ -137,8 +137,8 @@ steps, with the program **C64: New C Program** writes:
    names after `VIC.` / `SID.` / `CIA1.` / `CIA2.`, and a few snippets (`c64main`,
    `waitraster`, `border`, `poke`, `joyread`). The headers are read from your cc65 install
    (nothing of cc65 is copied into the plugin). When you save, cc65 checks the file
-   (`c64_asm.c_check_on_save`, from your user settings; with Untitled 3000 0.6.0 only in a
-   folder you trusted) and its errors and warnings become squiggles.
+   (`c64_asm.c_check_on_save`, from your user settings; only in a folder you trusted, which
+   needs Untitled 3000 0.6.0) and its errors and warnings become squiggles.
 
    ![A C file with the hover on VIC.bordercolor: the register's address $D020 (53280), the comment from cc65's header and the C64 memory map's entry](docs/images/c.png)
 4. **Build.** **Ctrl+Shift+B** compiles the folder's program into `build/main.prg` (see
@@ -221,7 +221,7 @@ The settings that name a program or its arguments — `c64_asm.acme`, `c64_asm.t
 `c64_asm.java`, `c64_asm.kickass_jar`, `c64_asm.vice`, `c64_asm.c1541`,
 `c64_asm.extra_args`, `c64_asm.vice_args`, `c64_asm.cl65`, `c64_asm.cc65_args` and
 `c64_asm.ld65_args` — and `c64_asm.c_check_on_save`, which runs cc65 by itself on every
-save, are read from your user settings (and the defaults) only. A project's `.untitled/project.json` comes with a cloned repository, so its
+save, and `c64_asm.monitor_port` (the port the debugger connects to) — are read from your user settings (and the defaults) only. A project's `.untitled/project.json` comes with a cloned repository, so its
 values for them are ignored (the status bar says so once). They are also marked
 `"scope": "machine"`, so Untitled 3000 0.6.0 and later hold them back from an untrusted
 folder's `project.json` as well. The other settings work per project as usual.
@@ -231,19 +231,30 @@ must be a folder inside the source's folder: an absolute path, a drive (`C:`), o
 symbolic link leading out of it is ignored (the status bar says so once) and the build goes
 to your own value or `build`. Only your user settings may name a folder elsewhere
 (`"c64_asm.output_dir": "/home/me/c64-builds"`). A `.prg`, `.vs`, `.lst` or `.d64` there
-that is a symbolic link is not written through: the build stops and names it.
+that is a symbolic link is not written through: the build stops and names it. ACME also
+writes a symbol list, `<name>.sym` next to the `.prg`: the plugin always names that file
+(`-l`, ACME's `--symbollist` / `--labeldump`), so a source's `!sl "../elsewhere"` / `!symbollist` writes nothing outside
+the build folder (ACME warns that the file is already chosen; the plugin hides that
+warning). 64tass has no directive that writes a file (its outputs come only from the command
+line the plugin builds), and KickAssembler's `.file` / `.disk` / `.plugin` need a trusted
+folder (below).
 
 Building code you did not write is running code you did not write: **KickAssembler** can
 load Java plugins named in the sources (`.plugin`), which run with your rights, and every
 assembler reads whatever files the source includes. With Untitled 3000 0.6.0 or later,
 KickAssembler builds only in a folder you trusted (*Project: Trust This Folder*); elsewhere
 the build stops with a message saying so. ACME and 64tass have no plugins and build
-anywhere. Older editors have no trusted folders, so there KickAssembler builds wherever you
-ask: build untrusted sources the way you would run untrusted programs. cc65, ca65 and ld65
+anywhere. Older editors have no trusted folders, so there KickAssembler does not build at
+all (nothing says the folder is safe); update the editor, or build with ACME or 64tass. cc65, ca65 and ld65
 have no plugins either; a C build (and the check on save) reads the files the sources
 include. The check on save runs without a command from you, so with Untitled 3000 0.6.0 or
-later it runs only in a trusted folder (like KickAssembler); on older editors it runs when
-your user setting has it on (the default).
+later it runs only in a trusted folder (like KickAssembler); older editors have no trust,
+so there it does not run (build with *C64: Build PRG* instead).
+
+The debugger asks the system for a free port and then starts VICE on it, so another local
+process could take the port in between and receive the debugger's connection. This is a
+local-only window of a moment on `127.0.0.1`; on a shared machine, do not debug while
+untrusted users run programs on it.
 
 ## What it does
 
@@ -351,14 +362,14 @@ start   inc BORDER
 | `c64_asm.vice` | `"x64sc"` | The emulator |
 | `c64_asm.vice_args` | `[]` | More VICE arguments. VICE runs at 100 % speed (the plugin passes `+warp +autostart-warp`); `["-warp"]` turns warp mode on, `["-autostart-warp"]` only for the load |
 | `c64_asm.restart_vice` | `true` | Close the VICE started before when running again |
-| `c64_asm.monitor_port` | `0` | The port of VICE's binary monitor while debugging (127.0.0.1); `0` picks a free port at each start, a port in use is reported (no attaching to another VICE) |
+| `c64_asm.monitor_port` | `0` | The port of VICE's binary monitor while debugging (127.0.0.1); `0` picks a free port at each start, a port in use is reported (no attaching to another VICE); user settings only |
 | `c64_asm.c1541` | `"c1541"` | VICE's disk tool (for `.d64` images) |
 | `c64_asm.cl65` | `"cl65"` | cc65's `cl65`; `cc65`, `ca65` and `ld65` are run from its folder (user settings only) |
 | `c64_asm.cc65_args` | `[]` | More cc65 arguments, e.g. `["-DDEBUG=1"]` (user settings only) |
 | `c64_asm.ld65_args` | `[]` | More ld65 arguments, e.g. `["-C", "/full/path/my.cfg"]` (user settings only) |
 | `c64_asm.cc65_optimize` | `"-O"` | `-O`, `-Oi`, `-Or`, `-Os`, combined (`-Oirs`), or `none` (the most exact stepping) |
 | `c64_asm.c_files` | `"auto"` | Which C files get the keys, hover and completion: `auto`, `always`, `never` |
-| `c64_asm.c_check_on_save` | `true` | Run cc65 on a saved C file and show its messages (user settings only; with Untitled 3000 0.6.0 only in a trusted folder) |
+| `c64_asm.c_check_on_save` | `true` | Run cc65 on a saved C file and show its messages (user settings only; only in a trusted folder: Untitled 3000 0.6.0 or later) |
 | `c64_asm.colors` | `true` | Colour the code |
 | `c64_asm.show_cycles` | `true` | Cycles in the gutter |
 

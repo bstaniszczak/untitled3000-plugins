@@ -52,3 +52,14 @@ def test_64tass(tmp_path: Path) -> None:
     assert code != 0
     (m,) = asm.parse_messages("64tass", out)
     assert (m.line, m.col, m.text) == (3, 7, "not defined symbol 'nope'")
+
+
+@pytest.mark.skipif(shutil.which("acme") is None, reason="ACME is not installed")
+def test_acme_symbol_list_directive_writes_nothing_outside(tmp_path: Path) -> None:
+    """!sl "../escape.txt" in a source: the plugin's --symbollist wins, no file appears."""
+    folder = tmp_path / "proj"
+    folder.mkdir()
+    b, code, out = build("acme", folder, "sl.asm", ACME_OK + '!sl "../escape.txt"\n')
+    assert code == 0 and not (tmp_path / "escape.txt").exists()
+    assert b.symbols is not None and b.symbols.exists()
+    assert asm.parse_messages("acme", out) == []
