@@ -230,7 +230,8 @@ def test_static_mode_without_a_project_python(static_frame: tuple[Any, Path]) ->
     view = open_file(frame, project / "shop" / "check.py", 'redirect("shop:order", pk=1)\n')
     p = project_state(frame)
     assert p.mode == "static"
-    assert "Python" in p.reason or "python" in p.reason, p.reason
+    # an editor before 0.6.0 names its missing trust first, 0.6.0 the missing Python
+    assert "Python" in p.reason or "python" in p.reason or "trusted" in p.reason, p.reason
     go_to_definition(frame, view, "shop:order")
     assert pump(lambda: arrived(frame, project / "shop" / "views.py"), timeout=TIMEOUT)
     v = frame.active_view()
@@ -245,6 +246,7 @@ def test_without_editor_trust_the_project_python_is_not_used(
     project = make_project(tmp_path, sys.executable)  # names a Python, which must not start
     host = start(u3k, project)
     try:
+        open_file(u3k, project / "blog" / "views.py")  # a Python file starts the plugin
         p = project_state(u3k)
         assert p.mode == "static"
         assert "needs 0.6.0" in p.reason, p.reason
