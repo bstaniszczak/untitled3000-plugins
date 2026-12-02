@@ -1,7 +1,7 @@
 {
   "name": "c64_asm",
   "display_name": "C64 Studio",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "6502 assembly and C (cc65) for the Commodore 64: colours, cycle counts in the gutter, hovers with opcodes, the C64's memory map and the cc65 library, completion; build with ACME, 64tass, KickAssembler or cc65, run and debug in VICE (breakpoints, stepping by instructions or C lines, registers, memory, disassembly, C variables), a sprite editor and .d64 disk images.",
   "author": "Piotr Stankiewicz",
   "entry": "main:activate",
