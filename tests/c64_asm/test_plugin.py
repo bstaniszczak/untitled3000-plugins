@@ -455,3 +455,145 @@ def test_a_big_file_is_not_parsed_while_typing(
     view.set_text(SRC)  # type: ignore[attr-defined]
     c64.decorate(view)
     assert "c64_asm.mnemonic" in view.lit and view.markers["c64_asm.cycles"]
+
+
+def fake_acme(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    monkeypatch.setattr(plugin.shutil, "which", lambda n: f"/bin/{n}" if n else None)
+    ran: list[list[str]] = []
+
+    def run(argv: list[str], **kw: Any) -> Done:
+        ran.append(argv)
+        if "--outfile" in argv:
+            Path(argv[argv.index("--outfile") + 1]).write_bytes(b"\x01\x08")
+        return Done(0)
+
+    monkeypatch.setattr(plugin.subprocess, "run", run)
+    return ran
+
+
+def build(ctx: Ctx, window: FakeWindow, view: View) -> None:
+    ctx._commands.registered["c64_asm.build"].fn(api.CommandContext(window, view, "palette"))
+    ctx.drain()
+
+
+@pytest.mark.parametrize("value", ["../elsewhere", "/tmp/elsewhere", "C:\\elsewhere", ""])
+def test_a_project_output_dir_cannot_leave_the_source_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """A cloned repository's project.json must not make a build write game.prg / .vs / .lst
+    into another folder: the default is used, and the status bar says so once."""
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    ctx, window, view = start(proj, project={"output_dir": value})
+    ran = fake_acme(monkeypatch)
+    view.set_text('!to "game.prg", cbm\n' + SRC)  # type: ignore[attr-defined]
+    for _ in range(2):
+        build(ctx, window, view)
+    assert ran and all(str(proj / "build" / "game.prg") in argv for argv in ran)
+    assert (proj / "build" / "game.prg").exists() and not (tmp_path / "elsewhere").exists()
+    notes = [s for s in window.statuses if "c64_asm.output_dir" in s]
+    assert len(notes) == 1 and "ignored" in notes[0]
+
+
+def test_a_project_output_dir_falls_back_on_the_users(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mine = tmp_path / "my-builds"
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    ctx, window, view = start(proj, project={"output_dir": "../x"}, output_dir=str(mine))
+    ran = fake_acme(monkeypatch)
+    view.set_text('!to "game.prg", cbm\n' + SRC)  # type: ignore[attr-defined]
+    build(ctx, window, view)
+    assert str(mine / "game.prg") in ran[0]  # the user's absolute folder is the user's choice
+
+
+def test_a_symbolic_link_build_folder_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proj, elsewhere = tmp_path / "proj", tmp_path / "elsewhere"
+    proj.mkdir()
+    elsewhere.mkdir()
+    try:
+        (proj / "build").symlink_to(elsewhere, target_is_directory=True)
+    except OSError:
+        pytest.skip("no symbolic links here (Windows without the right)")
+    ctx, window, view = start(proj)
+    ran = fake_acme(monkeypatch)
+    view.set_text('!to "game.prg", cbm\n' + SRC)  # type: ignore[attr-defined]
+    build(ctx, window, view)
+    assert ran == [] and "leads out of the source's folder" in window.errors[-1]
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_a_symbolic_link_output_file_is_not_written_through(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "build").mkdir()
+    target = tmp_path / "precious.txt"
+    target.write_text("keep")
+    try:
+        (tmp_path / "build" / "game.vs").symlink_to(target)
+    except OSError:
+        pytest.skip("no symbolic links here (Windows without the right)")
+    ctx, window, view = start(tmp_path)
+    ran = fake_acme(monkeypatch)
+    view.set_text('!to "game.prg", cbm\n' + SRC)  # type: ignore[attr-defined]
+    build(ctx, window, view)
+    assert ran == [] and "game.vs is a symbolic link" in window.errors[-1]
+    assert target.read_text() == "keep"
+
+
+def test_a_symbolic_link_d64_is_not_written_through(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "build").mkdir()
+    target = tmp_path / "precious.txt"
+    target.write_text("keep")
+    try:
+        (tmp_path / "build" / "game.d64").symlink_to(target)
+    except OSError:
+        pytest.skip("no symbolic links here (Windows without the right)")
+    ctx, window, view = start(tmp_path)
+    ran = fake_acme(monkeypatch)
+    view.set_text('!to "game.prg", cbm\n' + SRC)  # type: ignore[attr-defined]
+    ctx._commands.registered["c64_asm.build_disk"].fn(api.CommandContext(window, view, "palette"))
+    ctx.drain()  # the build
+    ctx.drain()  # c1541
+    assert len(ran) == 1 and ran[0][0] == "/bin/acme"  # the build, no c1541
+    assert "game.d64 is a symbolic link" in window.errors[-1] and target.read_text() == "keep"
+
+
+KICK = "BasicUpstart2(start)\nstart: inc $d020\n  jmp start\n"
+
+
+@pytest.mark.parametrize(("trusted", "runs"), [(None, True), (True, True), (False, False)])
+def test_kickassembler_needs_a_trusted_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, trusted: bool | None, runs: bool
+) -> None:
+    """KickAssembler runs the Java plugins a source names: with ctx.is_trusted (editor 0.6.0)
+    an untrusted folder is not built; older editors build as before."""
+    ctx, window, view = start(tmp_path, text=KICK, kickass_jar="/opt/KickAss.jar")
+    asked: list[Any] = []
+    if trusted is not None:
+        ctx.is_trusted = lambda path=None: asked.append(path) or trusted  # type: ignore[attr-defined]
+    ran = fake_acme(monkeypatch)
+    build(ctx, window, view)
+    assert bool(ran) is runs
+    if runs:
+        assert ran[0][:3] == ["/bin/java", "-jar", "/opt/KickAss.jar"]
+    else:
+        assert "Project: Trust This Folder" in window.errors[-1]
+    if trusted is not None:
+        assert asked == [view.path]
+
+
+def test_acme_builds_in_an_untrusted_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, window, view = start(tmp_path)
+    ctx.is_trusted = lambda path=None: False  # type: ignore[attr-defined]
+    ran = fake_acme(monkeypatch)
+    view.set_text('!to "game.prg", cbm\n' + SRC)  # type: ignore[attr-defined]
+    build(ctx, window, view)
+    assert ran and ran[0][0] == "/bin/acme"

@@ -91,3 +91,49 @@ def test_vice_argv(tmp_path: Path) -> None:
     labels.write_text("al C:0810 .start\n")
     got = asm.vice_argv("/v/x64sc", prg, labels, ["-warp"])  # the user's arguments come after
     assert got == [*base, "-warp", "-moncommands", str(labels), str(prg)]
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["/etc", "C:\\Windows", "C:out", "\\\\server\\share", "\\out", "..", "../out", "a/../../x", ""],
+)
+def test_a_project_output_dir_stays_in_the_source_folder(tmp_path: Path, value: str) -> None:
+    src = tmp_path / "proj" / "game.asm"
+    assert asm.output_folder(src, value, any_folder=False) is None
+
+
+@pytest.mark.parametrize(("value", "want"), [("build", "build"), ("a/../out", "a/../out"),
+                                             ("out/prg", "out/prg"), (".", ".")])  # fmt: skip
+def test_relative_output_dirs_inside(tmp_path: Path, value: str, want: str) -> None:
+    src = tmp_path / "game.asm"
+    assert asm.output_folder(src, value, any_folder=False) == tmp_path / want
+
+
+def test_a_symbolic_link_out_of_the_folder_is_refused(tmp_path: Path) -> None:
+    proj, elsewhere = tmp_path / "proj", tmp_path / "elsewhere"
+    proj.mkdir()
+    elsewhere.mkdir()
+    try:
+        (proj / "build").symlink_to(elsewhere, target_is_directory=True)
+        (proj / "dangling").symlink_to(tmp_path / "missing", target_is_directory=True)
+    except OSError:
+        pytest.skip("no symbolic links here (Windows without the right)")
+    src = proj / "game.asm"
+    assert asm.output_folder(src, "build", any_folder=False) is None
+    assert asm.output_folder(src, "dangling/x", any_folder=False) is None
+    # the user's own setting may name any folder
+    assert asm.output_folder(src, "build", any_folder=True) == proj / "build"
+    assert asm.output_folder(src, str(elsewhere), any_folder=True) == elsewhere
+    (proj / "inner").mkdir()
+    (proj / "ok").symlink_to(proj / "inner", target_is_directory=True)
+    assert asm.output_folder(src, "ok", any_folder=False) == proj / "ok"
+
+
+def test_linked(tmp_path: Path) -> None:
+    (tmp_path / "real.prg").write_bytes(b"")
+    try:
+        (tmp_path / "game.prg").symlink_to(tmp_path / "real.prg")
+    except OSError:
+        pytest.skip("no symbolic links here (Windows without the right)")
+    paths = [tmp_path / "game.prg", tmp_path / "real.prg", tmp_path / "none.vs", None]
+    assert asm.linked(paths) == [tmp_path / "game.prg"]

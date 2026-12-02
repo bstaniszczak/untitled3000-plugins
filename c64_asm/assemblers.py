@@ -3,10 +3,11 @@ VICE command line that runs it (with the labels loaded into VICE's monitor)."""
 
 from __future__ import annotations
 
+import os
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
 
 type Kind = Literal["acme", "64tass", "kickass"]
@@ -65,6 +66,40 @@ def detect(text: str, settings: Settings, which: Mapping[str, str | None]) -> Ki
     if settings.kickass_jar and which.get(settings.java):
         return "kickass"
     return None
+
+
+def inside(path: Path, folder: Path) -> bool:
+    """Whether ``path``, with its symbolic links and ``..`` resolved, is ``folder`` or under it."""
+    real = os.path.normcase(os.path.realpath(path))
+    base = os.path.normcase(os.path.realpath(folder))
+    try:
+        return os.path.commonpath([real, base]) == base
+    except ValueError:  # another drive (Windows)
+        return False
+
+
+def output_folder(source: Path, value: str, *, any_folder: bool) -> Path | None:
+    """The folder a build writes ``<name>.prg`` / ``.vs`` / ``.lst`` / ``.d64`` into:
+    ``value`` relative to the source's folder. Unless ``any_folder`` (the user's own setting)
+    it must stay in that folder: an absolute or drive-qualified path, or ``..`` or a symbolic
+    link leading out of it, give None. A project's value comes with a cloned repository and
+    must not overwrite files of those names elsewhere."""
+    base = source.parent
+    value = value.strip()
+    if any_folder:
+        path = Path(value) if value else base
+        return path if path.is_absolute() else base / path
+    win = PureWindowsPath(value)
+    if not value or win.drive or win.root or PurePosixPath(value).is_absolute():
+        return None
+    path = base / value
+    return path if inside(path, base) else None
+
+
+def linked(paths: Iterable[Path | None]) -> list[Path]:
+    """The paths that are symbolic links: a build would write through them, wherever they
+    point (a repository can hold ``build/game.prg`` -> a file elsewhere)."""
+    return [p for p in paths if p is not None and os.path.islink(p)]
 
 
 def plan(

@@ -29,3 +29,15 @@ def test_docs_and_version() -> None:
         assert cmd["title"] in readme and f"`{cmd['id']}`" in readme
     for key in data["contributes"]["settings"]:
         assert f"`c64_asm.{key}`" in readme
+
+
+def test_program_settings_are_machine_scoped() -> None:
+    """Editor 0.6.0 holds "scope": "machine" settings back from an untrusted project.json;
+    the plugin reads them from the user settings as well (older editors)."""
+    from c64_asm.main import PROGRAM_KEYS
+
+    settings = json.loads((FOLDER / "plugin.json").read_text(encoding="utf-8"))["contributes"][
+        "settings"
+    ]
+    machine = {k for k, v in settings.items() if v.get("scope") == "machine"}
+    assert machine == PROGRAM_KEYS

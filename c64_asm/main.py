@@ -17,6 +17,7 @@ Only ``untitled3000.api`` and the standard library are imported here.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import re
 import shutil
 import subprocess
@@ -56,6 +57,8 @@ MAX_LIVE_CHARS = 400_000
 PROGRAM_KEYS = frozenset(
     {"acme", "tass", "java", "kickass_jar", "vice", "c1541", "extra_args", "vice_args"}
 )
+DEFAULT_OUTPUT_DIR = "build"
+TRUST_COMMAND = "Project: Trust This Folder"
 
 
 def wait_for_save(path: Path, text: str, timeout: float = 3.0) -> None:
@@ -119,6 +122,46 @@ class C64:
                         8.0,
                     )
         return value
+
+    def output_dirs(self) -> tuple[str | None, str, bool]:
+        """``c64_asm.output_dir``: the project's value (None without one), then the value to
+        fall back on and whether it may name any folder. The user's own value may; a
+        project's value and the default must stay in the source's folder (checked in the
+        worker, :func:`assemblers.output_folder`)."""
+        lay = self.ctx.settings.inspect("output_dir")
+        default = lay.default if lay.has_default and isinstance(lay.default, str) else None
+        user = lay.user if lay.has_user and isinstance(lay.user, str) else None
+        project = None
+        if lay.has_project and lay.project != user:
+            project = lay.project if isinstance(lay.project, str) else ""
+        if user is not None:
+            return project, user, True
+        return project, default or DEFAULT_OUTPUT_DIR, False
+
+    def report_output_dir(self, rejected: str, used: Path) -> None:
+        """Once per value: a project's c64_asm.output_dir leading out of the source's folder."""
+        seen = ("output_dir", rejected)
+        window = self.ctx.window
+        if seen in self.ignored or window is None:
+            return
+        self.ignored.add(seen)
+        window.status_message(
+            f"C64: c64_asm.output_dir {rejected!r} from the project settings ignored: it must be "
+            f"a folder inside the source's folder; building into {used}",
+            8.0,
+        )
+
+    def kickass_allowed(self, source: Path) -> bool:
+        """KickAssembler runs Java plugins a source names (``.plugin``): only for a trusted
+        folder when the editor knows trust (0.6.0, ``ctx.is_trusted``). Older editors have no
+        trust, so KickAssembler builds as before there (the README warns)."""
+        is_trusted = getattr(self.ctx, "is_trusted", None)
+        if is_trusted is None:
+            return True
+        try:
+            return bool(is_trusted(source))
+        except Exception:
+            return False
 
     def settings(self) -> asm.Settings:
         extra = self.get("extra_args", [])
@@ -356,13 +399,33 @@ class C64:
         source = view.path
         text = view.text()
         settings = self.settings()
+        out_dirs = self.output_dirs()
+        kickass_ok = self.kickass_allowed(source)
         saving = view.is_dirty
         if saving:  # the assembler reads the file: save it first, like any IDE
             self.ctx.commands.execute("file.save")
 
+        project_dir, fallback_dir, any_folder = out_dirs
+        rejected: list[tuple[str, Path]] = []  # (the project's output_dir, the folder used)
+
         def work() -> tuple[asm.Build | str, int, str]:
             if saving:
                 wait_for_save(source, text)
+            folder = None
+            if project_dir is not None:
+                folder = asm.output_folder(source, project_dir, any_folder=False)
+            if folder is None:
+                folder = asm.output_folder(source, fallback_dir, any_folder=any_folder)
+                if folder is None:
+                    return (
+                        f"the build folder {fallback_dir!r} (setting c64_asm.output_dir) leads "
+                        "out of the source's folder (a symbolic link?); not built",
+                        0,
+                        "",
+                    )
+                if project_dir is not None:
+                    rejected.append((project_dir, folder))
+            own = dataclasses.replace(settings, output_dir=str(folder))
             names = {settings.acme, settings.tass, settings.java}
             which = {n: shutil.which(n) for n in names if n}
             kind = asm.detect(text, settings, which)
@@ -372,9 +435,20 @@ class C64:
                     0,
                     "",
                 )
-            build = asm.plan(kind, source, settings, which)
+            if kind == "kickass" and not kickass_ok:
+                return (
+                    "KickAssembler not run: this folder is not trusted, and KickAssembler runs "
+                    f"the Java plugins its sources name. Run {TRUST_COMMAND} if you trust the "
+                    "code, then build again",
+                    0,
+                    "",
+                )
+            build = asm.plan(kind, source, own, which)
             if isinstance(build, str):
                 return build, 0, ""
+            links = asm.linked([build.prg, build.labels, build.listing])
+            if links:
+                return f"{links[0]} is a symbolic link: not written through (delete it)", 0, ""
             build.prg.parent.mkdir(parents=True, exist_ok=True)
             try:
                 proc = subprocess.run(
@@ -394,6 +468,8 @@ class C64:
 
         def done(result: tuple[asm.Build | str, int, str]) -> None:
             build, code, output = result
+            for value, used in rejected:
+                self.report_output_dir(value, used)
             if isinstance(build, str):
                 if window is not None:
                     window.show_error(f"C64: {build}")
@@ -598,6 +674,8 @@ class C64:
         argv = sprite.c1541_argv(exe, build.prg, d64, name)
 
         def work() -> tuple[int, str]:
+            if asm.linked([d64]):
+                return 1, f"{d64} is a symbolic link: not written through (delete it)"
             proc = subprocess.run(
                 argv, capture_output=True, text=True, timeout=60, encoding="utf-8", errors="replace"
             )

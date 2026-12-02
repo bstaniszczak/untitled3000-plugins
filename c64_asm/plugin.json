@@ -156,35 +156,42 @@
       },
       "acme": {
         "default": "acme",
-        "description": "The ACME program (a name on PATH or a full path); read from the user settings only (a project's value is ignored)"
+        "description": "The ACME program (a name on PATH or a full path); read from the user settings only (a project's value is ignored)",
+        "scope": "machine"
       },
       "tass": {
         "default": "64tass",
-        "description": "The 64tass program (a name on PATH or a full path); read from the user settings only (a project's value is ignored)"
+        "description": "The 64tass program (a name on PATH or a full path); read from the user settings only (a project's value is ignored)",
+        "scope": "machine"
       },
       "kickass_jar": {
         "default": "",
-        "description": "KickAss.jar of KickAssembler (it runs with c64_asm.java); read from the user settings only (a project's value is ignored)"
+        "description": "KickAss.jar of KickAssembler (it runs with c64_asm.java); read from the user settings only (a project's value is ignored)",
+        "scope": "machine"
       },
       "java": {
         "default": "java",
-        "description": "The Java runtime for KickAssembler; read from the user settings only (a project's value is ignored)"
+        "description": "The Java runtime for KickAssembler; read from the user settings only (a project's value is ignored)",
+        "scope": "machine"
       },
       "output_dir": {
         "default": "build",
-        "description": "Where the .prg and the VICE labels go, relative to the source file's folder"
+        "description": "Where the .prg, the VICE labels, the listing and the .d64 go, relative to the source file's folder; a project's value must stay inside that folder (no absolute path, no .. or symbolic link out of it), only your user settings may name another folder"
       },
       "extra_args": {
         "default": [],
-        "description": "More arguments for the assembler, e.g. [\"-DDEBUG=1\"]; read from the user settings only (a project's value is ignored)"
+        "description": "More arguments for the assembler, e.g. [\"-DDEBUG=1\"]; read from the user settings only (a project's value is ignored)",
+        "scope": "machine"
       },
       "vice": {
         "default": "x64sc",
-        "description": "The VICE emulator to run the .prg in (x64sc, x64, or a full path); read from the user settings only (a project's value is ignored)"
+        "description": "The VICE emulator to run the .prg in (x64sc, x64, or a full path); read from the user settings only (a project's value is ignored)",
+        "scope": "machine"
       },
       "vice_args": {
         "default": [],
-        "description": "More arguments for VICE, after the plugin's own (it runs VICE at 100 % speed: +warp +autostart-warp), e.g. [\"-warp\"] for warp mode or [\"-autostart-warp\"] for a fast load; read from the user settings only (a project's value is ignored)"
+        "description": "More arguments for VICE, after the plugin's own (it runs VICE at 100 % speed: +warp +autostart-warp), e.g. [\"-warp\"] for warp mode or [\"-autostart-warp\"] for a fast load; read from the user settings only (a project's value is ignored)",
+        "scope": "machine"
       },
       "restart_vice": {
         "default": true,
@@ -204,7 +211,8 @@
       },
       "c1541": {
         "default": "c1541",
-        "description": "VICE's disk tool for C64: Build Disk Image (a name on PATH or a full path); read from the user settings only (a project's value is ignored)"
+        "description": "VICE's disk tool for C64: Build Disk Image (a name on PATH or a full path); read from the user settings only (a project's value is ignored)",
+        "scope": "machine"
       }
     },
     "panes": [
