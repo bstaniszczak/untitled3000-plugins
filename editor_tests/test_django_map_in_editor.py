@@ -27,6 +27,13 @@ pytestmark = pytest.mark.skipif(
     reason="django_map needs plugin API 1.2 (editor 0.4.0)",
 )
 
+# Editors before 0.6.0 (plugin API 1.4) cannot tell whether a folder is trusted: live mode
+# (the project's own Python) never starts there. The editor 0.6.0 fixtures trust tmp_path.
+TRUST = hasattr(api.PluginContext, "is_trusted")
+needs_trust = pytest.mark.skipif(
+    not TRUST, reason="live mode needs a trusted folder: editor 0.6.0 (plugin API 1.4)"
+)
+
 REPO = Path(__file__).resolve().parent.parent
 PLUGIN_SRC = REPO / "django_map"
 FIXTURE = REPO / "tests" / "django_map" / "fixture_project"
@@ -151,6 +158,7 @@ def plugin_log(frame: Any) -> str:
     return "\n".join(e.format() for e in frame.app.plugins.log.for_plugin("django_map"))
 
 
+@needs_trust
 def test_f12_on_reverse_jumps_to_the_view(live_frame: tuple[Any, Path]) -> None:
     frame, project = live_frame
     view = open_file(
@@ -168,6 +176,7 @@ def test_f12_on_reverse_jumps_to_the_view(live_frame: tuple[Any, Path]) -> None:
     assert v.LineFromPosition(v.GetCurrentPos()) == 26  # def archive (below its decorators)
 
 
+@needs_trust
 def test_f12_on_a_template_name_in_a_template(live_frame: tuple[Any, Path]) -> None:
     frame, project = live_frame
     view = open_file(frame, project / "blog" / "templates" / "blog" / "post_list.html")
@@ -176,6 +185,7 @@ def test_f12_on_a_template_name_in_a_template(live_frame: tuple[Any, Path]) -> N
     assert pump(lambda: arrived(frame, project / "templates" / "base.html"), timeout=TIMEOUT)
 
 
+@needs_trust
 def test_the_urls_pane_loads(live_frame: tuple[Any, Path]) -> None:
     frame, project = live_frame
     open_file(frame, project / "blog" / "views.py")
@@ -192,6 +202,7 @@ def test_the_urls_pane_loads(live_frame: tuple[Any, Path]) -> None:
     assert "page:" not in plugin_log(frame)  # no page errors (CSP violations among them)
 
 
+@needs_trust
 def test_mermaid_renders_under_the_csp(live_frame: tuple[Any, Path]) -> None:
     frame, project = live_frame
     open_file(frame, project / "blog" / "views.py")
@@ -224,3 +235,18 @@ def test_static_mode_without_a_project_python(static_frame: tuple[Any, Path]) ->
     assert pump(lambda: arrived(frame, project / "shop" / "views.py"), timeout=TIMEOUT)
     v = frame.active_view()
     assert v.LineFromPosition(v.GetCurrentPos()) == 18  # class OrderView
+
+
+@pytest.mark.skipif(TRUST, reason="the editor has trust (0.6.0): the live tests cover it")
+def test_without_editor_trust_the_project_python_is_not_used(
+    dj_home: Path, tmp_path: Path, u3k: Any
+) -> None:
+    assert dj_home == Path(os.environ["U3K_HOME"])
+    project = make_project(tmp_path, sys.executable)  # names a Python, which must not start
+    host = start(u3k, project)
+    try:
+        p = project_state(u3k)
+        assert p.mode == "static"
+        assert "needs 0.6.0" in p.reason, p.reason
+    finally:
+        stop(host)
