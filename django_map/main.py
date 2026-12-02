@@ -103,6 +103,7 @@ class Project:
     save_token: int = 0
     announced: str = ""
     live_backend: api.Backend | None = None  # the live handle, kept while static_only is on
+    live_blocked: str = ""  # why the project's Django must not be started ("": it may)
 
     @property
     def is_static(self) -> bool:
@@ -167,6 +168,8 @@ class DjangoMap:
         ctx.events.on("file_saved", self.on_saved)
         ctx.events.on("view_activated", self.on_view_activated)
         ctx.events.on("settings_changed", self.on_settings_changed)
+        with contextlib.suppress(Exception):  # an editor that does not know the event
+            ctx.events.on("trust_changed", self.on_trust_changed)
         window = ctx.window
         view = window.active_view() if window is not None else None
         if view is not None and view.syntax in SYNTAXES:
@@ -213,17 +216,37 @@ class DjangoMap:
         key = str(root)
         p = self.projects.get(key)
         static_only = self.config().static_only
+        blocked = self.live_blocked(Path(root))
+        want_live = not static_only and not blocked
         if p is None:
             static = self.ctx.backend("static", env="plugin")
             p = self.projects[key] = Project(Path(root), None, static)
-            p.live = None if static_only else self.live_backend(p)
-        elif static_only != (p.live is None):  # django_map.static_only changed
+            p.live = self.live_backend(p) if want_live else None
+        elif want_live != (p.live is not None):  # django_map.static_only or the trust changed
             old = p.live
-            p.live = None if static_only else self.live_backend(p)
+            p.live = self.live_backend(p) if want_live else None
             if old is not None and old.state != "stopped":
                 self.ctx.run_async(_quiet(old.stop()))
             self.refresh(p, quiet=True)
+        p.live_blocked = blocked
         return p
+
+    def live_blocked(self, root: Path) -> str:
+        """Why live mode must not start for ``root`` ("": it may). Live mode imports the
+        project's settings and apps (``django.setup()``) — that runs the project's code, so
+        only in a trusted folder; an editor before 0.6.0 has no trust: static mode only."""
+        ask = getattr(self.ctx, "is_trusted", None)
+        if not callable(ask):
+            return "this editor cannot tell whether the folder is trusted (needs 0.6.0)"
+        try:
+            trusted = ask(root) is True
+        except Exception:
+            trusted = False
+        return "" if trusted else "the folder is not trusted (Project: Trust This Folder)"
+
+    def on_trust_changed(self, _event: api.Event) -> None:
+        """Apply the new trust to the active project: live mode starts (or stops)."""
+        self.project()
 
     def live_backend(self, p: Project) -> api.Backend:
         """The project's live backend (the active window's project), watched once."""
@@ -265,7 +288,13 @@ class DjangoMap:
             settle("none", f"no manage.py{where} (django_map.manage_dir)", None, None)
             return
         live = p.live  # django_map.static_only may change meanwhile
-        reason = "django_map.static_only is on" if live is None else ""
+        reason = ""
+        if live is None:
+            reason = (
+                "django_map.static_only is on"
+                if cfg.static_only
+                else f"live mode needs a trusted folder: {p.live_blocked}"
+            )
         if live is not None:
             params = {
                 "manage_dir": cfg.manage_dir,
