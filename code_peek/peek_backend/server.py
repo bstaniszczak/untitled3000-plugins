@@ -25,6 +25,7 @@ stops the scan between files; the next one carries on where it stopped.
 from __future__ import annotations
 
 import os
+import stat
 import threading
 import time
 from collections.abc import Callable
@@ -113,7 +114,9 @@ class Index:
                     st = os.stat(path)
                 except OSError:
                     continue
-                if st.st_size > MAX_FILE:
+                # a regular file only: opening a FIFO or a device named like a source
+                # file would block the scan (or read without end)
+                if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_FILE:
                     continue
                 seen.add(path)
                 old = self.files.get(path)
@@ -121,7 +124,10 @@ class Index:
                     continue
                 try:
                     with open(path, "rb") as f:
-                        symbols = extract(lang, f.read())
+                        data = f.read(MAX_FILE + 1)
+                    if len(data) > MAX_FILE:  # it grew since the stat
+                        continue
+                    symbols = extract(lang, data)
                 except (OSError, ValueError):
                     continue
                 self.files[path] = (st.st_mtime, st.st_size, lang, symbols)

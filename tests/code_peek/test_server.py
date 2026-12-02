@@ -188,6 +188,14 @@ def test_setup_answers_a_cancelled_request_quietly(project: Path) -> None:
     assert srv.methods["peek"](params) == {"type": None, "others": []}
 
 
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes here")
+def test_a_named_pipe_is_not_opened(project: Path) -> None:
+    os.mkfifo(project / "pkg" / "pipe.py")  # opening it would block until a writer comes
+    h = handlers()
+    found = h.find({"root": str(project), "name": "Shape"})
+    assert {os.path.basename(t["path"]) for t in found} == {"shapes.py", "s.go"}
+
+
 def test_last() -> None:
     assert [server._last(b) for b in ("pkg.Base", "ns::C<int>", "*Other", "Base")] == [
         "Base",

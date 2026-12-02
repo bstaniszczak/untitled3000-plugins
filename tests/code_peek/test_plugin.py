@@ -291,6 +291,29 @@ def test_caret_moves_are_debounced(tmp_path: Path) -> None:
     assert len(ctx.index.calls) == 1 and ctx.index.calls[0][1]["name"] == "Shape"
 
 
+def test_a_tab_switch_drops_the_old_tabs_debounce(tmp_path: Path) -> None:
+    ctx, window, view = start(tmp_path)
+    caret(view, ctx, view.text().index("Shape):"), wait=False)  # the debounce is waiting
+    other_text = "class Circle:\n    r = 1\n"
+    other_path = tmp_path / "circle.py"
+    other_path.write_text(other_text)
+    other = View(other_text, other_path, tmp_path)
+    other.set_selections([api.Region(other_text.index("Circle"), other_text.index("Circle"))])
+    window._views.append(other)  # within the 150 ms: the new tab is the active one
+    ctx.events.emit(api.Event("view_activated", view=other))  # type: ignore[attr-defined]
+    settle(ctx)
+    assert [p["path"] for _, p in ctx.index.calls] == [str(other_path)]
+    assert ctx.surface.posted[-1]["type"]["name"] == "Circle"
+
+
+def test_a_debounce_for_a_tab_no_longer_active_does_nothing(tmp_path: Path) -> None:
+    ctx, window, view = start(tmp_path)
+    caret(view, ctx, view.text().index("Shape):"), wait=False)
+    window._views.append(View("x = 1\n", tmp_path / "x.py", tmp_path))  # no event seen
+    settle(ctx)
+    assert ctx.index.calls == []
+
+
 def test_an_edit_asks_again_for_the_same_word(tmp_path: Path) -> None:
     ctx, _, view = start(tmp_path)
     at = view.text().index("Shape):")
@@ -308,6 +331,16 @@ def test_a_big_buffer_is_not_sent(tmp_path: Path, monkeypatch: Any) -> None:
     method, params = ctx.index.calls[-1]
     assert method == "peek" and params["text"] is None
     assert ctx.surface.posted[-1]["type"]["name"] == "Square"  # from the saved file
+
+
+def test_a_bad_max_files_falls_back_to_the_default(tmp_path: Path) -> None:
+    for bad in ("many", -3, True, None):
+        ctx, _, view = start(tmp_path, max_files=bad)
+        caret(view, ctx, view.text().index("Shape):"))
+        assert ctx.index.calls[-1][1]["max_files"] == 5000
+    ctx, _, view = start(tmp_path, max_files=7)
+    caret(view, ctx, view.text().index("Shape):"))
+    assert ctx.index.calls[-1][1]["max_files"] == 7
 
 
 def test_no_project_indexes_the_folder_only(tmp_path: Path) -> None:

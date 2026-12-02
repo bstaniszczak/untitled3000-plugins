@@ -111,12 +111,23 @@ class CodePeek:
             "root": str(root) if root is not None else None,
             "path": str(view.path) if view.path is not None else None,
             "text": view.text() if view.length() <= MAX_OVERLAY else None,
-            "max_files": int(self.ctx.settings.get_own("max_files", 5000) or 5000),
+            "max_files": self.max_files(),
             **more,
         }
 
+    def max_files(self) -> int:
+        """``code_peek.max_files``; a value that is not a positive whole number (a typo in
+        the settings) falls back to the default instead of failing every request."""
+        value = self.ctx.settings.get_own("max_files", 5000)
+        if isinstance(value, bool) or not isinstance(value, int | float) or value < 1:
+            return 5000
+        return int(value)
+
     # -- the pane -----------------------------------------------------------------------------
     def refresh(self, view: api.View | None, *, force: bool = False) -> None:
+        # A refresh now (a tab switch, the pane opening, the command) supersedes a debounced
+        # one still waiting: that one may be for the tab that was active before.
+        self.waiting += 1
         if view is None or not view.is_alive or not handled(view):
             return
         if not force and (
@@ -158,6 +169,13 @@ class CodePeek:
             and bool(self.ctx.settings.get_own("follow_caret", True))
         )
 
+    def is_active(self, view: api.View | None) -> bool:
+        """``view`` is still the window's active view (a debounce must not refresh the pane
+        for a tab the user has left)."""
+        window = self.ctx.window
+        active = window.active_view() if window is not None else None
+        return view is not None and active is not None and active.id == view.id
+
     def later(self, view: api.View | None) -> None:
         """Refresh once the caret rested ``CARET_DEBOUNCE_S`` (a newer call replaces it)."""
         if not self.follows(view):
@@ -166,7 +184,7 @@ class CodePeek:
         token = self.waiting
 
         def due(_: Any) -> None:
-            if token == self.waiting:
+            if token == self.waiting and self.is_active(view):
                 self.refresh(view)
 
         self.ctx.run_async(asyncio.sleep(CARET_DEBOUNCE_S), on_done=due)

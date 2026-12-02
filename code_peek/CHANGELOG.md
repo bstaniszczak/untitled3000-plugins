@@ -30,7 +30,14 @@ The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
   thread and return a coroutine that only waits for the backend.
 - The pane waits for the caret to rest (150 ms) and no longer hashes the whole buffer on
   every caret move; an edit (`text_changed`) asks again.
+- Switching tabs drops a caret refresh still waiting for the tab left behind: the pane
+  shows the new tab's type, never the old tab's word, and a waiting refresh runs only for
+  the active view.
 - A buffer over 512 KB is not sent to the backend; the saved file stands in.
 - A cancelled request (the editor's timeout) stops the backend's scan between files.
 - Without a project only the file's own folder is indexed, not its subfolders.
+- The index reads regular files only (a named pipe or a device called `x.py` would block
+  the scan), and at most 512 KB of each even when a file grew after it was measured.
+- A `code_peek.max_files` that is not a positive number falls back to 5000 instead of
+  failing every request.
 - The hover's code fence is longer than any run of backticks in the skeleton.
