@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import os
 import re
 import subprocess
 import time
@@ -59,6 +60,7 @@ MAX_OUTPUT = 1_000_000
 # change, and not at all above this size (multi-MB generated data files are common).
 DECORATE_DELAY = 0.25
 MAX_LIVE_CHARS = 400_000
+C_FOLDER_TTL = 5.0  # seconds before a folder is looked at again for C files (in a worker)
 # Settings that name a program to run or its arguments, or turn on running one by itself
 # (the cc65 check on save): read from the defaults and the user settings only. A project's
 # .untitled/project.json comes with a cloned repository, so it must not choose what runs on
@@ -141,7 +143,11 @@ class C64:
         self.ignored: set[tuple[str, str]] = set()  # (key, project value) reported once
         self.c_folders: dict[str, bool] = {}  # folder -> it has .c files (its .s are ca65's)
         self.c_folders_asked: set[str] = set()
-        self.s_files: dict[int, tuple[int, str, bool, bool]] = {}  # view id -> s_file_is_6502
+        # folder -> (its modification time when listed, time.monotonic() of the check)
+        self.c_folders_checked: dict[str, tuple[int | None, float]] = {}
+        self.edits: dict[int, int] = {}  # view id -> text_changed events seen (a change count)
+        # view id -> ((edits, length), assembler, c_folder, s_file_is_6502)
+        self.s_files: dict[int, tuple[tuple[int, int], str, bool, bool]] = {}
         self.c = CSupport(self)
         self.code_view = CodeView(self)
 
@@ -249,38 +255,63 @@ class C64:
             return False
         if view.path.suffix.lower() != ".s":
             return True
-        folder = str(view.path.parent)
-        if folder not in self.c_folders and folder not in self.c_folders_asked:
-            self.check_c_folder(view.path.parent)
-        head = view.substr(api.Region(0, min(view.length(), asm.HEAD)))
+        c_folder = self.c_folder(view.path.parent)
         assembler = str(self.get("assembler", "auto")).lower()
-        c_folder = self.c_folders.get(folder, False)
-        key = hash(head)
+        # the tab's change count (text_changed) and length, not a hash of its text: this
+        # runs on every caret move, hover and completion
+        key = (self.edits.get(view.id, 0), view.length())
         cached = self.s_files.get(view.id)
         if cached is not None and cached[:3] == (key, assembler, c_folder):
             return cached[3]
+        head = view.substr(api.Region(0, min(view.length(), asm.HEAD)))
         found = asm.s_file_is_6502(head, assembler, c_folder)
         self.s_files[view.id] = (key, assembler, c_folder, found)
         return found
 
+    def c_folder(self, folder: Path) -> bool:
+        """Whether ``folder`` has C files, as last found out; looked at again in a worker
+        when not known yet or older than :data:`C_FOLDER_TTL` (a ``.c`` file created or
+        deleted outside the editor changes the folder's modification time)."""
+        key = str(folder)
+        checked = self.c_folders_checked.get(key)
+        stale = checked is None or time.monotonic() - checked[1] > C_FOLDER_TTL
+        if (key not in self.c_folders or stale) and key not in self.c_folders_asked:
+            self.check_c_folder(folder)
+        return self.c_folders.get(key, False)
+
     def check_c_folder(self, folder: Path) -> None:
-        """Find out in a worker whether ``folder`` has C files; its ``.s`` files are
-        decorated again with the answer."""
+        """Find out in a worker whether ``folder`` has C files (the folder is listed again
+        only when its modification time changed); its ``.s`` files are decorated again
+        when the answer changed."""
         key = str(folder)
         self.c_folders_asked.add(key)
+        known = self.c_folders.get(key)
+        listed_at = self.c_folders_checked.get(key, (None, 0.0))[0]
 
-        def done(found: bool) -> None:
+        def work() -> tuple[bool, int | None]:
+            try:
+                mtime = os.stat(folder).st_mtime_ns
+            except OSError:
+                return False, None
+            # a time this recent may not show a change made in the same tick (coarse clocks)
+            settled = time.time_ns() - mtime > 2_000_000_000
+            if known is not None and mtime == listed_at and settled:
+                return known, mtime
+            return cc65.has_c_files(folder), mtime
+
+        def done(answer: tuple[bool, int | None]) -> None:
+            found, mtime = answer
             self.c_folders_asked.discard(key)
+            changed = self.c_folders.get(key) != found
             self.c_folders[key] = found
+            self.c_folders_checked[key] = (mtime, time.monotonic())
             window = self.ctx.window
-            for v in window.views() if window is not None else []:
+            for v in window.views() if window is not None and changed else []:
                 if v.path is not None and v.path.parent == folder and has_asm_suffix(v):
                     self.decorate(v)
 
         self.ctx.run_async(
-            lambda: cc65.has_c_files(folder),
-            on_done=done,
-            on_error=lambda _e: self.c_folders_asked.discard(key),
+            work, on_done=done, on_error=lambda _e: self.c_folders_asked.discard(key)
         )
 
     def is_source(self, view: api.View | None) -> bool:
@@ -402,6 +433,8 @@ class C64:
             self.c.on_saved(view)
 
     def on_text(self, e: api.Event) -> None:
+        if e.view is not None:
+            self.edits[e.view.id] = self.edits.get(e.view.id, 0) + 1
         if has_asm_suffix(e.view):
             self.schedule_decorate(e.view)  # type: ignore[arg-type]
 
@@ -426,6 +459,8 @@ class C64:
             del self.parsed[vid]
         for vid in [v for v in self.s_files if v not in alive]:
             del self.s_files[vid]
+        for vid in [v for v in self.edits if v not in alive]:
+            del self.edits[vid]
         self.too_big &= alive
 
     def on_settings(self, e: api.Event) -> None:
@@ -513,7 +548,7 @@ class C64:
         """The assembler a tab's text is for (from its syntax and the settings; no lookup of
         installed programs)."""
         suffix = view.path.suffix.lower() if view.path is not None else ""
-        c_folder = view.path is not None and self.c_folders.get(str(view.path.parent), False)
+        c_folder = view.path is not None and self.c_folder(view.path.parent)
         head = view.substr(api.Region(0, min(view.length(), asm.HEAD)))
         return asm.detect(head, self.settings(), {}, suffix=suffix, c_folder=c_folder)
 
@@ -524,7 +559,7 @@ class C64:
         kind = self.kind_of(view)
         region = view.line_region(view.line_of(pos))
         before = view.substr(api.Region(region.a, pos))
-        m = re.search(r"[\w.!@]*$", before)
+        m = re.search(r"(?<![\w.!@])[\w.!@]*+$", before)
         replace = api.Region(pos - len(m.group(0)) if m else pos, pos)
         items = [
             api.CompletionItem(

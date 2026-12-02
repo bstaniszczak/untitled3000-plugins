@@ -235,3 +235,24 @@ def test_no_compile_without_cc65s_library_folder(
     session.shown()
     ctx.drain()
     assert calls == [] and "CC65_HOME" in results(surface)[-1]["error"]
+
+
+def test_trust_changed_compiles_only_the_panes_on_screen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hidden pane is not compiled when the trust changes; it compiles when shown."""
+    ctx, _, _, c64, _surface, session, calls = pane(tmp_path, monkeypatch)
+    ctx.is_trusted = lambda path=None: True  # type: ignore[attr-defined]
+    session.shown()
+    ctx.drain()
+    assert len(calls) == 1
+    session.hidden()
+    c64.code_view.on_trust_changed()
+    ctx.drain()
+    assert len(calls) == 1
+    session.shown()
+    ctx.drain()
+    assert len(calls) == 2
+    c64.code_view.on_trust_changed()
+    ctx.drain()
+    assert len(calls) == 3

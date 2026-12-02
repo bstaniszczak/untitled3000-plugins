@@ -171,7 +171,8 @@ other assemblers, and F12 (*Go to Definition*) on a label goes to it — a cheap
    `.setcpu`, `.macpack`, cheap local labels (`@loop:`) or unnamed labels (`:` with `bne
    :-`). A `.s` file next to `.c` files is always ca65's (cc65 assembles it with the C) once
    it has 6502 instructions; a `.s` file with GNU assembler directives (`.globl`,
-   `.section`, `%eax` …) never is. `c64_asm.assembler` = `ca65` forces it. Zero page
+   `.section`, `%eax` …) never is (a `.c` file created or deleted outside the editor is
+   noticed within a few seconds). `c64_asm.assembler` = `ca65` forces it. Zero page
    symbols (`.importzp ptr1`, labels in `.zeropage`) and the `z:` / `a:` prefixes give the
    right cycles; `.lobyte()` / `.hibyte()`, `<` / `>` work in values.
 2. **Build and run.** **Ctrl+Shift+B** / **Ctrl+F5** assemble every `.s` file of the folder
@@ -184,7 +185,9 @@ other assemblers, and F12 (*Go to Definition*) on a label goes to it — a cheap
    go to `build/` as for C (`.prg`, `.dbg`, `.lbl`, `.map`, `build/obj/`). Put files that
    others `.include` in `.inc` files (every `.s` file is assembled). With a `-C` of your own
    in `c64_asm.ld65_args` that configuration is used instead (and no BASIC header is asked
-   for). In a folder with `.c` files the `.s` file builds the folder's C program.
+   for). In a folder with `.c` files the `.s` file builds the folder's C program. ca65
+   assembles `.s` files only: building an `.asm` or `.inc` file with `c64_asm.assembler` =
+   `ca65` stops with a message (rename it, or build the `.s` file that includes it).
 3. **Debug.** **F9** on a line and **F5**: the breakpoints come from ld65's debug file, as
    for C, in pure ca65 programs and in the `.s` files of C programs. When the program
    stops in a `.s` file, F10 / F11 / Shift+F11 step by instructions (a JSR runs through,

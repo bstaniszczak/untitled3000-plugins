@@ -54,7 +54,9 @@ CC65_HEADERS = (
     "serial.h",
 )
 _CC65_INCLUDE = re.compile(
-    r"^\s*#\s*include\s*[<\"](?:" + "|".join(re.escape(h) for h in CC65_HEADERS) + r")[>\"]",
+    r"^[ \t]*#[ \t]*include[ \t]*[<\"](?:"
+    + "|".join(re.escape(h) for h in CC65_HEADERS)
+    + r")[>\"]",
     re.M,
 )
 # ld65 takes one -C / -t: when the user's ld65_args name a configuration or target, the
@@ -326,8 +328,8 @@ _MSG = re.compile(
 )
 _LD = re.compile(r"^ld65: (?P<sev>Error|Warning): (?P<rest>.*)$")
 _LD_AT = re.compile(r"^(?P<file>.+?)\((?P<line>\d+)\): (?P<text>.*)$")
-_UNRESOLVED = re.compile(r"^Unresolved external '(?P<name>[^']+)' referenced in:\s*$")
-_REF = re.compile(r"^\s+(?P<file>.+?)\((?P<line>\d+)\)\s*$")
+_UNRESOLVED = re.compile(r"^Unresolved external '(?P<name>[^']+)' referenced in:[ \t]*+$")
+_REF = re.compile(r"^[ \t]++(?P<file>.+?)\((?P<line>\d++)\)[ \t]*+$")
 
 
 def parse_messages(output: str) -> list[asm.Message]:
