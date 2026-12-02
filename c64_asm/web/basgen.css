@@ -25,7 +25,9 @@ body {
   padding: 4px 0;
 }
 .row {
-  white-space: pre;
+  display: flex;
+  align-items: baseline;
+  gap: 1ch;
   padding: 0 8px;
   cursor: pointer;
 }
@@ -36,12 +38,18 @@ body {
   background: var(--u3k-selection, rgba(38, 79, 120, 0.45));
 }
 .num {
-  display: inline-block;
+  flex: none;
   min-width: 5ch;
   color: var(--u3k-muted, #888);
 }
+.code {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap; /* a long BASIC line wraps instead of running under the column */
+  overflow-wrap: anywhere;
+}
 .src {
-  float: right;
+  flex: none;
   opacity: 0.5;
-  margin-left: 12px;
+  white-space: nowrap;
 }

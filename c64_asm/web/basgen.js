@@ -36,12 +36,13 @@ function render(msg) {
     num.className = "num";
     num.textContent = String(number);
     const code = document.createElement("span");
-    code.textContent = " " + text;
+    code.className = "code";
+    code.textContent = text;
     const src = document.createElement("span");
     src.className = "src";
     const lines = Array.isArray(sources) ? sources.filter(Number.isInteger) : [];
     src.textContent = lines.length ? `← ${lines.join(", ")}` : "";
-    el.append(src, num, code);
+    el.append(num, code, src);
     if (Number.isInteger(first)) el.dataset.line = String(first);
     for (const l of lines) if (!bySource.has(l)) bySource.set(l, el);
     frag.append(el);
