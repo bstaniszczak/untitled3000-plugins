@@ -59,7 +59,24 @@ class Index:
     headers: int = 0
 
     def lookup(self, name: str) -> Entry | None:
-        return self.entries.get(name)
+        """The entry; a macro naming another one (``COLOR_PURPLE`` → ``COLOR_VIOLET``) gets
+        that one's value."""
+        entry = self.entries.get(name)
+        target = entry
+        for _ in range(4):
+            if target is None or target.kind != "macro" or target.value is not None:
+                break
+            words = target.signature.split(" ", 2)
+            target = self.entries.get(words[2].strip()) if len(words) == 3 else None
+        if (
+            entry is not None
+            and entry.value is None
+            and target is not None
+            and target.value is not None
+        ):
+            return Entry(entry.name, entry.kind, entry.signature, entry.doc, entry.header,
+                         target.value)  # fmt: skip
+        return entry
 
     def complete(self, prefix: str) -> list[Entry]:
         """Entries starting with ``prefix`` (case-insensitive), at most
@@ -170,7 +187,9 @@ def _macros(t: _Text, header: str, index: Index) -> None:
         base = _BASE.match(value)
         if base:
             index.bases.setdefault(name, (base.group(1), int(base.group(2), 0)))
-        doc = _doc_near(t, m.end()) if t.line(m.end()) == t.line(m.start()) else ""
+        doc = next(
+            (_clean_comment(c[2]) for c in t.comments if m.start() <= c[0] <= m.end()), ""
+        )  # the comment on the #define's line
         sig = f"#define {name}{args or ''} {value}".rstrip()
         entry = Entry(name, "macro", sig, doc, header, None if args else _number(value))
         index.entries.setdefault(name, entry)
@@ -382,15 +401,6 @@ def build(include: Path) -> Index:
         index.headers += 1
         if len(index.entries) > MAX_ENTRIES:
             break
-    # a macro naming another one (COLOR_PURPLE -> COLOR_VIOLET) gets its value
-    for _ in range(4):
-        for name, e in list(index.entries.items()):
-            if e.kind == "macro" and e.value is None:
-                target = e.signature.split(" ", 2)[2:3]
-                ref = index.entries.get(target[0].strip()) if target else None
-                if ref is not None and ref.value is not None:
-                    index.entries[name] = Entry(e.name, e.kind, e.signature, e.doc, e.header,
-                                                ref.value)  # fmt: skip
     return index
 
 

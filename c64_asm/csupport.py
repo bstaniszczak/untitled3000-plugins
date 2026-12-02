@@ -198,29 +198,30 @@ class CSupport:
         if index is None:
             self.ensure_index()
             return None
-        parts = [p.strip() for p in re.sub(r"\[[^\]]*\]", "", word).split(".")]
-        if len(parts) > 1:
-            found = index.field_at(parts[0], ".".join(parts[1:]))
-            if found is not None:
-                addr, doc, struct = found
-                md = f"**{'.'.join(parts)}** · ${addr:04X} · {addr}"
-                md += f"\n\n{struct}" + (f": {doc}" if doc else "")
-                what = c64map.describe(addr)
-                if what:
-                    md += f"\n\nC64: {what}"
-                if "[" in word:
-                    md += "\n\n(the address of the first element)"
-                return api.Hover(md, reg)
-        # the word under the mouse within a chain: VIC.bordercolor on "VIC" → VIC
-        sub = next(
-            (
-                m
-                for m in re.finditer(r"[A-Za-z_]\w*", word)
-                if token.start() + m.start() <= col <= token.start() + m.end()
-            ),
-            None,
-        )
-        name = sub.group(0) if sub else parts[0]
+        # the chain's names (indices blanked, offsets kept) and the one under the mouse
+        masked = re.sub(r"\[[^\]]*\]", lambda m: " " * len(m.group(0)), word)
+        names = list(re.finditer(r"[A-Za-z_]\w*", masked))
+        parts = [m.group(0) for m in names]
+        at = next(
+            (i for i, m in enumerate(names)
+             if token.start() + m.start() <= col <= token.start() + m.end()),
+            len(names) - 1,
+        )  # fmt: skip
+        sub = names[at]
+        if at > 0:  # on a field: VIC.bordercolor, VIC.spr_pos[1].x
+            found = index.field_at(parts[0], ".".join(parts[1 : at + 1]))
+            if found is None:
+                return None
+            addr, doc, struct = found
+            md = f"**{'.'.join(parts[: at + 1])}** · ${addr:04X} · {addr}"
+            md += f"\n\n{struct}" + (f": {doc}" if doc else "")
+            what = c64map.describe(addr)
+            if what:
+                md += f"\n\nC64: {what}"
+            if "[" in word[: sub.end()]:
+                md += "\n\n(the address of the first element)"
+            return api.Hover(md, reg)
+        name = sub.group(0)
         entry = index.lookup(name)
         if entry is None:
             return None
@@ -230,11 +231,8 @@ class CSupport:
             md += f"\n\n`struct {struct}` at ${addr:04X}"
         elif entry.value is not None:
             md += "\n\n" + _value_markdown(entry.value)
-        if sub is not None:
-            reg = api.Region(
-                region.a + token.start() + sub.start(), region.a + token.start() + sub.end()
-            )
-        return api.Hover(md, reg)
+        start = region.a + token.start()
+        return api.Hover(md, api.Region(start + sub.start(), start + sub.end()))
 
     # -- completion -------------------------------------------------------------------------------
     def complete(self, view: api.View, pos: int) -> list[api.CompletionItem] | None:

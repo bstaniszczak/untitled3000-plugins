@@ -6,10 +6,11 @@ the C functions. A step runs instructions one at a time — a ``JSR`` as one ste
 the whole subroutine (VICE's "next"), except a step *into* a C function — until:
 
 * **over**: the program is at a line start of another line (or back at the start it began
-  on after running something: a loop of one line goes round once), with the 6502 stack pointer no deeper than at
-  the start (cc65 keeps parameters and locals on its own software stack, so the hardware
-  stack holds only return addresses: at the lines of one call of a function it is always
-  the same); or the function returned (the stack pointer is higher) into a C line;
+  on after running something: a loop of one line goes round once), with the 6502 stack
+  pointer no deeper than at the start (cc65 keeps parameters and locals on its own
+  software stack, so the hardware stack holds only return addresses: at the lines of one
+  call of a function it is always the same); or the function returned (the stack pointer
+  is higher) into a C line;
 * **into**: as over, but a ``JSR`` to a C function is followed, so the next line may be in
   the called function; library code (no C lines) is run through;
 * **out**: the current function returned into a C line (the stack pointer is higher than at
