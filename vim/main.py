@@ -108,9 +108,15 @@ class VimPlugin:
         self.ignored: set[tuple[str, str]] = set()  # project values already reported
         self.vimrc_setting: object = None  # the vim.vimrc the vimrc was last run from
         self.shared.registers.clipboard = ctx.clipboard  # "+ and "*
-        # absolute paths: cmd.exe would run an rg.exe / grep.bat in the project folder first
+        # absolute paths: cmd.exe would run an rg.exe / grep.bat / make.bat in the project
+        # folder (:make and :grep run there) before PATH; "" when the program is missing
+        makeprg = quickfix.makeprg(process.program("make"))
+        self.shared.prg_defaults["makeprg"] = self.shared.makeprg = makeprg
         grepprg = quickfix.grepprg(process.program("rg"), process.program("grep"))
         self.shared.prg_defaults["grepprg"] = self.shared.grepprg = grepprg
+        # the settings' values applied last: only a change of one replaces what :set or the
+        # vimrc chose, and a change to "" goes back to the default
+        self.applied: dict[str, str] = {"makeprg": "", "grepprg": "", "clipboard": ""}
         self.commentstrings: dict[str, str] = {}
         self.qf_diagnostics: api.DiagnosticCollection | None = None
         self.read_settings()
@@ -133,13 +139,15 @@ class VimPlugin:
         self.insert_ctrl_keys = insert
         for name in ("ignorecase", "smartcase", "wrapscan", "hlsearch", "incsearch"):
             self.shared.options[name] = bool(get(name, True))
-        clipboard = str(get("clipboard", "") or "")
-        if clipboard in CLIPBOARD_VALUES and clipboard:  # else the vimrc's / :set's value
+        clipboard = str(get("clipboard", "") or "").strip()
+        if clipboard != self.applied["clipboard"] and clipboard in CLIPBOARD_VALUES:
+            self.applied["clipboard"] = clipboard  # "": back to Vim's default (none)
             self.shared.registers.unnamed = clipboard
         for attr in ("makeprg", "grepprg"):
-            value = str(self.user_setting(attr, "") or "")
-            if value:  # else the default, or the vimrc's / :set's value
-                setattr(self.shared, attr, value)
+            value = str(self.user_setting(attr, "") or "").strip()
+            if value != self.applied[attr]:  # else the vimrc's / :set's value stays
+                self.applied[attr] = value
+                setattr(self.shared, attr, value or self.shared.prg_defaults[attr])
         cs = get("commentstring", {}) or {}
         if not isinstance(cs, dict):
             cs = {}

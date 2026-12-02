@@ -6,8 +6,6 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
-The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
-
 ### Added
 
 - **C with cc65**: C64 Studio builds, runs and debugs C programs. **C64: Build PRG**,
@@ -51,6 +49,12 @@ The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
   step-by-step "Using it with C", what a C build compiles, the new settings and the
   limitations (no locals, C64 target only, cc65's C dialect, optimisation and line
   mapping).
+
+## [0.1.0] - 2026-12-02
+
+The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
+
+### Added
 
 - 6502 assembly files (`*.asm`, `*.a`, `*.a65`, `*.s65`, `*.tas`, `*.inc`, `*.6502`,
   `*.65s`) in the syntax of ACME, 64tass and KickAssembler: **colours** for instructions,
@@ -112,3 +116,5 @@ The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
 - README: VICE 3.5 or newer for debugging, the tested versions (ACME 0.97, 64tass
   1.60.3243, VICE 3.10, macOS only), where the Windows VICE zip has `x64sc` / `c1541`, and
   a note that building untrusted sources runs code (KickAssembler's Java plugins).
+
+[0.1.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/c64_asm/v0.1.0

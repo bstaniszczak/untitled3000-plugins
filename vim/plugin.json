@@ -1,7 +1,7 @@
 {
   "name": "vim",
   "display_name": "Vim",
-  "version": "0.3.0",
+  "version": "0.5.1",
   "description": "Vim emulation: modes, motions, operators, text objects (also tags), registers (also the system clipboard), visual (also block) mode, search, the : command line, marks, jumps, macros, key mappings and a vimrc, surround (ys / cs / ds) and commentary (gc), :make / :grep with the quickfix list, insert-mode Ctrl keys, shell filters, split commands and moving between tab groups; remembers registers, histories and file marks between sessions.",
   "author": "Piotr Stankiewicz",
   "entry": "main:activate",
@@ -67,7 +67,8 @@
       },
       "vimrc": {
         "default": "~/.u3kvimrc",
-        "description": "A vimrc of Ex commands run at startup (mappings, :set, let mapleader). Missing file: nothing happens. Point it to ~/.vimrc to share yours; unsupported lines go to the Plugins log. Read from the user settings only: a project's value is ignored."
+        "description": "A vimrc of Ex commands run at startup (mappings, :set, let mapleader). Missing file: nothing happens. Point it to ~/.vimrc to share yours; unsupported lines go to the Plugins log. Read from the user settings only: a project's value is ignored.",
+        "scope": "machine"
       },
       "clipboard": {
         "default": "",
@@ -83,11 +84,13 @@
       },
       "makeprg": {
         "default": "",
-        "description": "The command :make runs (Vim's 'makeprg'; $* is where :make's arguments go, else they follow). Empty: \"make\", or the vimrc's set makeprg=…. Read from the user settings only: a project's value is ignored."
+        "description": "The command :make runs (Vim's 'makeprg'; $* is where :make's arguments go, else they follow). Empty: make (by its absolute path; :make reports \"no make program found\" without one), or the vimrc's set makeprg=…; changing it back to empty restores that default. Read from the user settings only: a project's value is ignored.",
+        "scope": "machine"
       },
       "grepprg": {
         "default": "",
-        "description": "The command :grep runs (Vim's 'grepprg'). Empty: \"rg --vimgrep $*\" when ripgrep is installed, else \"grep -rn $* .\" (with the program's absolute path), or the vimrc's set grepprg=…. Read from the user settings only: a project's value is ignored."
+        "description": "The command :grep runs (Vim's 'grepprg'). Empty: \"rg --vimgrep $*\" when ripgrep is installed, else \"grep -rn $* .\" (by the program's absolute path; :grep reports \"no grep program found\" without either), or the vimrc's set grepprg=…; changing it back to empty restores that default. Read from the user settings only: a project's value is ignored.",
+        "scope": "machine"
       }
     },
     "keymap": [

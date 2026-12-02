@@ -49,6 +49,13 @@ dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.6",
     "sqlparse>=0.6.1",
+    # code_peek's backend (its plugin.json "requires"): tree-sitter and the grammars
+    "tree-sitter>=0.25",
+    "tree-sitter-c>=0.24",
+    "tree-sitter-cpp>=0.23",
+    "tree-sitter-go>=0.25",
+    "tree-sitter-python>=0.25",
+    "tree-sitter-rust>=0.24",
     "untitled3000",
 ]
 

@@ -158,7 +158,7 @@ def answer(monkeypatch: Any, rows: list[tc.Row], **kw: Any) -> list[tuple[tc.Pla
         return runner.Result(rows=rows, **kw)
 
     monkeypatch.setattr(runner, "compile_text", compile_text)
-    monkeypatch.setattr(plugin.shutil, "which", lambda n: f"/bin/{n}" if n else None)
+    monkeypatch.setattr(plugin.tc, "find_program", lambda n: f"/bin/{n}" if n else None)
     return calls
 
 
@@ -191,6 +191,15 @@ def test_compile_on_ready_and_typing(monkeypatch: Any) -> None:
     running = session.job
     session.dispose()  # closing the tab stops its compile
     assert running is not None and running.cancelled
+
+
+def test_plugin_stop_kills_compiles(monkeypatch: Any) -> None:
+    answer(monkeypatch, [])
+    ctx, view, _, session = start()
+    session.text_changed(view)
+    running = session.job
+    assert ctx.subscriptions.dispose_all() == []  # the plugin stops: so does every compile
+    assert running is not None and running.cancelled and session.job is None
 
 
 def test_go_waits_longer_after_typing(monkeypatch: Any) -> None:
@@ -301,7 +310,7 @@ def test_c_errors_stay_with_clangd(monkeypatch: Any) -> None:
 
 
 def test_no_compiler(monkeypatch: Any) -> None:
-    monkeypatch.setattr(plugin.shutil, "which", lambda n: None)
+    monkeypatch.setattr(plugin.tc, "find_program", lambda n: None)
     ctx, _, surface, session = start()
     session.shown()
     ctx.drain()

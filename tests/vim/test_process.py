@@ -3,11 +3,14 @@
 
 from __future__ import annotations
 
+import os
 import shlex
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from vim.host import process
 
@@ -55,6 +58,39 @@ def test_program_is_absolute() -> None:
     path = found.strip('"') if sys.platform == "win32" else shlex.split(found)[0]
     assert path.startswith(("/", "\\")) or path[1:3] == ":\\"
     assert process.program("no-such-program-u3k") is None
+
+
+def _exe(folder: Path, name: str) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / name
+    path.write_text("", encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def test_find_program_skips_the_current_and_relative_folders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = tmp_path / "project"
+    _exe(project, "make")  # planted in the project folder, the current one
+    real = _exe(tmp_path / "bin", "make")
+    monkeypatch.chdir(project)
+    path = os.pathsep.join(["", ".", "project", str(tmp_path / "bin")])
+    assert process.find_program("make", path, windows=False) == str(real)
+    assert process.find_program("make", os.pathsep.join(["", "."]), windows=False) is None
+    assert process.find_program("no-such-program-u3k", path, windows=False) is None
+
+
+def test_find_program_windows_extensions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")
+    first, second = tmp_path / "first", tmp_path / "second"
+    _exe(first, "make.txt")
+    bat = _exe(first, "make.bat")
+    _exe(second, "make.exe")
+    path = os.pathsep.join([f'"{first}"', str(second)])  # cmd.exe allows quoted entries
+    assert process.find_program("make", path, windows=True) == str(bat)
+    assert process.find_program("make.exe", path, windows=True) == str(second / "make.exe")
+    assert process.find_program("make.txt", str(second), windows=True) is None
 
 
 def py(tmp_path: Path, code: str) -> str:

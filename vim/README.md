@@ -80,9 +80,12 @@ until you hand them over (see *Ctrl keys* below).
   - `Ctrl-T` / `Ctrl-D` indent / dedent the line, `Ctrl-E` / `Ctrl-Y` copy the character below
     / above, `Ctrl-A` types the last insert again.
 - **Quickfix**:
-  - `:make [args]` runs `'makeprg'`, `:grep pattern [files]` runs `'grepprg'` (`rg --vimgrep`
-    when ripgrep is installed, else `grep -rn`; the program by its absolute path), in the
-    background in the project's folder (they stop after 10 minutes). The output's
+  - `:make [args]` runs `'makeprg'` (`make`), `:grep pattern [files]` runs `'grepprg'`
+    (`rg --vimgrep` when ripgrep is installed, else `grep -rn`), in the background in the
+    project's folder (they stop after 10 minutes). The default programs are looked up on
+    `PATH` (its absolute folders only) and run by their absolute paths, so `cmd.exe` cannot
+    pick a `make.bat` or `grep.bat` from the project folder; when one is not installed,
+    `:make` / `:grep` say `no make program found` / `no grep program found`. The output's
     `file:line:col: text` lines (compilers, linters, grep), `file(line,col): text` (MSVC)
     and Python tracebacks fill the list. `:grep`'s columns are read as byte offsets (what
     `rg --vimgrep` prints) and point at the right character in non-ASCII lines.
@@ -95,6 +98,14 @@ until you hand them over (see *Ctrl keys* below).
   - `'makeprg'`, `'grepprg'` and `vim.vimrc` come from your user settings, `:set` or your
     vimrc, never from a project's `.untitled/project.json`: a cloned repository cannot
     choose what `:make` runs. A project value is ignored (the status bar says so once).
+    (Editor 0.6.0 also holds these settings back from an untrusted folder's settings.)
+  - Which value wins: at startup the setting, then the vimrc's `set makeprg=…`; after that
+    `:set` for the session. Changing `vim.makeprg` / `vim.grepprg` applies at once; changing
+    it back to `""` restores the default (`make`, `rg` / `grep`). `:set mp&` also goes back
+    to the default, `:set mp?` shows the value, and `:set mp=` empties it for the session
+    (`:make` then reports `'makeprg' is empty`), as in Vim. A program you name yourself
+    (`set mp=ninja`) is found by the shell; on Windows `cmd.exe` looks in the project
+    folder first, so give its absolute path there.
   - `:cnext :cNext :cprevious :cfirst :crewind :clast :cc [N] :clist` walk and list it.
 
   ![:grep TODO: the matches in the Problems pane, the first one selected, "(1 of 2)" in the status bar](docs/images/quickfix.png)
@@ -220,10 +231,10 @@ In the editor's settings, under `"vim": { … }`:
 | `vim.hlsearch` | `true` | Highlight every match of the last search until `:noh` |
 | `vim.incsearch` | `true` | Highlight the match while typing a pattern |
 | `vim.vimrc` | `"~/.u3kvimrc"` | A vimrc run at startup. Nothing happens if the file is missing. Point it to `~/.vimrc` to share yours. User settings only: a project's value is ignored |
-| `vim.clipboard` | `""` | `"unnamedplus"` / `"unnamed"`: yanks, deletes and puts without a register use the system clipboard too. Empty: only `"+` / `"*` do (or the vimrc's `set clipboard=…`) |
+| `vim.clipboard` | `""` | `"unnamedplus"` / `"unnamed"`: yanks, deletes and puts without a register use the system clipboard too. Empty: only `"+` / `"*` do (or the vimrc's `set clipboard=…`; changed back to `""` at runtime: only `"+` / `"*` again) |
 | `vim.commentstring` | `{}` | `gc`'s comment per syntax id in Vim's form, e.g. `{"lua": "-- %s", "c": "/* %s */"}`; without one the editor's token for the syntax |
-| `vim.makeprg` | `""` | What `:make` runs (`$*`: the arguments). Empty: `make` (or the vimrc's `set makeprg=…`). User settings only: a project's value is ignored |
-| `vim.grepprg` | `""` | What `:grep` runs. Empty: `rg --vimgrep $*` with ripgrep, else `grep -rn $* .`, the program by its absolute path (or the vimrc's `set grepprg=…`). User settings only: a project's value is ignored |
+| `vim.makeprg` | `""` | What `:make` runs (`$*`: the arguments). Empty: `make` by its absolute path (or the vimrc's `set makeprg=…`); `:make` says `no make program found` without one. Back to `""`: the default again. User settings only: a project's value is ignored |
+| `vim.grepprg` | `""` | What `:grep` runs. Empty: `rg --vimgrep $*` with ripgrep, else `grep -rn $* .`, the program by its absolute path (or the vimrc's `set grepprg=…`); `:grep` says `no grep program found` without either. Back to `""`: the default again. User settings only: a project's value is ignored |
 | `vim.remember` | `true` | Remember registers, histories, the last search and file marks between sessions (false forgets them) |
 
 **Ctrl keys.** On Windows and Linux, Vim takes every Ctrl key except Ctrl+C V X S Z A F P N W

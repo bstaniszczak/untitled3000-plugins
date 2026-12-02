@@ -1,0 +1,69 @@
+{
+  "name": "code_peek",
+  "display_name": "Code Peek",
+  "version": "0.1.0",
+  "description": "A quick look at classes, structs, enums, traits and interfaces in Python, Go, Rust, C and C++ without a language server: a pane that follows the caret with the type's skeleton (method bodies folded, highlighted), its bases, subtypes and methods defined elsewhere; a hover with the skeleton and Go to Definition for type names. A tree-sitter index of the project in the plugin's own environment.",
+  "author": "Piotr Stankiewicz",
+  "entry": "main:activate",
+  "min_editor_version": "0.5.0",
+  "activation": [
+    "on_startup"
+  ],
+  "requires": [
+    "tree-sitter>=0.25",
+    "tree-sitter-c>=0.24",
+    "tree-sitter-cpp>=0.23",
+    "tree-sitter-go>=0.25",
+    "tree-sitter-python>=0.25",
+    "tree-sitter-rust>=0.24"
+  ],
+  "env": "plugin",
+  "backends": {
+    "index": {
+      "module": "peek_backend.server",
+      "envs": [
+        "plugin"
+      ]
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "id": "code_peek.toggle_pane",
+        "title": "Code Peek: Toggle Peek Pane",
+        "description": "Show or hide the Peek pane, which follows the caret: the type at the caret (or around it) with its skeleton, bases, subtypes and methods defined elsewhere."
+      },
+      {
+        "id": "code_peek.peek",
+        "title": "Code Peek: Peek Type at Caret",
+        "description": "Show the type named at the caret (or the one the caret is in) in the Peek pane."
+      }
+    ],
+    "panes": [
+      {
+        "id": "peek",
+        "title": "Peek",
+        "entry": "web/peek.html",
+        "placement": "right"
+      }
+    ],
+    "settings": {
+      "follow_caret": {
+        "default": true,
+        "description": "The Peek pane follows the caret (false: only Code Peek: Peek Type at Caret updates it)"
+      },
+      "hover": {
+        "default": true,
+        "description": "A hover on a type name shows its skeleton"
+      },
+      "definitions": {
+        "default": true,
+        "description": "Go to Definition (F12) finds type names in the project (with the language server's answers)"
+      },
+      "max_files": {
+        "default": 5000,
+        "description": "At most this many source files of the project are indexed"
+      }
+    }
+  }
+}

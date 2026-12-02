@@ -1,0 +1,88 @@
+/* The Peek pane: the editor's theme variables (set on <html>). */
+:root {
+  color-scheme: light dark;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--u3k-bg, #1e1e1e);
+  color: var(--u3k-fg, #d4d4d4);
+  font-family: var(--u3k-font, system-ui, sans-serif);
+  font-size: var(--u3k-font-size, 13px);
+}
+body {
+  display: flex;
+  flex-direction: column;
+}
+button {
+  font: inherit;
+  cursor: pointer;
+  color: var(--u3k-fg);
+  background: transparent;
+  border: 1px solid var(--u3k-border, #444);
+  border-radius: 3px;
+  padding: 0 6px;
+}
+button.on {
+  border-color: var(--u3k-accent, #0e639c);
+  background: var(--u3k-selection, #264f78);
+}
+.bar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 4px 8px;
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.muted {
+  opacity: 0.7;
+}
+#where {
+  padding: 0 8px 4px;
+  font-size: 0.9em;
+}
+#body {
+  flex: 1;
+  overflow: auto;
+  border-top: 1px solid var(--u3k-border, #333);
+}
+#code {
+  margin: 0;
+  padding: 6px 8px;
+  font-family: var(--u3k-mono-font, ui-monospace, monospace);
+  white-space: pre;
+}
+.k { color: var(--u3k-syntax-keyword, #569cd6); }
+.s { color: var(--u3k-syntax-string, #ce9178); }
+.c { color: var(--u3k-syntax-comment, #6a9955); font-style: italic; }
+.n { color: var(--u3k-syntax-number, #b5cea8); }
+.t { color: var(--u3k-syntax-type, #4ec9b0); }
+.fold { opacity: 0.55; }
+h3 {
+  font-size: 0.85em;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin: 10px 8px 2px;
+  opacity: 0.7;
+}
+.item {
+  padding: 1px 8px 1px 16px;
+  font-family: var(--u3k-mono-font, ui-monospace, monospace);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.item.link {
+  cursor: pointer;
+}
+.item.link:hover {
+  background: var(--u3k-hover, rgba(128, 128, 128, 0.15));
+}
