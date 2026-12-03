@@ -7,7 +7,8 @@ hovers that know the C64's memory map, completion, build-and-run with **ACME**, 
 **KickAssembler**, **ca65** or the **cc65** C compiler, **debugging in the VICE emulator**
 (breakpoints, stepping by instructions or by C lines, registers, memory, disassembly, C
 variables), **the 6502 code of your C next to it with the cycles of every C line**, a
-**sprite editor** and **.d64 disk images**.
+**sprite editor**, a **charset editor**, a **PETSCII screen editor** and **.d64 disk
+images**.
 
 Needs Untitled 3000 **0.5.0** or later (plugin API 1.3).
 
@@ -155,7 +156,56 @@ greeting printed with the KERNAL and raster bars in the border).
    lines again; **Into code** writes the sprite back into the file, 21 lines of three bytes
    in binary, so the shape shows in the source: it replaces the selection, or goes above
    the caret's line when nothing is selected.
-7. **Make a disk image.** **C64: Build Disk Image (.d64)** (command palette) builds the
+7. **Edit a character set.** Put the caret in the `!byte` / `.byte` lines of a character
+   set (8 bytes a character, up to 256 characters; a C array such as
+   `unsigned char charset[] = {...};` in a `.c` file) and run **C64: Edit Charset at
+   Caret**. No set yet? **C64: Insert New Charset / Screen** writes one above the caret's
+   line — blank, or a copy of the C64's upper or lower case set read from your VICE
+   install — and opens it. The **C64 Charset** pane opens on the right:
+
+   ![The charset editor with a chunky game font: the A enlarged on the 8 x 8 grid, the characters and game tiles below it, the font's !byte lines on the left](docs/images/charset.png)
+
+   Click a character in the overview (16 x 16) to edit it on the grid: click or drag to
+   paint, right-click to erase. **Hires** or **Multicolor** (pen 01 = $D022, 10 = $D023,
+   11 = the character's colour), the background and character colours, **Clear**,
+   **Invert**, flip, rotate (hires), roll by a pixel, **Copy** / **Paste** a character,
+   **Undo** (Ctrl+Z). **Start from** replaces the whole set with the ROM's upper or lower
+   case set (when VICE and its `C64/chargen` ROM are installed; otherwise only **Blank**)
+   or a blank one. **Into code** writes the set back into the lines it came from as one
+   undo step, as many characters as were there (a C array's declared size wins), and it
+   looks like the original: the directive the block was read with (`!byte`, `!8`,
+   `.byte`, `.byt` ...), the number format of its first value (`$3c`, `$3C`, `%00111100`,
+   `60`, `0x3c`), the values on each line, each line's indent and trailing comment, and
+   the comment-only and blank lines between the data lines stay where they were. A file
+   whose assembler is not known (no setting, no marker such as `*=` or `.cpu`) keeps its
+   directive too. A new set is written one line per character with its number (`!byte`
+   for ACME, `.byte` for 64tass / KickAssembler / ca65, `0x..` in C). In a C array, a
+   comment in front of a line's values or across lines is not kept (the number format and
+   the values a line are). **From caret** reads the set at the caret again.
+8. **Draw a screen.** Put the caret in a screen block (1000 screen codes, then 1000
+   colours and the border and background colour; the insert command writes `screen` and
+   `screen_colors` this way) and run **C64: Edit Screen at Caret**. The **C64 Screen**
+   pane shows the 40 x 25 screen in its border:
+
+   ![The PETSCII screen editor: a title screen with a box, text and a ground line drawn with the charset editor's font, the 256 characters to draw with, the screen's !byte lines on the left](docs/images/screen.png)
+
+   Pick a character from the palette below the screen (all 256 screen codes of the chosen
+   **Charset**: the ROM's upper or lower case set, or the **Charset editor**'s set as you
+   edit it) and a **Colour**, then: **Draw** (drag; right-click picks the character and
+   colour under the mouse), **Colour** (paint the colour only), **Text** (click a cell
+   and type; Enter goes to the next line, **Reverse** types reversed characters), **Line**
+   and **Rect** (drag), **Fill** (the area of the same character and colour), **Select**
+   (drag), then **Copy** (Ctrl+C) and **Paste** (Ctrl+V, then click where the block
+   goes). **Border** and **Background** set the frame's colours, **Undo** (Ctrl+Z) takes
+   back a step, **Clear** fills the screen with spaces. **Into code** writes the screen
+   back as one undo step, keeping the block's layout and comments like the charset editor:
+   the screen codes, the colours and the border and background colour (a block of 2000
+   bytes stays 2000). A block of only the 1000 screen codes grows: in assembly a
+   `; colours` line, 25 lines of colours and a line with the border and background colour
+   are added after it; a C array of exactly 1000 gets the screen codes only, and the
+   status bar says so. Without a screen at the caret, **Into code** writes a new block
+   above the caret's line.
+9. **Make a disk image.** **C64: Build Disk Image (.d64)** (command palette) builds the
    program and writes `build/main.d64` with it on (VICE's `c1541`); the status bar gives
    the line to load it, `LOAD"main",8,1`. Attach the image in VICE (or start
    `x64sc build/main.d64`) to load it the way a real C64 would.
@@ -469,6 +519,30 @@ untrusted users run programs on it.
   invert / flip / shift and a preview. Select the `!byte` / `.byte` lines of a sprite (63
   bytes) to edit it; **Into code** writes it back — one row per line, in binary, so the shape
   shows in the source (`!byte` for ACME, `.byte` for 64tass / KickAssembler / ca65).
+- **Charset editor** (**C64: Edit Charset at Caret**, pane **C64 Charset**): 256
+  characters of 8 x 8, hires or multicolor; paint, clear, invert, flip, rotate, roll,
+  copy / paste, undo; start from the ROM's upper / lower case set or a blank one. Reads
+  the run of byte lines at the caret (label lines and comments may sit between them;
+  literal values only: `$3c`, `%00111100`, `0x3c`, `60`) or the C array there, and
+  writes it back into the same place in the block's own directive, number format and
+  values a line, with its comments. The ROM set is read from your VICE install, next to
+  the emulator `c64_asm.vice` names (user settings only, found on PATH):
+  `share/vice/C64/chargen-901225-01.bin` (Homebrew, Linux, the macOS app), `C64/chargen`
+  (the Windows zip) and the like. It is never copied into the plugin; without it the
+  editors offer a blank set (some Linux packages leave the ROMs out). It is looked for
+  again when `c64_asm.vice` changes and each time an editor opens while none was found,
+  so installing VICE needs no restart.
+- **PETSCII screen editor** (**C64: Edit Screen at Caret**, pane **C64 Screen**): 40 × 25
+  screen codes with a colour each, border and background, drawn with the ROM's set or the
+  charset editor's; draw, colour, text, line, rectangle, fill, select / copy / paste,
+  undo. A screen block is 1000 screen codes, then 1000 colours, then the border and
+  background colour (2002 bytes): one run of byte lines, two runs with a label between
+  (`screen` and `screen_colors`), or two C arrays declared one after the other; 1000 or
+  2000 bytes are read too (an assembly block of 1000 gets the colours, border and
+  background added when written back).
+- **C64: Insert New Charset / Screen**: a blank set, the ROM's upper or lower case set,
+  or a blank screen above the caret's line, labelled (`charset`, `screen`; a free name
+  when taken) in the file's syntax or as C arrays, then opened in its editor.
 - **Disk images** (**C64: Build Disk Image (.d64)**): builds the `.prg` and writes
   `<name>.d64` next to the `.prg` with the program on it (VICE's `c1541`); `LOAD"<name>",8,1`. The
   example's disk, as `c1541 -attach build/main.d64 -list` shows it:
@@ -511,6 +585,9 @@ start   inc BORDER
 | **C64: Run to Cursor (Count Cycles)** (`c64_asm.run_to_cursor`) | Ctrl+F10 while stopped: run to the caret's line, show the cycles it took |
 | **C64: Show Screen and VIC State** (`c64_asm.show_screen`) | The Debug pane's Screen tab |
 | **C64: Sprite Editor** (`c64_asm.sprite_editor`) | Edit the selected sprite, or draw a new one |
+| **C64: Edit Charset at Caret** (`c64_asm.edit_charset`) | The character set at the caret in the charset editor |
+| **C64: Edit Screen at Caret** (`c64_asm.edit_screen`) | The screen at the caret in the PETSCII screen editor |
+| **C64: Insert New Charset / Screen** (`c64_asm.insert_gfx`) | A new character set (blank or the ROM's) or screen at the caret |
 | **C64: Build Disk Image (.d64)** (`c64_asm.build_disk`) | The program on a `.d64` |
 | **C64: Step Instruction** (`c64_asm.step_instruction`) | Ctrl+F11: one instruction (in C programs too) |
 | **C64: Set Up C Project** (`c64_asm.setup_c_project`) | `compile_flags.txt` and `.clangd` for clangd (asks before replacing one) |
@@ -562,11 +639,13 @@ labels, go to label stays in the file, and `.proc` scopes do not hide names (`ma
 not resolved).
 
 Debugging KickAssembler programs (no listing of addresses per line: Run works), register
-edits from the pane, a character set editor, macro expansion and the undocumented opcodes.
-The Screen tab is drawn while the program is stopped only (no live view while it runs),
-from memory as it is then (no raster splits); a watchpoint's instruction is found in the 3
-bytes before PC, so an access by an interrupt that came in between shows as "the
-instruction before". Cycle counts are per instruction; loops are summed
+edits from the pane, macro expansion and the undocumented opcodes. The charset and screen
+editors read data in the source only (not `!binary` / `.incbin` files), literal values
+only, and the screen editor has no multicolor or extended background colour mode; there is
+no bitmap (Koala) import yet. The Screen tab is drawn while the program is stopped only (no
+live view while it runs), from memory as it is then (no raster splits); a watchpoint's
+instruction is found in the 3 bytes before PC, so an access by an interrupt that came in
+between shows as "the instruction before". Cycle counts are per instruction; loops are summed
 by selecting them. The editor's own Debug panes are for its debug adapters, which plugins
 cannot add, so the C64 debugger has its own pane and keys.
 
@@ -577,7 +656,10 @@ penalties, flags), `c64map.py` the memory map, `parse.py` reads lines (labels,
 instructions and modes, directives, constants, comments) without assembling, and
 `assemblers.py` builds the command lines and reads the messages, `listing.py` maps source
 lines to addresses, `disasm.py` disassembles, `sprite.py` reads and writes sprites and the
-`c1541` command. For C: `cc65.py` finds the suite and its library folder, plans the
+`c1541` command, `gfx.py` finds, reads and writes charset and screen blocks (each
+dialect and C) and VICE's ROM, `gfxpanes.py` is the editor side of the charset and screen
+editors and `web/charset.*`, `web/screen.*` and `web/gfx_logic.js` (the pure drawing
+helpers) their pages. For C: `cc65.py` finds the suite and its library folder, plans the
 build's steps and reads the messages, `dbgfile.py` reads ld65's debug file (C and assembly
 lines, functions, variables), `cheaders.py` indexes the installed headers, `csupport.py`
 is the editor side, and the backend's `cstep.py` steps by C lines. The 6502 Code pane:
@@ -599,11 +681,14 @@ install checks; for C the build plan, cc65's messages, the debug file (a checked
 one cl65 writes when cc65 is installed), the header index and C stepping on a fake 6502;
 the 6502 Code pane's reader of cc65's assembly, cycle sums and runtime names, its compile
 with a stand-in cc65 (cancelled, timed out) and the pane on a fake editor; ca65's
-detection, syntax, go to label, build plan and its debugging; the debugger's extras
-(checkpoint and condition encoding, condition checks, ignored hits, the stopwatch, the VIC
-decoding and the screen drawn from synthetic memory, watchpoint expressions and the access
-found, the pane's messages checked). With ACME / 64tass / cc65 and VICE installed, real
-builds and debug sessions run too (the pane's compile, a pure ca65 program and a breakpoint
-in a C program's `.s` file among them; a write watchpoint on $D020, a conditional
-breakpoint, ignored hits, memory set changing the border, the screen showing HELLO, the
-cycles between stops; skipped otherwise). `uv run pytest tests/c64_asm`.
+detection, syntax, go to label, build plan and its debugging; the charset and screen
+blocks per dialect and in C (round trips, CRLF, pathological inputs), the ROM lookup
+(with a stand-in ROM file), the panes on a fake editor (bad messages ignored) and their
+page helpers under node; the debugger's extras (checkpoint and condition encoding,
+condition checks, ignored hits, the stopwatch, the VIC decoding and the screen drawn from
+synthetic memory, watchpoint expressions and the access found, the pane's messages
+checked). With ACME / 64tass / cc65 and VICE installed, real builds and debug sessions run
+too (the pane's compile, a pure ca65 program and a breakpoint in a C program's `.s` file
+among them; a write watchpoint on $D020, a conditional breakpoint, ignored hits, memory set
+changing the border, the screen showing HELLO, the cycles between stops; skipped
+otherwise). `uv run pytest tests/c64_asm`.

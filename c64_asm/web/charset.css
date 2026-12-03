@@ -1,0 +1,50 @@
+body {
+  display: flex;
+  flex-direction: column;
+}
+.sep {
+  width: 8px;
+}
+#main {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 8px;
+  overflow: auto;
+}
+#grid {
+  image-rendering: pixelated;
+  border: 1px solid var(--u3k-border, #444);
+  cursor: crosshair;
+  width: min(100%, 320px);
+  height: auto;
+}
+#side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#set {
+  image-rendering: pixelated;
+  width: 384px;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--u3k-border, #444);
+  cursor: pointer;
+}
+#info {
+  white-space: pre;
+}
+.swatch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.swatch select {
+  max-width: 9em;
+}
+.pen.on {
+  outline: 2px solid var(--u3k-accent, #0e639c);
+}

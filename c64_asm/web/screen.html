@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>C64 Screen</title>
+    <link rel="stylesheet" href="common.css" />
+    <link rel="stylesheet" href="screen.css" />
+    <script type="module" src="screen.js"></script>
+  </head>
+  <body>
+    <div class="bar">
+      <button id="load" title="Read the screen at the caret again">From caret</button>
+      <button id="insert" title="Write the screen back into the code (one undo step)">Into code</button>
+      <span class="sep"></span>
+      <label class="swatch">Charset
+        <select id="charset">
+          <option value="upper">ROM upper case</option>
+          <option value="lower">ROM lower case</option>
+          <option value="edited">Charset editor</option>
+        </select>
+      </label>
+      <span id="colors"></span>
+    </div>
+    <div class="bar">
+      <button class="tool" data-tool="draw" title="Draw the character in the colour (right-click: pick from the screen)">Draw</button>
+      <button class="tool" data-tool="paint" title="Paint the colour only">Colour</button>
+      <button class="tool" data-tool="text" title="Click a cell, then type (Enter: next line)">Text</button>
+      <button class="tool" data-tool="line" title="Drag a line">Line</button>
+      <button class="tool" data-tool="rect" title="Drag a rectangle">Rect</button>
+      <button class="tool" data-tool="fill" title="Fill the area of the same character and colour">Fill</button>
+      <button class="tool" data-tool="select" title="Drag to select a block, then Copy">Select</button>
+      <span class="sep"></span>
+      <button id="copy" title="Copy the selected block (Ctrl+C)">Copy</button>
+      <button id="paste" title="Click where the block goes (Ctrl+V)">Paste</button>
+      <button id="undo" title="Undo (Ctrl+Z)">Undo</button>
+      <button id="clear" title="Fill the screen with spaces in the colour">Clear</button>
+      <button id="reverse" title="Type in reverse (screen code + 128)">Reverse</button>
+    </div>
+    <div id="main">
+      <canvas id="screen" width="384" height="272" tabindex="0" title="The screen"></canvas>
+      <div id="side">
+        <canvas id="palette" width="256" height="256" title="The 256 screen codes: click to pick one"></canvas>
+        <div id="info" class="muted mono"></div>
+        <div id="source" class="muted"></div>
+      </div>
+    </div>
+  </body>
+</html>
