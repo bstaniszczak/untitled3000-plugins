@@ -8,8 +8,10 @@ No regular expressions: every parser walks its input once, lengths capped.
 
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from . import disasm
 from . import opcodes as op
@@ -80,17 +82,71 @@ def ops_text(mask: int) -> str:
     return "".join(ch.upper() for ch, bit in OPS.items() if mask & bit)
 
 
+_VERSIONS = itertools.count(1)
+
+
+class Names(dict[str, int]):
+    """A dict with a :attr:`version` that changes with every change of it (unique among all
+    such dicts), so an index built from its keys knows when it is stale: also when a name
+    is replaced by another (the size unchanged)."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.version = next(_VERSIONS)
+
+    def _changed(self) -> None:
+        self.version = next(_VERSIONS)
+
+    def __setitem__(self, key: str, value: int) -> None:
+        super().__setitem__(key, value)
+        self._changed()
+
+    def __delitem__(self, key: str) -> None:
+        super().__delitem__(key)
+        self._changed()
+
+    def __ior__(self, other: Any) -> Names:  # pyright: ignore[reportIncompatibleMethodOverride]
+        super().__ior__(other)
+        self._changed()
+        return self
+
+    def setdefault(self, key: str, default: int) -> int:  # pyright: ignore[reportIncompatibleMethodOverride]
+        if key not in self:
+            self._changed()
+        return super().setdefault(key, default)
+
+    def update(self, *args: Any, **kwargs: Any) -> None:
+        super().update(*args, **kwargs)
+        self._changed()
+
+    def pop(self, *args: Any) -> Any:
+        self._changed()
+        return super().pop(*args)
+
+    def popitem(self) -> tuple[str, int]:
+        self._changed()
+        return super().popitem()
+
+    def clear(self) -> None:
+        super().clear()
+        self._changed()
+
+
 @dataclass
 class Symbols:
     """Names to addresses (labels; a C variable also has a size)."""
 
-    addresses: dict[str, int] = field(default_factory=dict)
+    addresses: dict[str, int] = field(default_factory=Names)
     sizes: dict[str, int] = field(default_factory=dict)
     start: int | None = None  # the program's SYS address (:func:`sys_address`)
     # the folded names (lower case, no leading ``.`` / ``_``) → the first such key; built at
-    # the first loose lookup, again only when names were added since
+    # the first loose lookup, again only when :attr:`addresses` changed since (its version)
     _folded: dict[str, str] = field(default_factory=dict, init=False, repr=False, compare=False)
-    _folded_count: int = field(default=-1, init=False, repr=False, compare=False)
+    _folded_for: int = field(default=0, init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.addresses, Names):
+            self.addresses = Names(self.addresses)
 
     def find(self, name: str) -> tuple[int, int] | None:
         """``name``'s address and size: exact, then without a leading ``.`` / ``_`` and
@@ -104,11 +160,15 @@ class Symbols:
         return self.addresses[key], self.sizes.get(key, 1)
 
     def folded(self) -> dict[str, str]:
-        if self._folded_count != len(self.addresses):
+        if not isinstance(self.addresses, Names):  # a plain dict assigned after __init__
+            self.addresses = Names(self.addresses)
+        names = self.addresses
+        assert isinstance(names, Names)
+        if self._folded_for != names.version:
             index: dict[str, str] = {}
-            for key in self.addresses:
+            for key in names:
                 index.setdefault(key.lower().lstrip("._"), key)
-            self._folded, self._folded_count = index, len(self.addresses)
+            self._folded, self._folded_for = index, names.version
         return self._folded
 
 
