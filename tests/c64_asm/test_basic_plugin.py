@@ -450,6 +450,18 @@ def test_generated_basic_pane(tmp_path: Path) -> None:
     assert surface.posted[-1]["rows"][-1] == [50, "print 1", 11, [11]]
 
 
+def test_generated_basic_pane_of_a_huge_file(tmp_path: Path) -> None:
+    text = "x = 1\n" * (basicsupport.MAX_LIVE_CHARS // 6 + 10)
+    ctx, _, view, c64 = open_file(tmp_path, "big.sbas", text)
+    surface = Surface()
+    c64.basic.gen.factory(view, surface)
+    surface.send({"kind": "ready"})
+    ctx.drain()
+    posted = surface.posted[-1]
+    assert posted["kind"] == "result" and posted["rows"] == []
+    assert "over 400 K characters" in posted["errors"][0]
+
+
 def test_debugging_on_basic_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ctx, window, view, c64 = open_file(tmp_path, "game.sbas", SBAS)
     monkeypatch.setattr(dbg.subprocess, "Popen", FakeVice)

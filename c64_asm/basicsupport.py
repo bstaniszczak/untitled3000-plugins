@@ -1139,6 +1139,14 @@ class GeneratedSession(api.PreviewSession):
     def post(self) -> None:
         result = self.owner.owner.results.get(self.view.id)
         out = result.output if result is not None else None
+        if out is None and self.view.is_alive and self.owner.owner.too_big(self.view):
+            # not analysed (and not rescheduled on every ready / shown): say why
+            self.last = {"kind": "result", "rows": [], "cursor": None,
+                         "name": self.view.path.name if self.view.path else "",
+                         "errors": [f"the file is over {MAX_LIVE_CHARS // 1000} K characters: "
+                                    "not compiled while typing (build it)"]}  # fmt: skip
+            self.surface.post(self.last)
+            return
         if out is None:
             self.owner.owner.schedule(self.view, delay=0.0)
             return
