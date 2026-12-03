@@ -60,6 +60,12 @@ def test_ready_sends_the_schema_and_every_settings_layers() -> None:
     assert len(layers) == 7  # one batched message for all keys
     assert layers["editor.font_size"]["user"] == {"set": True, "value": 18, "origin": "user"}
     assert layers["editor.word_wrap"]["user"] == {"set": False, "value": False, "origin": "default"}
+    assert layers["editor.word_wrap"]["project"] == {
+        "set": False,
+        "value": False,
+        "origin": "default",
+    }
+    assert layers["editor.word_wrap"]["default"] is False
 
 
 def test_inspect_of_all_keys_is_fast_for_a_big_schema() -> None:
@@ -142,6 +148,22 @@ def test_the_project_scope_starts_from_the_user_value(tmp_path: Path) -> None:
     )
     assert ctx.settings.project == {"editor.rulers": [72, 99]}
     assert ctx.settings.own == {"editor.rulers": [72]}
+
+
+def test_both_slots_are_sent_and_edited_in_their_own_file(tmp_path: Path) -> None:
+    ctx = start(root=tmp_path, own={"editor.font_size": 18}, project={"editor.font_size": 20})
+    ready(ctx)
+    layers = ctx.pane.of("layers")[0]["layers"]["editor.font_size"]
+    assert layers["user"]["value"] == 18 and layers["project"]["value"] == 20
+    assert layers["default"] == 14
+    edit(ctx, 1, "editor.font_size", op="set", path=[], mode="text", raw="19")
+    post_edit(ctx, 2, "editor.font_size", "project", op="set", path=[], mode="text", raw="21")
+    r = ctx.pane.of("result")[-1]
+    assert r["ok"] and r["layers"]["user"]["value"] == 19 and r["layers"]["project"]["value"] == 21
+    assert ctx.settings.own == {"editor.font_size": 19}
+    assert ctx.settings.project == {"editor.font_size": 21}
+    post_edit(ctx, 3, "editor.font_size", "project", op="reset")
+    assert ctx.settings.project == {} and ctx.settings.own == {"editor.font_size": 19}
 
 
 def test_reset_unsets_and_restore_undoes_it() -> None:

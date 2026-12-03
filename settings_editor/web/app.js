@@ -5,17 +5,23 @@ import {
   buildTree,
   docFor,
   directMatch,
+  effectiveOf,
   highlightParts,
   isContainer,
   jsonType,
   nestedMatches,
-  nodeId,
   originLabel,
+  parseSetIn,
+  projectBlocked,
   queryWords,
+  SCOPE_LABEL,
+  setInMatches,
   settingMatches,
+  slotId,
+  slotInfo,
+  slotScopes,
   summary,
   valueChildren,
-  valueText,
   walkSettings,
 } from "./logic.js";
 
@@ -28,11 +34,11 @@ const saved = u3k.state || {};
 const state = {
   entries: new Map(), // key -> schema entry
   roots: [], // tree nodes (logic.buildTree)
-  layers: new Map(), // key -> {user: view, project: view}
+  layers: new Map(), // key -> {user: view, project: view, default}
   env: { project_open: false, project_name: "", trusted: true },
-  scope: saved.scope === "project" ? "project" : "user",
+  denied: null, // the editor's refusal when the plugin may not use the settings
   showDesc: saved.showDesc !== false,
-  modifiedOnly: saved.modifiedOnly === true,
+  setIn: parseSetIn(saved.setIn, saved.modifiedOnly === true), // any | user | project | modified
   open: new Set(Array.isArray(saved.open) ? saved.open : []),
   openBeforeSearch: null,
   query: "",
@@ -71,27 +77,53 @@ function saveState() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     u3k.setState({
-      scope: state.scope,
       showDesc: state.showDesc,
-      modifiedOnly: state.modifiedOnly,
+      setIn: state.setIn,
       open: [...(state.openBeforeSearch || state.open)].slice(0, 5000),
     });
   }, 250);
 }
 
 // -- data ------------------------------------------------------------------------------------
-function scopeView(key) {
-  const layers = state.layers.get(key);
-  const entry = state.entries.get(key);
-  return (layers && layers[state.scope]) || { set: false, value: entry ? entry.default : null, origin: "default" };
+// A setting row shows the value that applies (read-only) and has one editable slot row per scope
+// (User, Project) under it; each slot edits the value of its own file, nested keys included.
+function layersOf(key) {
+  return state.layers.get(key);
+}
+
+function slotData(v) {
+  return slotInfo(v.entry, v.scope, layersOf(v.key), state.env);
+}
+
+function effective(key) {
+  return effectiveOf(state.entries.get(key), layersOf(key), state.env);
 }
 
 function valueOf(v) {
-  return v.kind === "setting" ? scopeView(v.key).value : v.value;
+  if (v.kind === "setting") return effective(v.key).value;
+  return v.kind === "slot" ? slotData(v).value : v.value;
+}
+
+function slotView(setting, scope) {
+  const info = slotInfo(setting.entry, scope, layersOf(setting.key), state.env);
+  return newView({
+    kind: "slot",
+    id: slotId(setting.key, scope),
+    name: info.label,
+    key: setting.key,
+    entry: setting.entry,
+    scope,
+    canEdit: info.canEdit,
+    path: [],
+    depth: setting.depth + 1,
+    parent: setting,
+    direct: setting.direct,
+  });
 }
 
 function childViews(v) {
   if (v.kind === "group") return v.node.children.map((n) => treeView(n, v.depth + 1, v));
+  if (v.kind === "setting") return slotScopes(state.env).map((scope) => slotView(v, scope));
   const value = valueOf(v);
   if (!isContainer(value)) return [];
   return valueChildren(value).map((c) => valueView(v, c));
@@ -121,10 +153,12 @@ function valueView(parent, child) {
   const path = [...parent.path, child.comp];
   return newView({
     kind: "value",
-    id: nodeId(parent.key, path),
+    id: slotId(parent.key, parent.scope, path),
     name: child.name,
     key: parent.key,
     entry: parent.entry,
+    scope: parent.scope,
+    canEdit: parent.canEdit,
     path,
     value: child.value,
     depth: parent.depth + 1,
@@ -135,11 +169,14 @@ function valueView(parent, child) {
 
 function hasKids(v) {
   if (v.kind === "group") return v.node.children.length > 0;
+  if (v.kind === "setting") return true; // its slots
   const value = valueOf(v);
   return isContainer(value) && valueChildren(value).length > 0;
 }
 
-const isOpen = (v) => state.open.has(v.id);
+// A setting's slots are always shown: only groups, slots and JSON nodes fold.
+const foldable = (v) => v.kind !== "setting" && hasKids(v);
+const isOpen = (v) => v.kind === "setting" || state.open.has(v.id);
 
 function descriptionOf(v) {
   if (v.kind === "setting") return v.entry.description || "";
@@ -152,23 +189,29 @@ function render(v) {
   built.set(v.id, v);
   const node = el("div", v.kind === "group" ? "node group" : "node");
   node.style.setProperty("--depth", String(v.depth));
-  const view = v.kind === "group" ? null : scopeView(v.key);
-  const inherited = view !== null && !view.set;
-  if (inherited) node.classList.add("inherited");
+  const info = v.kind === "slot" ? slotData(v) : null;
+  if (info && !info.set) node.classList.add("inherited");
+  if (info && info.wins) node.classList.add("wins");
+  if (v.kind === "slot") node.classList.add("slot");
 
   const row = el("div", "row");
   row.setAttribute("role", "treeitem");
   row.setAttribute("aria-level", String(v.depth + 1));
   row.tabIndex = -1;
   row.dataset.id = v.id;
-  const expandable = hasKids(v);
+  const expandable = foldable(v);
   const twisty = el("span", expandable ? "twisty" : "twisty leaf");
   row.append(twisty);
-  const name = el("span", v.kind === "setting" ? "name emph" : "name", v.name);
-  if (v.kind !== "group") name.title = v.kind === "setting" ? v.key : `${v.key} → ${v.path.join(" → ")}`;
+  const cls = v.kind === "setting" ? "name emph" : v.kind === "slot" ? "name slotname" : "name";
+  const name = el("span", cls, v.name);
+  if (v.kind === "setting") name.title = v.key;
+  else if (v.kind === "slot") name.title = `${v.key}: the ${v.name} settings value`;
+  else if (v.kind === "value") name.title = `${v.key} → ${v.path.join(" → ")}`;
   row.append(name);
-  v.nameEl = name;
-  v.nameText = v.name;
+  if (v.kind !== "slot") {
+    v.nameEl = name;
+    v.nameText = v.name;
+  }
 
   if (v.kind === "group") {
     v.countEl = el("span", "sum", `{${countSettings(v.node)}}`);
@@ -177,23 +220,37 @@ function render(v) {
     row.append(el("span", "colon", ":"));
     row.append(valueWidget(v, row));
     if (v.kind === "setting") {
+      const eff = effective(v.key);
       if (v.entry.machine) {
-        const ignored = state.scope === "project" && !state.env.trusted;
+        const ignored = projectBlocked(v.entry, state.env);
         const b = el("span", ignored ? "badge ignored" : "badge", "machine");
         b.title = ignored
           ? "Machine-scoped: this folder is not trusted, so the project value is ignored."
           : "Machine-scoped: a project file can set it only in a trusted folder.";
         row.append(b);
       }
-      if (view.set) {
+      row.append(el("span", "origin", eff.from === "default" ? "default" : `from ${originLabel(eff.from)}`));
+    } else if (v.kind === "slot") {
+      if (info.set) {
         const dot = el("span", "dot", "●");
-        dot.title = `Set in the ${state.scope} settings`;
+        dot.title = `Set in the ${info.label} settings`;
         row.append(dot);
       } else {
-        row.append(el("span", "origin", originLabel(view.origin)));
+        const none = el("span", "origin", `not set (${originLabel(info.origin)})`);
+        none.title = `Not set in the ${info.label} settings: the ${originLabel(info.origin)} value applies here.`;
+        row.append(none);
+      }
+      if (info.wins) {
+        const w = el("span", "badge winbadge", "in effect");
+        w.title = `The ${info.label} value is the one the editor uses.`;
+        row.append(w);
+      } else if (info.ignored) {
+        const w = el("span", "badge ignored", "ignored");
+        w.title = info.reason;
+        row.append(w);
       }
     }
-    row.append(actions(v, view));
+    row.append(actions(v, info));
   }
   if (expandable) {
     row.setAttribute("aria-expanded", String(isOpen(v)));
@@ -211,9 +268,8 @@ function render(v) {
 
   node.append(row);
   v.row = row;
-  if (view && view.effective !== undefined) {
-    const note = el("div", "effnote");
-    note.textContent = `effective: ${short(valueText(view.effective))} (from ${originLabel(view.effective_from)})`;
+  if (info && !info.canEdit) {
+    const note = el("div", "effnote warn", info.reason);
     node.append(note);
   }
   v.err = el("div", "err");
@@ -230,7 +286,7 @@ function render(v) {
   v.kids.setAttribute("role", "group");
   node.append(v.kids);
   v.el = node;
-  if (expandable && isOpen(v)) fill(v);
+  if (hasKids(v) && isOpen(v)) fill(v);
   else v.kids.hidden = true;
   return node;
 }
@@ -252,12 +308,13 @@ function fill(v) {
   v.children = childViews(v);
   let prev = "";
   for (const c of v.children) {
-    if (c.kind !== "value" && c.node.section && c.node.section !== prev) {
+    const sectioned = c.kind === "group" || c.kind === "setting";
+    if (sectioned && c.node.section && c.node.section !== prev) {
       const sep = el("div", "sep", c.node.section);
       sep.style.setProperty("--depth", String(c.depth));
       v.kids.append(sep);
     }
-    if (c.kind !== "value") prev = c.node.section || prev;
+    if (sectioned) prev = c.node.section || prev;
     v.kids.append(render(c));
   }
   v.filled = true;
@@ -265,7 +322,7 @@ function fill(v) {
 }
 
 function toggle(v, open = !isOpen(v)) {
-  if (!hasKids(v)) return;
+  if (!foldable(v)) return;
   if (open) state.open.add(v.id);
   else state.open.delete(v.id);
   v.row.setAttribute("aria-expanded", String(open));
@@ -278,6 +335,11 @@ function toggle(v, open = !isOpen(v)) {
 function valueWidget(v, row) {
   const value = valueOf(v);
   const type = jsonType(value);
+  if (!v.canEdit) {
+    // the setting's row (what applies), or a slot the folder's trust does not let you edit
+    const text = type === "null" ? "null" : isContainer(value) ? summary(value) : String(value);
+    return el("span", `val ro t-${type}`, short(text, 60));
+  }
   if (type === "boolean") {
     const box = el("input", "val t-boolean");
     box.type = "checkbox";
@@ -340,15 +402,17 @@ function valueWidget(v, row) {
   return el("span", "sum", summary(value));
 }
 
-function actions(v, view) {
+function actions(v, info) {
   const box = el("span", "actions");
-  const value = valueOf(v);
-  if (isContainer(value)) {
-    box.append(button("+", "Add a key or item", () => openForm(v, "add")));
+  if (v.kind === "setting") return box; // the slots below it have the buttons
+  if (v.canEdit) {
+    if (isContainer(valueOf(v))) box.append(button("+", "Add a key or item", () => openForm(v, "add")));
+    box.append(button("{…}", "Edit as JSON", () => openForm(v, "json")));
   }
-  box.append(button("{…}", "Edit as JSON", () => openForm(v, "json")));
-  if (v.kind === "setting" && view.set) box.append(button("↺", "Reset (remove from this scope)", () => doDelete(v)));
-  if (v.kind === "value") box.append(button("×", "Remove", () => doDelete(v)));
+  if (v.kind === "slot" && info.canReset) {
+    box.append(button("↺", `Reset: remove the value from the ${info.label} settings`, () => doDelete(v)));
+  }
+  if (v.kind === "value" && v.canEdit) box.append(button("×", "Remove", () => doDelete(v)));
   return box;
 }
 
@@ -455,26 +519,27 @@ function openForm(v, kind) {
 }
 
 // -- delete / reset with an undo line ----------------------------------------------------------------
-function scopeSnapshot(key) {
-  const view = scopeView(key);
-  return { set: view.set, value: view.value };
+function scopeSnapshot(v) {
+  const info = slotData(v);
+  return { set: info.set, value: info.value };
 }
 
 function doDelete(v) {
-  if (v.kind === "group") return;
-  const snapshot = scopeSnapshot(v.key);
-  const label = v.kind === "setting" ? `Reset ${v.key}` : `Removed ${v.name} from ${v.key}`;
-  const req = v.kind === "setting" ? { op: "reset" } : { op: "remove", path: v.path };
+  if (v.kind !== "slot" && v.kind !== "value") return;
+  const snapshot = scopeSnapshot(v);
+  const where = SCOPE_LABEL[v.scope];
+  const label = v.kind === "slot" ? `Reset ${v.key} in ${where}` : `Removed ${v.name} from ${v.key} in ${where}`;
+  const req = v.kind === "slot" ? { op: "reset" } : { op: "remove", path: v.path };
   v.row.classList.add("busy");
   send(v, req, (ok, error) => {
     v.row.classList.remove("busy");
-    if (ok) showUndo(label, v.key, snapshot);
+    if (ok) showUndo(label, v.key, snapshot, v.scope);
     else showError(v, error);
   });
 }
 
-function showUndo(text, key, snapshot) {
-  undo = { key, snapshot, scope: state.scope };
+function showUndo(text, key, snapshot, scope) {
+  undo = { key, snapshot, scope };
   $("undo-text").textContent = `${text}.`;
   $("undo").hidden = false;
   clearTimeout(undoTimer);
@@ -490,9 +555,7 @@ $("undo-button").addEventListener("click", () => {
   if (!undo) return;
   const { key, snapshot, scope } = undo;
   hideUndo();
-  const view = findSettingView(key);
-  const target = view || { key, kind: "setting", row: null, err: el("div"), form: null, id: key };
-  if (scope !== state.scope) setScope(scope);
+  const target = { key, scope, kind: "slot", row: null, err: el("div"), form: null, id: slotId(key, scope) };
   send(target, { op: "restore", snapshot }, (ok, error) => {
     if (!ok) statusEl.textContent = `Undo failed: ${error}`;
   });
@@ -502,7 +565,7 @@ $("undo-button").addEventListener("click", () => {
 function send(v, request, onDone, opens = null) {
   const rid = ++seq;
   requests.set(rid, { v, onDone, opens });
-  u3k.post({ kind: "edit", rid, key: v.key, scope: state.scope, ...request });
+  u3k.post({ kind: "edit", rid, key: v.key, scope: v.scope, ...request });
 }
 
 function findSettingView(key) {
@@ -540,7 +603,7 @@ function refreshKeys(keys) {
     const v = built.get(key);
     if (v && !dirtyInside(v)) rebuild(v);
   }
-  if (state.words.length || state.modifiedOnly) applyFilter();
+  if (state.words.length || state.setIn !== "any") applyFilter();
 }
 
 function onMessage(msg) {
@@ -549,6 +612,7 @@ function onMessage(msg) {
     state.entries = new Map(msg.entries.map((e) => [e.key, e]));
     state.roots = buildTree(msg.entries);
     state.env = msg.env;
+    state.denied = msg.denied || null;
     state.ready = true;
     statusEl.textContent = "Loading values…";
   } else if (msg.kind === "layers") {
@@ -563,8 +627,7 @@ function onMessage(msg) {
   } else if (msg.kind === "env") {
     state.env = { project_open: msg.project_open, project_name: msg.project_name, trusted: msg.trusted };
     showEnv();
-    if (state.scope === "project" && !state.env.project_open) setScope("user");
-    else if (treeEl.firstChild) renderAll();
+    if (treeEl.firstChild) renderAll(); // the Project slot appears / goes, trust changes what it allows
   } else if (msg.kind === "result") {
     const req = requests.get(msg.rid);
     requests.delete(msg.rid);
@@ -576,37 +639,28 @@ function onMessage(msg) {
         if (req && req.v.form) closeForm(req.v);
         rebuild(target);
       }
-      if (state.words.length || state.modifiedOnly) applyFilter();
+      if (state.words.length || state.setIn !== "any") applyFilter();
     }
     if (req) req.onDone(msg.ok, msg.error);
   }
 }
 
-// -- environment, scope --------------------------------------------------------------------------------
+// -- environment ---------------------------------------------------------------------------------------
 function showEnv() {
-  const project = $("scope-project");
-  project.disabled = !state.env.project_open;
   $("scope-hint").textContent = state.env.project_open
     ? `Project: ${state.env.project_name}`
-    : "Open a folder to edit project settings.";
+    : "No folder open: only the User value can be set.";
   const banner = $("banner");
-  banner.hidden = !(state.env.project_open && !state.env.trusted);
-  banner.textContent =
-    "This folder is not trusted: machine-scoped settings in its project file are ignored (Project: Trust This Folder).";
-  $("scope-user").setAttribute("aria-pressed", String(state.scope === "user"));
-  project.setAttribute("aria-pressed", String(state.scope === "project"));
+  const notes = [];
+  if (state.denied) notes.push(state.denied);
+  if (state.env.project_open && !state.env.trusted) {
+    notes.push(
+      "This folder is not trusted: machine-scoped settings in its project file are ignored (Project: Trust This Folder).",
+    );
+  }
+  banner.hidden = notes.length === 0;
+  banner.textContent = notes.join(" ");
 }
-
-function setScope(scope) {
-  if (scope === "project" && !state.env.project_open) return;
-  state.scope = scope;
-  showEnv();
-  renderAll();
-  saveState();
-}
-
-$("scope-user").addEventListener("click", () => setScope("user"));
-$("scope-project").addEventListener("click", () => setScope("project"));
 
 // -- whole tree, filter ----------------------------------------------------------------------------------------
 function renderAll() {
@@ -628,14 +682,14 @@ function renderAll() {
 }
 
 function settingOk(n) {
-  const view = scopeView(n.entry.key);
-  if (state.modifiedOnly && !view.set) return false;
-  return settingMatches(n.entry, view.value, state.words);
+  const layers = layersOf(n.entry.key);
+  if (!setInMatches(layers, state.setIn)) return false;
+  return settingMatches(n.entry, effective(n.entry.key).value, state.words);
 }
 
 function applyFilter() {
   const words = (state.words = queryWords(state.query));
-  const filtering = words.length > 0 || state.modifiedOnly;
+  const filtering = words.length > 0 || state.setIn !== "any";
   if (filtering && !state.openBeforeSearch) state.openBeforeSearch = new Set(state.open);
   if (!filtering && state.openBeforeSearch) {
     state.open = state.openBeforeSearch;
@@ -661,7 +715,7 @@ function applyFilter() {
   syncFilter(rootViews);
   highlight();
   $("empty").hidden = matched > 0;
-  $("count").textContent = words.length || state.modifiedOnly ? `${matched} of ${state.entries.size}` : `${state.entries.size} settings`;
+  $("count").textContent = filtering ? `${matched} of ${state.entries.size}` : `${state.entries.size} settings`;
 }
 
 // Show / hide the built elements by the filter and build what a search opens.
@@ -669,7 +723,10 @@ function syncFilter(views) {
   for (const v of views) {
     let visible = true;
     if (v.kind === "setting") v.direct = !state.words.length || directMatch(v.entry, state.words);
-    if (v.kind === "value") {
+    if (v.kind === "slot") {
+      v.direct = v.parent.direct;
+      if (state.words.length && !v.direct && hasKids(v)) state.open.add(v.id);
+    } else if (v.kind === "value") {
       v.direct = v.parent.direct;
       if (state.words.length && !v.direct && hasKids(v)) state.open.add(v.id);
       visible = !state.words.length || v.direct || nestedMatches(v.name, valueOf(v), state.words);
@@ -679,7 +736,7 @@ function syncFilter(views) {
     v.el.hidden = !visible;
     if (!visible || !hasKids(v)) continue;
     const open = isOpen(v);
-    v.row.setAttribute("aria-expanded", String(open));
+    if (v.kind !== "setting") v.row.setAttribute("aria-expanded", String(open));
     if (open && !v.filled) fill(v);
     v.kids.hidden = !open;
     if (open) syncFilter(v.children);
@@ -734,9 +791,9 @@ searchEl.addEventListener("keydown", (ev) => {
     if (first) first.focus();
   }
 });
-$("modified").checked = state.modifiedOnly;
-$("modified").addEventListener("change", (ev) => {
-  state.modifiedOnly = ev.target.checked;
+$("setin").value = state.setIn;
+$("setin").addEventListener("change", (ev) => {
+  state.setIn = parseSetIn(ev.target.value);
   applyFilter();
   saveState();
 });
@@ -754,7 +811,7 @@ $("expand").addEventListener("click", () => {
       state.open.add(v.id);
       if (!v.filled) fill(v);
       v.kids.hidden = false;
-      v.row.setAttribute("aria-expanded", "true");
+      if (v.kind !== "setting") v.row.setAttribute("aria-expanded", "true");
       open(v.children);
     }
   };
@@ -769,8 +826,10 @@ $("collapse").addEventListener("click", () => {
   const close = (views) => {
     for (const v of views) {
       if (!hasKids(v)) continue;
-      v.row.setAttribute("aria-expanded", "false");
-      v.kids.hidden = true;
+      if (v.kind !== "setting") {
+        v.row.setAttribute("aria-expanded", "false");
+        v.kids.hidden = true;
+      }
       close(v.children);
     }
   };
@@ -788,12 +847,17 @@ function viewOf(row) {
 }
 
 function editRow(v) {
+  if (v.kind === "setting") {
+    const first = v.children[0];
+    if (first) first.row.focus();
+    return;
+  }
   const input = v.row.querySelector("input.val:not([type=checkbox])");
   if (input) {
     input.focus();
     input.select();
   } else if (v.kind !== "group") {
-    openForm(v, "json");
+    if (v.canEdit) openForm(v, "json");
   } else {
     toggle(v);
   }
@@ -837,12 +901,12 @@ treeEl.addEventListener("keydown", (ev) => {
       break;
     case "ArrowRight":
       ev.preventDefault();
-      if (hasKids(v) && !isOpen(v)) toggle(v, true);
+      if (foldable(v) && !isOpen(v)) toggle(v, true);
       else if (hasKids(v)) go(rows[at + 1]);
       break;
     case "ArrowLeft":
       ev.preventDefault();
-      if (hasKids(v) && isOpen(v)) toggle(v, false);
+      if (foldable(v) && isOpen(v)) toggle(v, false);
       else if (v.parent) go(v.parent.row);
       break;
     case "Enter":
@@ -855,7 +919,7 @@ treeEl.addEventListener("keydown", (ev) => {
       if (box) {
         ev.preventDefault();
         box.click();
-      } else if (hasKids(v)) {
+      } else if (foldable(v)) {
         ev.preventDefault();
         toggle(v);
       }
@@ -863,7 +927,7 @@ treeEl.addEventListener("keydown", (ev) => {
     }
     case "Delete":
       ev.preventDefault();
-      if (v.kind === "value" || (v.kind === "setting" && scopeView(v.key).set)) doDelete(v);
+      if ((v.kind === "value" && v.canEdit) || (v.kind === "slot" && slotData(v).set)) doDelete(v);
       break;
     default:
   }

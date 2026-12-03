@@ -181,39 +181,33 @@ def layers(**kw: Any) -> SimpleNamespace:
 ENTRY = Entry("k", "integer", 1)
 
 
-def test_nothing_set_shows_the_default_in_both_scopes() -> None:
+def test_nothing_set_shows_the_default_in_both_slots() -> None:
     p = layers_payload(layers(), ENTRY)
     assert p["user"] == {"set": False, "value": 1, "origin": "default"}
     assert p["project"] == {"set": False, "value": 1, "origin": "default"}
+    assert p["default"] == 1
 
 
-def test_a_user_value_is_inherited_by_the_project_scope() -> None:
+def test_a_user_value_is_inherited_by_the_project_slot() -> None:
     p = layers_payload(layers(user=5, has_user=True, value=5), ENTRY)
     assert p["user"] == {"set": True, "value": 5, "origin": "user"}
     assert p["project"] == {"set": False, "value": 5, "origin": "user"}
 
 
-def test_a_project_value_hides_the_user_one_with_a_note_in_the_user_scope() -> None:
+def test_both_values_are_shown_when_both_are_set() -> None:
     p = layers_payload(layers(user=5, project=7, has_user=True, has_project=True, value=7), ENTRY)
     assert p["project"] == {"set": True, "value": 7, "origin": "project"}
-    assert p["user"] == {
-        "set": True,
-        "value": 5,
-        "origin": "user",
-        "effective": 7,
-        "effective_from": "project",
-    }
+    assert p["user"] == {"set": True, "value": 5, "origin": "user"}  # no "effective" note any more
 
 
-def test_a_project_value_over_the_default_notes_it_in_the_user_scope() -> None:
+def test_a_project_value_over_the_default_leaves_the_user_slot_unset() -> None:
     v = scope_view(layers(project=7, has_project=True, value=7), ENTRY, "user")
-    assert (v["set"], v["value"], v["origin"]) == (False, 1, "default")
-    assert (v["effective"], v["effective_from"]) == (7, "project")
+    assert v == {"set": False, "value": 1, "origin": "default"}
 
 
 def test_a_value_equal_to_the_default_still_counts_as_set() -> None:
     v = scope_view(layers(user=1, has_user=True, value=1), ENTRY, "user")
-    assert v["set"] is True and "effective" not in v
+    assert v["set"] is True
 
 
 def test_the_entry_default_is_used_when_the_layers_have_none() -> None:

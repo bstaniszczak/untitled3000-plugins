@@ -21,7 +21,8 @@ body {
 
 button,
 input,
-textarea {
+textarea,
+select {
   font: inherit;
   color: var(--u3k-input-fg, var(--u3k-fg));
   background: var(--u3k-input-bg, var(--u3k-bg));
@@ -77,29 +78,6 @@ button:disabled {
 
 .check input {
   margin: 0;
-}
-
-.switch {
-  display: inline-flex;
-}
-
-.switch button {
-  border-radius: 0;
-}
-
-.switch button:first-child {
-  border-radius: 3px 0 0 3px;
-}
-
-.switch button:last-child {
-  border-radius: 0 3px 3px 0;
-  margin-left: -1px;
-}
-
-.switch button[aria-pressed="true"] {
-  background: var(--u3k-accent, #0e639c);
-  color: #fff;
-  border-color: var(--u3k-accent, #0e639c);
 }
 
 .muted {
@@ -304,6 +282,30 @@ input.val.num {
 .effnote {
   color: var(--u3k-info, #3794ff);
   font-size: 0.9em;
+}
+
+.effnote.warn {
+  color: var(--u3k-warning, #cca700);
+}
+
+.slotname {
+  min-width: 4.5em;
+  color: var(--u3k-muted, #888);
+}
+
+.slot.wins > .row .slotname {
+  color: var(--u3k-accent, #0e639c);
+  font-weight: 600;
+}
+
+.badge.winbadge {
+  color: var(--u3k-accent, #0e639c);
+  border-color: var(--u3k-accent, #0e639c);
+}
+
+.val.ro {
+  opacity: 0.85;
+  overflow-wrap: anywhere;
 }
 
 .err {

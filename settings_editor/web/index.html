@@ -9,17 +9,20 @@
   <body>
     <div class="bar">
       <input id="search" class="grow" type="search" placeholder="Search settings (Ctrl+F)" aria-label="Search settings" />
-      <label class="check"><input id="modified" type="checkbox" /> modified only</label>
+      <label class="check">
+        Show
+        <select id="setin" aria-label="Show settings set in">
+          <option value="any">all settings</option>
+          <option value="user">set in User</option>
+          <option value="project">set in Project</option>
+          <option value="modified">set in either</option>
+        </select>
+      </label>
       <label class="check"><input id="descriptions" type="checkbox" checked /> descriptions</label>
       <button id="expand" type="button" title="Expand all">Expand all</button>
       <button id="collapse" type="button" title="Collapse all">Collapse all</button>
     </div>
     <div class="bar scopebar">
-      <span class="muted">Edit:</span>
-      <span class="switch" role="group" aria-label="Where to write">
-        <button id="scope-user" type="button" aria-pressed="true">User</button>
-        <button id="scope-project" type="button" aria-pressed="false">Project</button>
-      </span>
       <span id="scope-hint" class="muted"></span>
       <span id="count" class="muted right"></span>
     </div>

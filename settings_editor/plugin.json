@@ -2,7 +2,7 @@
   "name": "settings_editor",
   "display_name": "Settings Editor",
   "version": "0.1.0",
-  "description": "A tree over the editor's settings JSON with the description of every element: edit values inline, in the user or the project settings, add and remove keys and items of free-form objects and lists, search, see where each value comes from and reset it. Generated from the editor's own settings schema.",
+  "description": "A tree over the editor's settings JSON with the description of every element: edit values inline, with the user and the project value side by side, add and remove keys and items of free-form objects and lists, search, see where each value comes from and reset it. Generated from the editor's own settings schema.",
   "author": "Marcin Staniszczak",
   "entry": "main:activate",
   "min_editor_version": "0.8.0",
@@ -12,7 +12,7 @@
       {
         "id": "settings_editor.open",
         "title": "Preferences: Open Settings Editor",
-        "description": "Open the Settings pane: a tree of every setting with its description, editable in the user or the project settings. Shows the pane when it is hidden and puts the keyboard into it."
+        "description": "Open the Settings pane: a tree of every setting with its description, with the user and the project value side by side, each editable. Shows the pane when it is hidden and puts the keyboard into it."
       }
     ],
     "menu": [

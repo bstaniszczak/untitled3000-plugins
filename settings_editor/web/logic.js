@@ -154,3 +154,84 @@ export function highlightParts(text, words) {
 export function originLabel(origin) {
   return origin === "project" ? "project" : origin === "user" ? "user" : "default";
 }
+
+// -- the two slots of a setting (User, Project) -----------------------------------------------
+export const SCOPES = ["user", "project"];
+export const SCOPE_LABEL = { user: "User", project: "Project" };
+
+/** The slots a setting shows: User, and Project only while a folder is open. */
+export function slotScopes(env) {
+  return env && env.project_open ? SCOPES : ["user"];
+}
+
+/** A machine-scoped setting in the project of a folder that is not trusted: the editor ignores
+ * the project value (and refuses to write it; Reset still works). */
+export function projectBlocked(entry, env) {
+  return !!(entry && entry.machine && env && env.project_open && !env.trusted);
+}
+
+/** The layers of a setting with the defaults filled in (a view the page has not got yet). */
+function viewsOf(entry, layers) {
+  const empty = { set: false, value: entry ? entry.default : null, origin: "default" };
+  const l = layers || {};
+  return {
+    user: l.user || empty,
+    project: l.project || empty,
+    default: l.default !== undefined ? l.default : empty.value,
+  };
+}
+
+/** The value that applies and where it comes from: the project when it sets the key (unless
+ * the folder's value is ignored), else the user, else the default. */
+export function effectiveOf(entry, layers, env) {
+  const v = viewsOf(entry, layers);
+  if (v.project.set && slotScopes(env).includes("project") && !projectBlocked(entry, env)) {
+    return { value: v.project.value, from: "project" };
+  }
+  if (v.user.set) return { value: v.user.value, from: "user" };
+  return { value: v.default, from: "default" };
+}
+
+/** Everything a slot's row needs: `set`, `value` (its own, else the inherited one: `origin`
+ * says whose), `wins` (this slot is what applies), `canEdit` / `canReset` and, when it cannot
+ * be edited, the `reason` (shown with the slot). */
+export function slotInfo(entry, scope, layers, env) {
+  const view = viewsOf(entry, layers)[scope];
+  const blocked = scope === "project" && projectBlocked(entry, env);
+  return {
+    scope,
+    label: SCOPE_LABEL[scope],
+    set: view.set,
+    value: view.value,
+    origin: view.origin,
+    wins: effectiveOf(entry, layers, env).from === scope,
+    ignored: blocked && view.set,
+    canEdit: !blocked,
+    canReset: view.set,
+    reason: blocked
+      ? "This folder is not trusted: the setting names a program to run, so the project cannot set it. Trust the folder (Project: Trust This Folder) or set it for the user."
+      : "",
+  };
+}
+
+/** The "set in" filter: `any` (all), `user` / `project` (that slot sets it) or `modified`
+ * (either does). */
+export function setInMatches(layers, mode) {
+  const l = layers || {};
+  const user = !!(l.user && l.user.set);
+  const project = !!(l.project && l.project.set);
+  if (mode === "user") return user;
+  if (mode === "project") return project;
+  if (mode === "modified") return user || project;
+  return true;
+}
+
+/** The id of a slot or of an element inside one (ids of the setting's JSON nodes). */
+export function slotId(key, scope, path = []) {
+  return nodeId(key, [`@${scope}`, ...path]);
+}
+
+export function parseSetIn(value, legacyModified = false) {
+  if (["any", "user", "project", "modified"].includes(value)) return value;
+  return legacyModified ? "modified" : "any";
+}

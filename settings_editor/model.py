@@ -272,15 +272,13 @@ def apply_edit(
 
 # -- layers -------------------------------------------------------------------------------------
 def scope_view(layers: Any, entry: Entry | None, scope: str) -> dict[str, Any]:
-    """What the tree shows for ``scope``: ``set`` (the scope's own file sets the key),
-    ``value`` (that value when set, else the one the scope inherits), ``origin`` (where
-    ``value`` comes from: the scope itself, ``user`` or ``default``) and, only when the
-    effective value (all layers) differs, ``effective`` + ``effective_from``."""
+    """What the tree shows in the slot of ``scope``: ``set`` (the scope's own file sets the
+    key), ``value`` (that value when set, else the one the scope inherits: the user's for the
+    project, else the default) and ``origin`` (where ``value`` comes from: the scope itself,
+    ``user`` or ``default``)."""
     has_user = bool(getattr(layers, "has_user", False))
     has_project = bool(getattr(layers, "has_project", False))
-    default = getattr(layers, "default", None)
-    if not getattr(layers, "has_default", False) and entry is not None:
-        default = entry.default
+    default = default_of(layers, entry)
     own_set = has_project if scope == "project" else has_user
     if own_set:
         value, origin = getattr(layers, scope), scope
@@ -288,17 +286,22 @@ def scope_view(layers: Any, entry: Entry | None, scope: str) -> dict[str, Any]:
         value, origin = layers.user, "user"
     else:
         value, origin = default, "default"
-    view: dict[str, Any] = {"set": own_set, "value": copy.deepcopy(value), "origin": origin}
-    effective_from = "project" if has_project else "user" if has_user else "default"
-    effective = layers.value if (has_project or has_user) else default
-    if effective_from != origin and effective != value:
-        view["effective"] = copy.deepcopy(effective)
-        view["effective_from"] = effective_from
-    return view
+    return {"set": own_set, "value": copy.deepcopy(value), "origin": origin}
+
+
+def default_of(layers: Any, entry: Entry | None) -> Any:
+    default = getattr(layers, "default", None)
+    if not getattr(layers, "has_default", False) and entry is not None:
+        default = entry.default
+    return default
 
 
 def layers_payload(layers: Any, entry: Entry | None) -> dict[str, Any]:
-    return {scope: scope_view(layers, entry, scope) for scope in SCOPES}
+    """Both slots of a setting (``user``, ``project``) and its ``default``; the page works
+    out which one wins (it knows the folder's trust)."""
+    out: dict[str, Any] = {scope: scope_view(layers, entry, scope) for scope in SCOPES}
+    out["default"] = copy.deepcopy(default_of(layers, entry))
+    return out
 
 
 # -- an edit request ----------------------------------------------------------------------------
