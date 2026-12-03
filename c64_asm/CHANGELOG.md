@@ -36,6 +36,11 @@ All notable changes to this plugin are documented here. The format follows
   `basic_step`, `basic_pack`, `basic_strip_rem`). **C64: Show Generated BASIC** (Ctrl+K, B)
   shows the listing next to the source with the caret's line synchronised; diagnostics,
   breakpoints, stepping and VICE errors map back to the source lines.
+- A BASIC build hands VICE no labels file (it writes none; a `.vs` file in the build folder,
+  say from a cloned repository, is not run as VICE monitor commands). Hovers, F12,
+  references, Go to BASIC Line and renumbering are off in a BASIC file over 400 K characters
+  and never analyse the text on the GUI thread; renumbering runs in a worker and is dropped
+  when the file changes meanwhile.
 
 ## [0.3.0] - 2026-12-02
 

@@ -380,13 +380,17 @@ characters. No tool is needed: tokenizing, listing and renumbering are the plugi
 4. **Find your way.** **F12** on a jump target goes to that line; **C64: Find BASIC
    References** (**Shift+F12**) lists the lines that jump to the caret's line. **C64: Go to
    BASIC Line** picks a line by its number, for the `?SYNTAX ERROR IN 120` the C64 printed.
+   A file over 400 K characters (far more than a C64 holds) is not analysed: colours,
+   squiggles, hovers, F12, references, Go to BASIC Line and renumbering are off in it.
 5. **Renumber.** **C64: Renumber BASIC** asks for the first number and the step (10, 10)
    and renumbers the lines and every jump to them — `GOTO`, `GOSUB`, `THEN 100`, `ON X
    GOTO 10,20,30`, `RUN 50`, `LIST 10-50`, `GO TO` — in one edit (one undo). A jump to a
-   line that does not exist is left as it is and reported.
+   line that does not exist is left as it is and reported. The renumbering runs in the
+   background; if you type meanwhile, the file is left as you typed it.
 6. **Build and run.** **Ctrl+Shift+B** tokenizes the file into `build/<name>.prg` (loading
    at `$0801`, `c64_asm.output_dir` as for assembly); **Ctrl+F5** builds and starts it in
-   VICE. The plugin's tokenizer does what the C64's own input routine does; its bytes are
+   VICE (without monitor labels: a BASIC build writes none, and a `.vs` file found in the
+   build folder is never handed to VICE). The plugin's tokenizer does what the C64's own input routine does; its bytes are
    the same as `petcat -w2`'s (the tests compare them when petcat is installed), except
    where petcat differs from the C64: the C64 reads `?` as `PRINT`, takes the first keyword
    for an abbreviation (`pO` is `POKE`, petcat makes it `POS`) and keeps `DATA` text as
