@@ -14,13 +14,15 @@ All notable changes to this plugin are documented here. The format follows
   checkpoints with load / store / exec operations. The pane names the access: the
   instruction before PC that made it (through X, Y and zero page pointers), read / write /
   read+write, and its source line. They are set when the program reaches its BASIC line's
-  `SYS` address, so the KERNAL's reset does not stop on them. A list with hits, enable,
-  remove.
+  `SYS` address, so the KERNAL's reset does not stop on them (a breakpoint on that address
+  still stops there). A list with hits, enable, remove.
 - **Debugger: breakpoint conditions and hit counts** (**C64: Breakpoint Condition and Hit
   Count**, or the pane's breakpoint list): a condition VICE checks at each hit (`X ==
   $20`, `@io:$d012 == $30`, `RL > $80 && A != 0` …; only VICE's grammar characters, at most
   80, balanced parentheses; what VICE refuses is shown) and hits to ignore (counted by the
   backend, which resumes at once). The condition shows under the breakpoint's line.
+  Breakpoints and watchpoints changed while the program runs are sent without losing a
+  stop at one of them that comes in meanwhile.
 - **Debugger: memory editor**: click a byte in the pane's memory view while stopped and type
   hex (VICE's memory set); bytes changed since the previous stop are lit; the go-to field
   takes labels and C variables; PETSCII or screen code text.
@@ -33,6 +35,11 @@ All notable changes to this plugin are documented here. The format follows
 - **Debugger: cycle counts**: `+N cycles` since the previous stop in the pane, from VICE's
   stopwatch (its text monitor on a second free local port, read only while stopped;
   setting `c64_asm.cycle_counter`), and **C64: Run to Cursor (Count Cycles)** (Ctrl+F10).
+
+### Fixed
+
+- A short or cut answer from VICE's monitor (registers, register names, banks, memory) is
+  an error of the debugger backend's, not a Python `struct.error` / `IndexError`.
 
 ## [0.3.0] - 2026-12-02
 

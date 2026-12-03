@@ -53,6 +53,21 @@ def test_banks() -> None:
                                     "cart": 4}  # fmt: skip
     assert vm.parse_banks(body[:12]) == {}  # cut short: no half names
     assert vm.parse_banks(body[:13]) == {"default": 0}
+    for short in (b"", b"\x06"):  # no count: VICE's error, not struct's
+        with pytest.raises(vm.MonitorError):
+            vm.parse_banks(short)
+
+
+def test_short_register_answers() -> None:
+    names = bytes.fromhex("0100") + bytes([5, 3, 16, 2]) + b"PC"
+    assert vm.parse_register_names(names) == {3: "PC"}
+    regs = bytes.fromhex("0100") + bytes([3, 3, 0x0D, 0x08])
+    assert vm.parse_registers(regs, {3: "PC"}) == {"PC": 0x080D}
+    for body in (b"", b"\x01", regs[:4], names[:5]):
+        with pytest.raises(vm.MonitorError):
+            vm.parse_registers(body, {})
+        with pytest.raises(vm.MonitorError):
+            vm.parse_register_names(body)
 
 
 @pytest.mark.parametrize(
@@ -258,6 +273,65 @@ def test_watchpoints_wait_for_the_program() -> None:
     # set at once from now on; ranges and operations clamped
     dbg.watchpoints({"items": [{"id": "w", "start": 0x400, "end": 0x10000, "ops": 99}]})
     assert client.calls[-1] == ("set", 0x400, 0xFFFF, 99 & 7)
+
+
+@pytest.mark.parametrize(("ignore", "stops"), [(0, True), (1, False)])
+def test_a_breakpoint_on_the_start_address_stops(ignore: int, stops: bool) -> None:
+    """A user breakpoint on the SYS target: the start checkpoint and it hit together; the
+    watchpoints are set and the stop is told (not resumed); its ignore count still holds."""
+    dbg, client, notes = backend()
+    dbg.start_at({"address": 0x080D})
+    dbg.breakpoints({"items": [{"id": "b", "address": 0x080D, "ignore": ignore}]})
+    dbg.watchpoints({"items": [{"id": "w", "start": 0xD020, "end": 0xD020, "ops": 2}]})
+    dbg.on_event(hit(1))  # the program's start
+    dbg.on_event(hit(2))  # the user's breakpoint
+    dbg.on_event(STOP)
+    assert wait_for(lambda: ("set", 0xD020, 0xD020, vm.STORE) in client.calls)
+    if stops:
+        assert wait_for(lambda: bool(notes.events))
+        assert notes.events == [{"kind": "stopped", "pc": 0x810, "hits": ["b"]}]
+        time.sleep(0.05)
+        assert ("resume",) not in client.calls and dbg.stops == 1
+    else:
+        assert wait_for(lambda: client.calls[-1] == ("resume",))
+        assert notes.events == []
+    assert dbg.hits == {"b": 1} and dbg.start_cp is None and ("delete", 1) in client.calls
+
+
+def test_a_breakpoint_stop_while_holding_is_told() -> None:
+    """A breakpoint the program reaches while breakpoints are re-sent to it: told, not
+    resumed; a C step's ``quiet`` is put back afterwards."""
+    dbg, client, notes = backend()
+    dbg.breakpoints({"items": [{"id": "b", "address": 0x810}]})
+    dbg.on_event(vm.Message(vm.RESUMED, 0, vm.EVENT_ID, b"\x10\x08"))
+    notes.events.clear()
+    client.calls.clear()
+    real = client.delete_checkpoint
+
+    def delete_after_a_hit(n: int) -> None:
+        dbg.on_event(hit(1))  # the program hit "b" just as the command came
+        dbg.on_event(STOP)
+        real(n)
+
+    client.delete_checkpoint = delete_after_a_hit  # type: ignore[method-assign]
+    dbg.breakpoints({"items": [{"id": "b", "address": 0x810}, {"id": "c", "address": 0x900}]})
+    assert notes.events == [{"kind": "stopped", "pc": 0x810, "hits": ["b"]}]
+    assert ("resume",) not in client.calls and not dbg.quiet and dbg.held is None
+    # an ignored hit while holding: resumed as before
+    client.delete_checkpoint = real  # type: ignore[method-assign]
+    dbg.breakpoints({"items": [{"id": "b", "address": 0x810, "ignore": 5}]})
+    dbg.on_event(vm.Message(vm.RESUMED, 0, vm.EVENT_ID, b"\x10\x08"))
+    notes.events.clear()
+    number = next(iter(dbg.points))
+    client.delete_checkpoint = lambda n: (dbg.on_event(hit(number)), dbg.on_event(STOP), real(n))  # type: ignore[method-assign]
+    dbg.breakpoints({"items": [{"id": "b", "address": 0x810, "ignore": 5}]})
+    assert notes.events == [] and client.calls[-1] == ("resume",)
+    # quiet as it was: a C step's stays on
+    client.delete_checkpoint = real  # type: ignore[method-assign]
+    dbg.on_event(vm.Message(vm.RESUMED, 0, vm.EVENT_ID, b"\x10\x08"))
+    dbg.quiet = True
+    dbg.breakpoints({"items": []})
+    assert dbg.quiet
 
 
 def test_changes_while_the_program_runs() -> None:
@@ -492,6 +566,24 @@ def test_labels() -> None:
     SYMS.sizes[".counter"] = 2
     assert SYMS.find("border") == (0xD020, 1) and SYMS.find("BORDER") == (0xD020, 1)
     assert SYMS.find(".start") == (0x080D, 1) and SYMS.find("nope") is None
+
+
+def test_loose_lookups_use_an_index() -> None:
+    """Case and ``.`` / ``_`` are folded through an index built once (not a scan of every
+    label per lookup); the first name in the file wins; names added later are found."""
+    syms = wt.Symbols({f".l{i}": i & 0xFFFF for i in range(100_000)})
+    syms.addresses["_Counter"] = 0x0900
+    syms.addresses[".counter"] = 0x0A00  # the same folded name: the first one wins
+    syms.sizes["_Counter"] = 2
+    assert syms.find("L99999") == (99999 & 0xFFFF, 1)
+    index = syms.folded()
+    started = time.perf_counter()
+    for _ in range(10_000):
+        assert syms.find("COUNTER") == (0x0900, 2)
+    assert time.perf_counter() - started < 1.0
+    assert syms.folded() is index  # not rebuilt
+    syms.addresses["late"] = 0x1234
+    assert syms.find("LATE") == (0x1234, 1) and syms.find("nope") is None
 
 
 @pytest.mark.parametrize(

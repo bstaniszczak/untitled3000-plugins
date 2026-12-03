@@ -156,9 +156,16 @@ def parse_checkpoint(body: bytes) -> Checkpoint:
                       hits, ignore, bool(cond))  # fmt: skip
 
 
+def _count(body: bytes, what: str) -> int:
+    """The item count a list answer starts with; MonitorError when the body is too short."""
+    if len(body) < 2:
+        raise MonitorError(f"short {what} answer")
+    return struct.unpack("<H", body[:2])[0]
+
+
 def parse_banks(body: bytes) -> dict[str, int]:
     """*banks available*: name → bank id (``cpu``, ``ram``, ``rom``, ``io``, ``cart`` …)."""
-    (count,) = struct.unpack("<H", body[:2])
+    count = _count(body, "banks")
     out: dict[str, int] = {}
     i = 2
     for _ in range(count):
@@ -176,10 +183,12 @@ def parse_banks(body: bytes) -> dict[str, int]:
 
 
 def parse_registers(body: bytes, names: dict[int, str]) -> dict[str, int]:
-    (count,) = struct.unpack("<H", body[:2])
+    count = _count(body, "registers")
     out: dict[str, int] = {}
     i = 2
     for _ in range(count):
+        if i + 4 > len(body):
+            raise MonitorError("short registers answer")
         size = body[i]
         reg = body[i + 1]
         (value,) = struct.unpack("<H", body[i + 2 : i + 4])
@@ -189,10 +198,12 @@ def parse_registers(body: bytes, names: dict[int, str]) -> dict[str, int]:
 
 
 def parse_register_names(body: bytes) -> dict[int, str]:
-    (count,) = struct.unpack("<H", body[:2])
+    count = _count(body, "register names")
     out: dict[int, str] = {}
     i = 2
     for _ in range(count):
+        if i + 4 > len(body):
+            raise MonitorError("short register names answer")
         size = body[i]
         reg, _bits, name_len = body[i + 1], body[i + 2], body[i + 3]
         out[reg] = body[i + 4 : i + 4 + name_len].decode("ascii", errors="replace")
@@ -294,7 +305,7 @@ class Client:
 
     def memory(self, start: int, end: int, bank: int = 0) -> bytes:
         body = self.call(MEMORY_GET, struct.pack("<BHHBH", 0, start, end, 0, bank)).body
-        (length,) = struct.unpack("<H", body[:2])
+        length = _count(body, "memory")
         return body[2 : 2 + length]
 
     def set_memory(self, start: int, data: bytes, bank: int = 0) -> None:

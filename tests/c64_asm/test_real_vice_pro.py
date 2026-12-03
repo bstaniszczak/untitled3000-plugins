@@ -127,6 +127,24 @@ def test_a_write_watchpoint_on_the_border(tmp_path: Path, vice: Any) -> None:
     assert acc is not None and acc.kind == "read" and acc.text == "LDA $d020"
 
 
+def test_a_breakpoint_on_the_programs_start(tmp_path: Path, vice: Any) -> None:
+    """A breakpoint on the SYS address stops there although the watchpoints wait for it."""
+    s, _ = vice
+    b, _, _ = build(tmp_path, "flash", FLASH)
+    sys_address = wt.read_sys_address(b.prg)
+    assert sys_address == 0x080D
+    s.methods["start_at"]({"address": sys_address})
+    s.methods["breakpoints"]({"items": [{"id": "b", "address": sys_address}]})
+    s.methods["watchpoints"](
+        {"items": [{"id": "w", "start": 0xD020, "end": 0xD020, "ops": wt.WRITE}]}
+    )
+    start(s, b.prg)
+    assert stopped(s) == {"kind": "stopped", "pc": sys_address, "hits": ["b"]}
+    s.methods["resume"](None)  # the watchpoint is set: the STX stops next
+    event = stopped(s)
+    assert event["hits"] == ["w"] and event["pc"] == 0x0813
+
+
 def test_a_conditional_breakpoint_and_ignored_hits(tmp_path: Path, vice: Any) -> None:
     s, _ = vice
     b, smap, src = build(tmp_path, "flash", FLASH)

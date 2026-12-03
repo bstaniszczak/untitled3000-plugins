@@ -97,6 +97,7 @@ class Debugger:
         self.lines = cstep.Lines({})
         self.quiet = False  # a C step runs: its stops are not the editor's business
         self.running = False  # VICE runs the program (any command stops it: see holding)
+        self.held: list[dict[str, Any]] | None = None  # holding: stops at user points
         self.stops = 0
         self.cond = threading.Condition()
 
@@ -120,13 +121,22 @@ class Debugger:
                 self.pending.append(info["number"])
             return
         if info["kind"] == "stopped" and self.starting:
-            number = self.start_cp
+            number, hit = self.start_cp, self.pending
             self.starting, self.start_cp, self.pending = False, None, []
-            threading.Thread(target=self.arm_watchpoints, args=(number,), daemon=True).start()
+            # a user breakpoint on the start address (the SYS target) stops there too
+            ids, skip = self.count_hits(hit)
+            stop = None
+            if ids and not skip:
+                info["hits"] = ids
+                stop = info
+            threading.Thread(target=self.arm_watchpoints, args=(number, stop),
+                             daemon=True).start()  # fmt: skip
             return
         if info["kind"] in ("stopped", "jam"):
             hit, self.pending = self.pending, []
             ids, skip = self.count_hits(hit)
+            if self.held is not None and ids and not skip:
+                self.held.append(info)  # a real stop while holding: told after it
             if skip and not self.quiet:
                 # an ignored hit: on at once (from another thread: this one reads answers)
                 threading.Thread(target=self.resume_quietly, daemon=True).start()
@@ -156,8 +166,11 @@ class Debugger:
                 skip = False
         return ids, skip
 
-    def arm_watchpoints(self, start_cp: int | None = None) -> None:
-        """The program reached its start: set the watchpoints, go on."""
+    def arm_watchpoints(
+        self, start_cp: int | None = None, stop: dict[str, Any] | None = None
+    ) -> None:
+        """The program reached its start: set the watchpoints, go on — or, when it stopped
+        at a user's breakpoint there too (``stop``, with its hits), tell that stop."""
         try:
             if start_cp is not None and self.client is not None:
                 with contextlib.suppress(vm.MonitorError):
@@ -168,7 +181,17 @@ class Debugger:
         except Exception as e:  # the program must go on in any case
             self.server.notify("event", {"kind": "errors", "errors": {"w": str(e)}})
         finally:
-            self.resume_quietly()
+            if stop is None:
+                self.resume_quietly()
+            else:
+                self.tell_stop(stop)
+
+    def tell_stop(self, info: dict[str, Any]) -> None:
+        with self.cond:
+            self.stops += 1
+            self.cond.notify_all()
+        if not self.quiet:
+            self.server.notify("event", info)
 
     def resume_quietly(self) -> None:
         client = self.client
@@ -255,17 +278,23 @@ class Debugger:
 
     def holding(self, fn: Any) -> Any:
         """``fn()`` (monitor commands) while the program runs: VICE stops it for the first
-        command; that stop is nobody's business, the program goes on after."""
+        command; that stop is nobody's business, the program goes on after — unless a stop
+        that arrived meanwhile was at a user's breakpoint or watchpoint: that one is told and
+        the program stays stopped. ``quiet`` is put back as it was (a C step's)."""
         if not self.running or self.client is None:
             return fn()
-        self.quiet = True
+        was_quiet, self.quiet, self.held = self.quiet, True, []
         try:
             return fn()
         finally:
             with contextlib.suppress(vm.MonitorError, OSError):
                 self.client.call(vm.PING)  # its answer comes after the stop event
-            self.quiet = False
-            self.resume_quietly()
+            held, self.held = self.held, None
+            self.quiet = was_quiet
+            if held and not was_quiet:
+                self.server.notify("event", held[-1])
+            else:
+                self.resume_quietly()
 
     def replace(
         self, old: list[int], points: list[tuple[dict[str, Any], int, int, int]]
@@ -275,9 +304,10 @@ class Debugger:
         c = self.need()
         self.clear_temporary()
         for n in old:
-            self.points.pop(n, None)
             with contextlib.suppress(vm.MonitorError):
                 c.delete_checkpoint(n)
+            # forgotten after VICE's answer: a hit it told before that still counts
+            self.points.pop(n, None)
         numbers: list[int] = []
         errors: dict[str, str] = {}
         for item, start, end, ops in points:

@@ -87,6 +87,10 @@ class Symbols:
     addresses: dict[str, int] = field(default_factory=dict)
     sizes: dict[str, int] = field(default_factory=dict)
     start: int | None = None  # the program's SYS address (:func:`sys_address`)
+    # the folded names (lower case, no leading ``.`` / ``_``) → the first such key; built at
+    # the first loose lookup, again only when names were added since
+    _folded: dict[str, str] = field(default_factory=dict, init=False, repr=False, compare=False)
+    _folded_count: int = field(default=-1, init=False, repr=False, compare=False)
 
     def find(self, name: str) -> tuple[int, int] | None:
         """``name``'s address and size: exact, then without a leading ``.`` / ``_`` and
@@ -94,11 +98,18 @@ class Symbols:
         for key in (name, "." + name, "_" + name):
             if key in self.addresses:
                 return self.addresses[key], self.sizes.get(key, 1)
-        low = name.lower().lstrip("._")
-        for key, value in self.addresses.items():
-            if key.lower().lstrip("._") == low:
-                return value, self.sizes.get(key, 1)
-        return None
+        key = self.folded().get(name.lower().lstrip("._"))
+        if key is None or key not in self.addresses:
+            return None
+        return self.addresses[key], self.sizes.get(key, 1)
+
+    def folded(self) -> dict[str, str]:
+        if self._folded_count != len(self.addresses):
+            index: dict[str, str] = {}
+            for key in self.addresses:
+                index.setdefault(key.lower().lstrip("._"), key)
+            self._folded, self._folded_count = index, len(self.addresses)
+        return self._folded
 
 
 def parse_labels(text: str, symbols: Symbols | None = None) -> Symbols:
