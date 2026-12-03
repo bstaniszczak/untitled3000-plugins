@@ -19,7 +19,7 @@ from collections.abc import (
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from untitled3000 import api
 
@@ -396,12 +396,111 @@ class FakeEvents(api.Events):
                 handler(event)
 
 
+@dataclass(frozen=True)
+class FakeSettingInfo:
+    """A stand-in for plugin API 1.6's ``SettingInfo`` (the settings schema of the editor);
+    ``docs`` is the optional field for nested paths."""
+
+    key: str
+    default: Any = None
+    type: str = "string"
+    description: str = ""
+    section: str = ""
+    scope: str = "any"
+    source: str = "core"
+    docs: Mapping[str, str] = field(default_factory=dict)
+
+
+class FakePending[T](api.Pending[T]):
+    """A write's ``Pending``: done at once, or when ``resolve`` / ``fail`` is called."""
+
+    def __init__(self) -> None:
+        self._done = False
+        self._value: Any = None
+        self._error: BaseException | None = None
+        self._callbacks: list[
+            tuple[Callable[[Any], None], Callable[[BaseException], None] | None]
+        ] = []
+
+    @property
+    def done(self) -> bool:
+        return self._done
+
+    def result(self) -> T:
+        if not self._done:
+            raise RuntimeError("not done")
+        if self._error is not None:
+            raise self._error
+        return self._value
+
+    def resolve(self, value: Any = None) -> None:
+        self._done, self._value = True, value
+        self._flush()
+
+    def fail(self, error: BaseException) -> None:
+        self._done, self._error = True, error
+        self._flush()
+
+    def _flush(self) -> None:
+        callbacks, self._callbacks = self._callbacks, []
+        for fn, on_error in callbacks:
+            self._call(fn, on_error)
+
+    def _call(
+        self, fn: Callable[[Any], None], on_error: Callable[[BaseException], None] | None
+    ) -> None:
+        if self._error is None:
+            fn(self._value)
+        elif on_error is not None:
+            on_error(self._error)
+
+    def then(
+        self, fn: Callable[[T], None], on_error: Callable[[BaseException], None] | None = None
+    ) -> None:
+        if self._done:
+            self._call(fn, on_error)
+        else:
+            self._callbacks.append((fn, on_error))
+
+    def future(self) -> Any:
+        raise NotImplementedError
+
+
 class FakeSettings(api.Settings):
+    """``schema`` (plugin API 1.6) and the writes of ``settings.write_any`` are on only when
+    the test passes ``schema`` / ``permissions``; without ``permissions`` ``set`` / ``unset``
+    stay stubs (API 1.3: not used by the other plugins' tests)."""
+
+    SCHEMA_TYPES: ClassVar[dict[str, Any]] = {
+        "boolean": bool,
+        "integer": int,
+        "number": (int, float),
+        "string": str,
+        "array": list,
+        "object": dict,
+    }
+
     def __init__(
-        self, own: dict[str, Any] | None = None, project: dict[str, Any] | None = None
+        self,
+        own: dict[str, Any] | None = None,
+        project: dict[str, Any] | None = None,
+        *,
+        schema: Sequence[FakeSettingInfo] | None = None,
+        permissions: Iterable[str] | None = None,
     ) -> None:
         self.own: dict[str, Any] = dict(own or {})  # the user layer
         self.project: dict[str, Any] = dict(project or {})  # the project.json layer
+        self._schema = list(schema or [])
+        self.permissions = None if permissions is None else set(permissions)
+        self.project_open = True
+        self.trusted = True
+        self.manual = False  # hold writes until the test resolves them
+        self.pending_writes: list[tuple[FakePending[None], Callable[[], None]]] = []
+        self.write_log: list[tuple[str, str, Any, str]] = []  # (op, key, value, scope)
+        self.inspected: list[str] = []
+
+    def schema(self) -> list[FakeSettingInfo]:
+        return list(self._schema)
 
     def get(self, key: str, default: Any = None, *, syntax: str | None = None) -> Any:
         return default
@@ -409,20 +508,70 @@ class FakeSettings(api.Settings):
     def get_own(self, key: str, default: Any = None) -> Any:
         return {**self.own, **self.project}.get(key, default)
 
-    # -- API 1.3 (stubs)
+    def _info(self, key: str) -> FakeSettingInfo | None:
+        return next((i for i in self._schema if i.key == key), None)
+
+    # -- API 1.3 / 1.6 writes
+    def _write(
+        self, op: str, key: str, value: Any, scope: str, apply: Callable[[dict[str, Any]], None]
+    ) -> api.Pending[None]:
+        if self.permissions is None:
+            raise NotImplementedError
+        if "settings.write_any" not in self.permissions:
+            raise PermissionError("the plugin lacks the permission settings.write_any")
+        info = self._info(key)
+        if info is None:
+            raise ValueError(f"unknown setting {key}")
+        if scope not in ("user", "project"):
+            raise ValueError(f"bad scope {scope}")
+        if scope == "project" and not self.project_open:
+            raise ValueError("no project is open")
+        if scope == "project" and info.scope == "machine" and not self.trusted:
+            raise ValueError(f"{key} cannot be set by an untrusted project")
+        if op == "set":
+            want = self.SCHEMA_TYPES.get(info.type)
+            if (
+                want is not None
+                and info.default is not None
+                and (not isinstance(value, want) or (isinstance(value, bool) and want is not bool))
+            ):
+                raise TypeError(f"{key} needs a JSON {info.type}")
+        layer = self.project if scope == "project" else self.own
+        pending: FakePending[None] = FakePending()
+        self.write_log.append((op, key, value, scope))
+        if self.manual:
+            self.pending_writes.append((pending, lambda: apply(layer)))
+        else:
+            apply(layer)
+            pending.resolve(None)
+        return pending
+
+    def release(self, error: BaseException | None = None) -> None:
+        """Finish the oldest held write (``manual``): applied, or failed with ``error``."""
+        pending, apply = self.pending_writes.pop(0)
+        if error is not None:
+            pending.fail(error)
+        else:
+            apply()
+            pending.resolve(None)
+
     def set(self, key: str, value: Any, *, scope: api.SettingScope = "user") -> api.Pending[None]:
-        raise NotImplementedError
+        return self._write("set", key, value, scope, lambda layer: layer.__setitem__(key, value))
 
     def unset(self, key: str, *, scope: api.SettingScope = "user") -> api.Pending[None]:
-        raise NotImplementedError
+        return self._write("unset", key, None, scope, lambda layer: layer.pop(key, None))
 
     def inspect(self, key: str) -> api.SettingLayers:
+        self.inspected.append(key)
         merged = {**self.own, **self.project}
+        info = self._info(key)
         return api.SettingLayers(
             key=key,
-            value=merged.get(key),
+            value=merged.get(key, info.default if info else None),
+            default=info.default if info else None,
             user=self.own.get(key),
             project=self.project.get(key),
+            has_default=info is not None,
             has_user=key in self.own,
             has_project=key in self.project,
         )
@@ -464,6 +613,8 @@ class FakeContext(api.PluginContext):
         chain: SaveChain | None = None,
         project_settings: dict[str, Any] | None = None,
         trusted: bool = True,
+        schema: Sequence[FakeSettingInfo] | None = None,
+        permissions: Iterable[str] | None = None,
     ) -> None:
         self.trusted = trusted  # what ctx.is_trusted answers (plugin API 1.4)
         self.trust_asked: list[Path | str | None] = []
@@ -472,7 +623,9 @@ class FakeContext(api.PluginContext):
         self._window = window
         self._commands = FakeCommands(self.subscriptions)
         self._events = FakeEvents(self.subscriptions)
-        self._settings = FakeSettings(settings, project_settings)
+        self._settings = FakeSettings(
+            settings, project_settings, schema=schema, permissions=permissions
+        )
         self._log = FakeLogger()
         self.chain = chain if chain is not None else SaveChain()
         self.chain.contexts.append(self)
