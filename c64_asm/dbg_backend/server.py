@@ -4,11 +4,27 @@ Methods (params → result):
 
 * ``connect`` ``{host, port, timeout}`` → ``{registers: [names]}`` — retries until VICE
   listens (it starts a moment after its window).
-* ``autostart`` ``{path}``; ``breakpoints`` ``{addresses}`` → ``{numbers}`` (replaces the
-  earlier ones); ``resume``; ``pause``; ``step`` ``{over}``; ``step_out``.
-* ``state`` ``{memory_start, memory_length, disasm_length, variables?}`` → ``{registers,
-  memory, code, variables}`` — the registers, a memory window, the bytes from PC (for the
-  disassembly) and the bytes of each ``[address, size]`` of ``variables`` (hex).
+* ``autostart`` ``{path}``; ``resume``; ``pause``; ``step`` ``{over}``; ``step_out``.
+* ``breakpoints`` ``{items: [{id, address, condition?, ignore?}]}`` (or ``{addresses}``) and
+  ``watchpoints`` ``{items: [{id, start, end, ops, condition?, ignore?}]}`` (``ops``: the
+  mask of load 1 / store 2 / exec 4) → ``{numbers, errors: {id: message}}`` — each replaces
+  its earlier set. A condition goes to VICE (checked there at each hit); ``ignore`` hits
+  are counted here, the program resumed at once after each (VICE's binary monitor has no
+  ignore count).
+* ``state`` ``{memory_start, memory_length, disasm_length, variables?, zero_page?}`` →
+  ``{registers, memory, code, before, variables, hits, clock?, zero_page?}`` — the
+  registers, a memory window, the bytes from PC (for the disassembly) and the 3 before it
+  (the instruction a watchpoint stopped after), the bytes of each ``[address, size]`` of
+  ``variables`` (hex), the hits of each checkpoint id, VICE's cycle counter (with a text
+  monitor port given to ``connect``).
+* ``start_at`` ``{address}`` — the program's start (its BASIC line's SYS): the watchpoints
+  wait until it runs there (the KERNAL's reset, before the program, writes $D020 and reads
+  the VIC's registers: a watchpoint would stop it there). Then they are set and the program
+  goes on; VICE refusing a condition then: an ``event`` ``{kind: errors, errors}``.
+* ``poke`` ``{address, bytes}`` — memory set (at most 256 bytes, as the CPU sees memory);
+  ``run_to`` ``{address}`` — a temporary checkpoint there and resume; ``screen`` → the VIC's
+  picture (``vic``): ``{width, height, pixels (base64 palette indices), palette, info,
+  sprites}``.
 * ``lines`` ``{ranges, starts, functions}`` — a C program's line table (``cstep``);
   ``c_step`` ``{mode: over|into|out}`` → ``{kind: stopped|running, pc}`` — a step by C
   lines: no events while it runs, then one ``stopped`` (or ``resumed`` when it had to let
@@ -23,16 +39,20 @@ Methods (params → result):
   $2B-$3A and the memory from TXTTAB to MEMSIZ (the program, its variables and strings).
 * ``quit`` — closes VICE.
 
-Notifications to the editor: ``event`` ``{kind: stopped|resumed|jam|closed, pc?}``.
+Notifications to the editor: ``event`` ``{kind: stopped|resumed|jam|closed, pc?, hits?}``
+(``hits``: the ids of the checkpoints that stopped it).
 """
 
 from __future__ import annotations
 
+import base64
+import contextlib
 import threading
 import time
+from dataclasses import dataclass
 from typing import Any
 
-from . import cstep
+from . import cstep, textmon, vic
 from . import vicemon as vm
 
 # how long a single step may take before the CPU counts as running (a JSR stepped over that
@@ -46,8 +66,26 @@ BASIC_ERROR = 0xA437
 MAX_BASIC_BREAKPOINTS = 256
 BASIC_END = 0xA000  # BASIC's RAM ends below the ROM
 
+MAX_POINTS = 256
+MAX_ID = 200
+
 NOT_CONNECTED = 1001
 FAILED = 1002
+
+
+@dataclass(frozen=True)
+class Point:
+    """A breakpoint or watchpoint of the editor's (``id``) set in VICE."""
+
+    id: str
+    ignore: int
+
+
+def _ignore(value: Any) -> int:
+    try:
+        return max(0, min(int(value or 0), 0xFFFF))
+    except (TypeError, ValueError):
+        return 0
 
 
 class Debugger:
@@ -55,12 +93,24 @@ class Debugger:
         self.server = server
         self.client: vm.Client | None = None
         self.names: dict[int, str] = {}
-        self.checkpoints: list[int] = []
-        self.addresses: set[int] = set()  # the user's breakpoints
+        self.checkpoints: list[int] = []  # the breakpoints'
+        self.watch_numbers: list[int] = []  # the watchpoints'
+        self.points: dict[int, Point] = {}  # VICE's checkpoint number → the editor's point
+        self.hits: dict[str, int] = {}  # point id → hits this session
+        self.pending: list[int] = []  # checkpoints hit since the last stop
+        self.watch_items: list[dict[str, Any]] = []
+        self.start_cp: int | None = None  # the program's start: the watchpoints wait for it
+        self.starting = False  # … it was hit
+        self.banks: dict[str, int] = {}
+        self.text: textmon.TextMonitor | None = None
+        self.text_port = 0  # VICE's text monitor (the cycle counter); 0: none
+        self.addresses: set[int] = set()  # the user's plain breakpoints (C stepping stops)
         self.temporary: list[int] = []  # a C step's checkpoints on the line starts
         self.basic: list[int] = []  # the BASIC line checkpoints
         self.lines = cstep.Lines({})
         self.quiet = False  # a C step runs: its stops are not the editor's business
+        self.running = False  # VICE runs the program (any command stops it: see holding)
+        self.held: list[dict[str, Any]] | None = None  # holding: stops at user points
         self.stops = 0
         self.cond = threading.Condition()
 
@@ -73,6 +123,39 @@ class Debugger:
         info = vm.describe_event(msg, self.names)
         if info is None:
             return
+        if info["kind"] in ("stopped", "jam"):
+            self.running = False
+        elif info["kind"] == "resumed":
+            self.running = True
+        if info["kind"] == "checkpoint":
+            if info["hit"] and info["number"] == self.start_cp:
+                self.starting = True
+            elif info["hit"]:
+                self.pending.append(info["number"])
+            return
+        if info["kind"] == "stopped" and self.starting:
+            number, hit = self.start_cp, self.pending
+            self.starting, self.start_cp, self.pending = False, None, []
+            # a user breakpoint on the start address (the SYS target) stops there too
+            ids, skip = self.count_hits(hit)
+            stop = None
+            if ids and not skip:
+                info["hits"] = ids
+                stop = info
+            threading.Thread(target=self.arm_watchpoints, args=(number, stop),
+                             daemon=True).start()  # fmt: skip
+            return
+        if info["kind"] in ("stopped", "jam"):
+            hit, self.pending = self.pending, []
+            ids, skip = self.count_hits(hit)
+            if self.held is not None and ids and not skip:
+                self.held.append(info)  # a real stop while holding: told after it
+            if skip and not self.quiet:
+                # an ignored hit: on at once (from another thread: this one reads answers)
+                threading.Thread(target=self.resume_quietly, daemon=True).start()
+                return
+            if ids:
+                info["hits"] = ids
         if info["kind"] in ("stopped", "jam", "closed"):
             with self.cond:
                 self.stops += 1
@@ -80,6 +163,54 @@ class Debugger:
         if info["kind"] == "registers" or (self.quiet and info["kind"] != "closed"):
             return
         self.server.notify("event", info)
+
+    def count_hits(self, numbers: list[int]) -> tuple[list[str], bool]:
+        """The ids of the points hit, and whether every one of them is still ignoring."""
+        ids: list[str] = []
+        skip = bool(numbers)
+        for n in numbers:
+            point = self.points.get(n)
+            if point is None:  # a temporary checkpoint (a C step, run to)
+                skip = False
+                continue
+            self.hits[point.id] = self.hits.get(point.id, 0) + 1
+            ids.append(point.id)
+            if self.hits[point.id] > point.ignore:
+                skip = False
+        return ids, skip
+
+    def arm_watchpoints(
+        self, start_cp: int | None = None, stop: dict[str, Any] | None = None
+    ) -> None:
+        """The program reached its start: set the watchpoints, go on — or, when it stopped
+        at a user's breakpoint there too (``stop``, with its hits), tell that stop."""
+        try:
+            if start_cp is not None and self.client is not None:
+                with contextlib.suppress(vm.MonitorError):
+                    self.client.delete_checkpoint(start_cp)
+            errors = self.apply_watchpoints()["errors"]
+            if errors:
+                self.server.notify("event", {"kind": "errors", "errors": errors})
+        except Exception as e:  # the program must go on in any case
+            self.server.notify("event", {"kind": "errors", "errors": {"w": str(e)}})
+        finally:
+            if stop is None:
+                self.resume_quietly()
+            else:
+                self.tell_stop(stop)
+
+    def tell_stop(self, info: dict[str, Any]) -> None:
+        with self.cond:
+            self.stops += 1
+            self.cond.notify_all()
+        if not self.quiet:
+            self.server.notify("event", info)
+
+    def resume_quietly(self) -> None:
+        client = self.client
+        if client is not None and not client.closed:
+            with contextlib.suppress(vm.MonitorError, OSError):
+                client.resume()
 
     def connect(self, params: dict[str, Any]) -> dict[str, Any]:
         host = str(params.get("host") or "127.0.0.1")
@@ -100,7 +231,11 @@ class Debugger:
                 FAILED, f"VICE's monitor did not answer on {host}:{port}: {last}"
             )
         self.names = self.client.register_names()
-        self.checkpoints = []
+        self.banks = self.run(self.client.banks)
+        self.checkpoints, self.watch_numbers, self.points, self.hits = [], [], {}, {}
+        self.watch_items, self.start_cp, self.starting = [], None, False
+        self.running = False
+        self.text_port = int(params.get("text_port") or 0)
         return {"registers": sorted(self.names.values())}
 
     def run(self, fn: Any, *args: Any) -> Any:
@@ -110,19 +245,109 @@ class Debugger:
             raise self.server.Error(FAILED, str(e)) from None
 
     def breakpoints(self, params: dict[str, Any]) -> dict[str, Any]:
+        items = params.get("items")
+        if items is None:
+            items = [{"id": f"${int(a) & 0xFFFF:04x}", "address": a}
+                     for a in params.get("addresses", [])]  # fmt: skip
+        plain: set[int] = set()
+        points = []
+        for item in list(items)[:MAX_POINTS]:
+            address = int(item.get("address", 0)) & 0xFFFF
+            points.append((item, address, address, vm.EXEC))
+            if not item.get("condition") and not _ignore(item.get("ignore")):
+                plain.add(address)
+        self.checkpoints, errors = self.holding(lambda: self.replace(self.checkpoints, points))
+        self.addresses = plain
+        return {"numbers": self.checkpoints, "errors": errors}
+
+    def watchpoints(self, params: dict[str, Any]) -> dict[str, Any]:
+        self.watch_items = [i for i in list(params.get("items") or [])[:MAX_POINTS]
+                            if isinstance(i, dict)]  # fmt: skip
+        if self.start_cp is not None:  # set when the program starts
+            errors = {}
+            for item in self.watch_items:
+                try:
+                    vm.check_condition(str(item.get("condition") or ""))
+                except ValueError as e:
+                    errors[str(item.get("id", ""))[:MAX_ID]] = str(e)
+            return {"numbers": [], "errors": errors}
+        return self.apply_watchpoints()
+
+    def start_at(self, params: dict[str, Any]) -> dict[str, Any]:
+        c = self.need()
+        address = int(params.get("address", 0)) & 0xFFFF
+        self.start_cp = self.run(c.set_checkpoint, address)
+        return {}
+
+    def apply_watchpoints(self) -> dict[str, Any]:
+        points = []
+        for item in self.watch_items:
+            start = int(item.get("start", 0)) & 0xFFFF
+            end = max(start, min(int(item.get("end", start)), 0xFFFF))
+            ops = int(item.get("ops", vm.STORE)) & 7 or vm.STORE
+            points.append((item, start, end, ops))
+        self.watch_numbers, errors = self.holding(lambda: self.replace(self.watch_numbers, points))
+        return {"numbers": self.watch_numbers, "errors": errors}
+
+    def holding(self, fn: Any) -> Any:
+        """``fn()`` (monitor commands) while the program runs: VICE stops it for the first
+        command; that stop is nobody's business, the program goes on after — unless a stop
+        that arrived meanwhile was at a user's breakpoint or watchpoint: that one is told and
+        the program stays stopped. ``quiet`` is put back as it was (a C step's)."""
+        if not self.running or self.client is None:
+            return fn()
+        was_quiet, self.quiet, self.held = self.quiet, True, []
+        try:
+            return fn()
+        finally:
+            with contextlib.suppress(vm.MonitorError, OSError):
+                self.client.call(vm.PING)  # its answer comes after the stop event
+            held, self.held = self.held, None
+            self.quiet = was_quiet
+            if held and not was_quiet:
+                self.server.notify("event", held[-1])
+            else:
+                self.resume_quietly()
+
+    def replace(
+        self, old: list[int], points: list[tuple[dict[str, Any], int, int, int]]
+    ) -> tuple[list[int], dict[str, str]]:
+        """Delete the checkpoints ``old``, set ``points`` (item, start, end, ops): their
+        numbers and the errors by id (a condition VICE refused: that point is left out)."""
         c = self.need()
         self.clear_temporary()
-        for n in self.checkpoints:
-            self.run(c.delete_checkpoint, n)
-        addresses = [int(a) & 0xFFFF for a in params.get("addresses", [])]
-        self.checkpoints = [self.run(c.set_checkpoint, a) for a in addresses]
-        self.addresses = set(addresses)
-        return {"numbers": self.checkpoints}
+        for n in old:
+            with contextlib.suppress(vm.MonitorError):
+                c.delete_checkpoint(n)
+            # forgotten after VICE's answer: a hit it told before that still counts
+            self.points.pop(n, None)
+        numbers: list[int] = []
+        errors: dict[str, str] = {}
+        for item, start, end, ops in points:
+            pid = str(item.get("id", ""))[:MAX_ID]
+            try:
+                condition = vm.check_condition(str(item.get("condition") or ""))
+            except ValueError as e:
+                errors[pid] = str(e)
+                continue
+            n = self.run(c.set_checkpoint, start, end, ops)
+            if condition:
+                try:
+                    c.set_condition(n, condition)
+                except vm.MonitorError:
+                    with contextlib.suppress(vm.MonitorError):
+                        c.delete_checkpoint(n)
+                    errors[pid] = f"VICE did not accept the condition: {condition}"
+                    continue
+            numbers.append(n)
+            self.points[n] = Point(pid, _ignore(item.get("ignore")))
+        return numbers, errors
 
     def clear_temporary(self) -> None:
         if self.temporary and self.client is not None and not self.client.closed:
             for n in self.temporary:
-                self.run(self.client.delete_checkpoint, n)
+                with contextlib.suppress(vm.MonitorError):  # a temporary one VICE removed
+                    self.client.delete_checkpoint(n)
         self.temporary = []
 
     def resume(self) -> dict[str, Any]:
@@ -140,14 +365,75 @@ class Debugger:
         end = min(start + length - 1, 0xFFFF)
         mem = self.run(c.memory, start, end)
         pc = regs.get("PC", 0)
-        code = self.run(c.memory, pc, min(pc + int(params.get("disasm_length", 48)), 0xFFFF))
+        length = max(1, min(int(params.get("disasm_length", 48)), 256))
+        code = self.run(c.memory, pc, min(pc + length, 0xFFFF))
+        before = self.run(c.memory, pc - 3, pc - 1) if pc >= 3 else b""
         variables = []
         for item in list(params.get("variables") or [])[:MAX_VARIABLES]:
             addr = int(item[0]) & 0xFFFF
             size = max(1, min(int(item[1]), MAX_VARIABLE_BYTES))
             variables.append(self.run(c.memory, addr, min(addr + size - 1, 0xFFFF)).hex())
-        return {"registers": regs, "memory": {"start": start, "bytes": mem.hex()},
-                "code": {"start": pc, "bytes": code.hex()}, "variables": variables}  # fmt: skip
+        out = {"registers": regs, "memory": {"start": start, "bytes": mem.hex()},
+               "code": {"start": pc, "bytes": code.hex()}, "before": before.hex(),
+               "variables": variables, "hits": dict(self.hits)}  # fmt: skip
+        if params.get("zero_page"):
+            out["zero_page"] = self.run(c.memory, 0, 0xFF).hex()
+        clock = self.clock()
+        if clock is not None:
+            out["clock"] = clock
+        return out
+
+    def clock(self) -> int | None:
+        """VICE's cycle counter through its text monitor (connected at the first stop)."""
+        if not self.text_port:
+            return None
+        if self.text is None:
+            try:
+                self.text = textmon.TextMonitor.connect("127.0.0.1", self.text_port)
+            except OSError:
+                self.text_port = 0  # not there: no cycle counts this session
+                return None
+        value = self.text.stopwatch()
+        if value is None:
+            self.text.close()
+            self.text, self.text_port = None, 0
+        return value
+
+    def poke(self, params: dict[str, Any]) -> dict[str, Any]:
+        c = self.need()
+        address = int(params.get("address", -1))
+        raw = params.get("bytes")
+        if not isinstance(raw, list) or not 0 < len(raw) <= vm.MAX_POKE:
+            raise self.server.Error(FAILED, "poke: 1 to 256 bytes")
+        if not all(isinstance(b, int) and 0 <= b <= 255 for b in raw):
+            raise self.server.Error(FAILED, "poke: bytes are 0-255")
+        if not 0 <= address <= 0x10000 - len(raw):
+            raise self.server.Error(FAILED, "poke: address out of range")
+        self.run(c.set_memory, address, bytes(raw), self.banks.get("cpu", 0))
+        return {}
+
+    def run_to(self, params: dict[str, Any]) -> dict[str, Any]:
+        c = self.need()
+        self.clear_temporary()
+        address = int(params.get("address", 0)) & 0xFFFF
+        self.temporary = [self.run(c.set_checkpoint, address)]
+        self.run(c.resume)
+        return {}
+
+    def screen(self, params: dict[str, Any]) -> dict[str, Any]:
+        c = self.need()
+
+        def read(bank: str, address: int, length: int) -> bytes:
+            end = min(address + length - 1, 0xFFFF)
+            return self.run(c.memory, address, end, self.banks.get(bank, 0))
+
+        snap = vic.snapshot(read)
+        pic, _ = vic.render(snap)
+        regs = self.run(c.registers, self.names)
+        return {"width": vic.WIDTH, "height": vic.HEIGHT,
+                "pixels": base64.b64encode(bytes(pic)).decode("ascii"),
+                "palette": list(vic.PALETTE), "info": vic.describe(snap, regs),
+                "sprites": vic.sprite_info(snap)}  # fmt: skip
 
     def set_lines(self, params: dict[str, Any]) -> dict[str, Any]:
         self.lines = cstep.Lines(params)
@@ -214,6 +500,9 @@ class Debugger:
         return {"zp": zp.hex(), "start": start, "bytes": data.hex()}
 
     def close(self) -> None:
+        if self.text is not None:
+            self.text.close()
+            self.text = None
         if self.client is not None:
             self.client.close()
             self.client = None
@@ -253,6 +542,11 @@ def setup(server: Any) -> Debugger:
     method("connect", lambda p: dbg.connect(p or {}))
     method("autostart", lambda p: dbg.run(dbg.need().autostart, str((p or {}).get("path"))) or {})
     method("breakpoints", lambda p: dbg.breakpoints(p or {}))
+    method("watchpoints", lambda p: dbg.watchpoints(p or {}))
+    method("start_at", lambda p: dbg.start_at(p or {}))
+    method("poke", lambda p: dbg.poke(p or {}))
+    method("run_to", lambda p: dbg.run_to(p or {}))
+    method("screen", lambda p: dbg.screen(p or {}))
     method("resume", lambda p: dbg.resume())
     method("pause", lambda p: dbg.run(dbg.need().pause) or {})
     method("step", lambda p: dbg.run(dbg.need().step, bool((p or {}).get("over"))) or {})

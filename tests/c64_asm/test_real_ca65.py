@@ -15,7 +15,7 @@ from c64_asm import cc65, cgen, csupport, dbgfile
 from c64_asm.dbg_backend import server
 
 from .test_real_cc65 import project
-from .test_real_vice import FakeServer, free_port, wait
+from .test_real_vice import FakeServer, free_port, stopped_at, wait
 
 pytestmark = pytest.mark.skipif(shutil.which("cl65") is None, reason="cc65 is not installed")
 VICE = shutil.which("x64sc")
@@ -132,7 +132,7 @@ def debug(build: csupport.asm.Build, src: Path, path: str, line: int) -> None:
         s.methods["breakpoints"]({"addresses": [bp]})
         s.methods["autostart"]({"path": str(build.prg)})
         s.methods["resume"](None)
-        assert wait(lambda: any(e == {"kind": "stopped", "pc": bp} for e in s.events), 30)
+        assert wait(lambda: any(stopped_at(e, bp) for e in s.events), 30)
         where = smap.nearest_line(bp)
         assert where == (dbgfile.norm(src, path), line)
         s.events.clear()

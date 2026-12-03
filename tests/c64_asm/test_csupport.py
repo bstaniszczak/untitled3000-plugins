@@ -500,13 +500,13 @@ def test_a_c_debug_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     c64.debugger.toggle_breakpoint(view)
     c64.debugger.launch(c_build(tmp_path))
     ctx.drain()  # the debug file, read in a worker
-    ctx.drain()  # connect, breakpoints, lines, autostart, pause, resume
+    ctx.drain()  # connect, breakpoints, watchpoints, lines, autostart, pause, resume
     backend = ctx.dbg
     assert [m for m, _ in backend.calls] == [
-        "connect", "breakpoints", "lines", "autostart", "pause", "resume",
+        "connect", "breakpoints", "watchpoints", "lines", "autostart", "pause", "resume",
     ]  # fmt: skip
-    assert backend.calls[1][1] == {"addresses": [0x81F]}
-    assert [0x829, 0x82C, 4] in backend.calls[2][1]["ranges"]
+    assert [i["address"] for i in backend.calls[1][1]["items"]] == [0x81F]
+    assert [0x829, 0x82C, 4] in backend.calls[3][1]["ranges"]
     backend.state_answer = {
         "registers": {"PC": 0x82A, "A": 0, "X": 0, "Y": 0, "SP": 0xF0, "FL": 0},
         "memory": {"start": 0x0400, "bytes": "20"},

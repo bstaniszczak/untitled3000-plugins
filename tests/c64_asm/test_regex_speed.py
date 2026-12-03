@@ -27,6 +27,15 @@ CALLS = {"compile": 1, "search": 2, "match": 2, "fullmatch": 2, "findall": 2, "f
          "split": 3, "sub": 4}  # fmt: skip  # the index of the flags argument
 
 
+def _modules() -> list[Path]:
+    """The plugin's modules and its debugger backend's (``dbg_backend/``)."""
+    return sorted(PLUGIN.glob("*.py")) + sorted((PLUGIN / "dbg_backend").glob("*.py"))
+
+
+def _module_name(path: Path) -> str:
+    return ".".join(path.relative_to(PLUGIN.parent).with_suffix("").parts)
+
+
 def _flags(node: ast.expr | None) -> int:
     if node is None:
         return 0
@@ -40,7 +49,7 @@ def _flags(node: ast.expr | None) -> int:
 def _in_source() -> dict[tuple[str, int], str]:
     """``re.<call>("literal", ...)`` in the plugin's source."""
     found: dict[tuple[str, int], str] = {}
-    for path in sorted(PLUGIN.glob("*.py")):
+    for path in _modules():
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
                 continue
@@ -57,7 +66,8 @@ def _in_source() -> dict[tuple[str, int], str]:
             for kw in node.keywords:
                 if kw.arg == "flags":
                     flags = kw.value
-            found[(arg.value, _flags(flags))] = f"{path.name}:{node.lineno}"
+            where = path.relative_to(PLUGIN).as_posix()
+            found[(arg.value, _flags(flags))] = f"{where}:{node.lineno}"
     return found
 
 
@@ -76,10 +86,10 @@ def _compiled() -> dict[tuple[str, int], str]:
             for key, item in value.items():
                 walk(item, f"{label}[{key!r}]")
 
-    for path in sorted(PLUGIN.glob("*.py")):
-        module = importlib.import_module(f"c64_asm.{path.stem}")
+    for path in _modules():
+        module = importlib.import_module(_module_name(path))
         for name, value in vars(module).items():
-            walk(value, f"{path.stem}.{name}")
+            walk(value, f"{_module_name(path).removeprefix('c64_asm.')}.{name}")
     return found
 
 
@@ -107,6 +117,7 @@ INPUTS += [p + f * (N // len(f) // 2) + "x" + f * (N // len(f) // 2) + "!" for p
 def test_the_patterns_are_found() -> None:
     labels = [label for label, _ in _patterns()]
     assert len(labels) > 80
+    assert {"server.py", "vicemon.py", "cstep.py"} <= {p.name for p in _modules()}
     for name in ("assemblers._CA65", "assemblers._GNU", "parse.STRING", "dbgfile._FIELD"):
         assert name in labels
 

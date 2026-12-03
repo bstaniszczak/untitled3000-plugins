@@ -12,8 +12,8 @@ from untitled3000 import api
 
 from c64_asm import assemblers as asm
 from c64_asm import debugger as dbg
+from c64_asm import listing, sprite
 from c64_asm import main as plugin
-from c64_asm import sprite
 
 from .test_debug_parts import ACME_REPORT, SPRITE_LINES
 from .test_plugin import View, start
@@ -139,21 +139,30 @@ def test_a_debug_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     assert argv[:3] == ["/bin/x64sc", "-binarymonitor", "-binarymonitoraddress"]
     # a free port picked for this session, and the backend connects to that one
     port = int(argv[3].removeprefix("ip4://127.0.0.1:"))
-    assert port > 0 and ctx.dbg.calls[0] == (
+    # VICE's text monitor on a second free port: its stopwatch counts cycles
+    assert argv[4:6] == ["-remotemonitor", "-remotemonitoraddress"]
+    text_port = int(argv[6].removeprefix("ip4://127.0.0.1:"))
+    assert port > 0 and text_port not in (0, port)
+    assert ctx.dbg.calls[0] == (
         "connect",
-        {"host": "127.0.0.1", "port": port, "timeout": 20.0},
+        {"host": "127.0.0.1", "port": port, "timeout": 20.0, "text_port": text_port},
     )
     assert "-moncommands" in argv and str(tmp_path / "build" / "multi.prg") not in argv
-    assert argv[4:6] == ["+warp", "+autostart-warp"]  # 100 % speed
+    assert argv[7:9] == ["+warp", "+autostart-warp"]  # 100 % speed
     backend = ctx.dbg
     assert [m for m, _ in backend.calls] == [
         "connect",
         "breakpoints",
+        "watchpoints",
         "autostart",
         "pause",
         "resume",
     ]
-    assert backend.calls[1][1] == {"addresses": [0x0810]}
+    bp = dbg.breakpoint_id(listing.norm_path(tmp_path / "multi.asm"), 5)
+    assert backend.calls[1][1] == {
+        "items": [{"id": bp, "address": 0x0810, "condition": "", "ignore": 0}]
+    }
+    assert backend.calls[2][1] == {"items": []}
     assert ("c64_asm.debugging", True) in ctx.contexts
     # it stops at the breakpoint
     backend.state_answer = {
@@ -182,7 +191,8 @@ def test_a_debug_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     caret(view, 3)
     c64.debugger.toggle_breakpoint(view)
     ctx.drain()
-    assert backend.calls[-1] == ("breakpoints", {"addresses": [0x080D, 0x0810]})
+    assert backend.calls[-1][0] == "breakpoints"
+    assert [i["address"] for i in backend.calls[-1][1]["items"]] == [0x080D, 0x0810]
     # VICE closes
     backend.event({"kind": "closed"})
     assert c64.debugger.session is None and ("c64_asm.debugging", False) in ctx.contexts
@@ -292,3 +302,298 @@ def test_a_huge_listing_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     ctx.drain()
     assert FakeVice.started == [] and c64.debugger.session is None
     assert window.errors[-1].startswith("C64: could not read the listing:")
+
+
+def a_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any, Marks, Any]:
+    """A debug session stopped at $0810 (line 5) of the fake build."""
+    ctx, window, view, c64 = setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(dbg.subprocess, "Popen", FakeVice)
+    b = build_for(tmp_path)
+    (tmp_path / "build" / "multi.vs").write_text("al C:d020 .border\nal C:080d .start\n")
+    c64.debugger.launch(b)
+    ctx.drain()
+    ctx.drain()
+    ctx.dbg.event({"kind": "resumed", "pc": 0xFD75})
+    return ctx, window, view, c64
+
+
+def test_watchpoints_from_the_pane(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx, _window, _view, c64 = setup(tmp_path, monkeypatch)
+    pane = ctx.panes["debug"]
+    d = c64.debugger
+    # before a session: an address is fine, a label waits for the program's labels
+    pane.send({"kind": "watch_add", "text": "$D020", "ops": "w"})
+    pane.send({"kind": "watch_add", "text": "border", "ops": "rw", "condition": "A == $20"})
+    assert [(w.expr, w.start, w.ops, w.condition) for w in d.watches] == [
+        ("$D020", 0xD020, 2, ""), ("border", None, 3, "A == $20"),
+    ]  # fmt: skip
+    points = pane.posted[-1]
+    assert points["kind"] == "points" and points["watches"][1]["error"] == "known when debugging"
+    # bad input: an error for the pane, nothing added
+    for bad in [
+        {"kind": "watch_add", "text": "$D020", "ops": "q"},
+        {"kind": "watch_add", "text": "$1-", "ops": "w"},
+        {"kind": "watch_add", "text": "$D020", "ops": "w", "condition": "A == 1; x"},
+    ]:
+        pane.send(bad)
+        assert pane.posted[-1]["kind"] == "point_error"
+    pane.send({"kind": "watch_add", "text": 5, "ops": "w"})  # not text: ignored
+    pane.send({"kind": "watch_add", "text": "$1", "ops": "w", "ignore": "3"})
+    pane.send({"kind": "watch_toggle", "id": "1", "enabled": False})  # id is a number
+    assert len(d.watches) == 2 and d.watches[0].enabled
+    pane.send({"kind": "watch_toggle", "id": 1, "enabled": False})
+    pane.send({"kind": "watch_edit", "id": 2, "condition": "X > 5", "ignore": 70000})
+    assert not d.watches[0].enabled and (d.watches[1].condition, d.watches[1].ignore) == (
+        "X > 5", 0xFFFF,
+    )  # fmt: skip
+    pane.send({"kind": "watch_remove", "id": 1})
+    assert [w.id for w in d.watches] == [2]
+    # the session: the label resolves; the watchpoints wait for the program's start
+    monkeypatch.setattr(dbg.subprocess, "Popen", FakeVice)
+    b = build_for(tmp_path)
+    b.prg.write_bytes(bytes.fromhex("01080c080a009e32303631000000a200"))
+    (tmp_path / "build" / "multi.vs").write_text("al C:d020 .border\n")
+    d.launch(b)
+    ctx.drain()
+    ctx.drain()
+    calls = dict(ctx.dbg.calls)
+    assert calls["start_at"] == {"address": 2061}
+    assert calls["watchpoints"] == {"items": [
+        {"id": "w2", "start": 0xD020, "end": 0xD020, "ops": 3, "condition": "X > 5",
+         "ignore": 0xFFFF},
+    ]}  # fmt: skip
+    names = [m for m, _ in ctx.dbg.calls]
+    assert names.index("start_at") < names.index("watchpoints") < names.index("autostart")
+    # the backend reports a condition VICE refused when it set them
+    ctx.dbg.event({"kind": "errors", "errors": {"w2": "VICE did not accept the condition"}})
+    assert pane.posted[-1]["watches"][0]["error"] == "VICE did not accept the condition"
+    pane.send({"kind": "watch_add", "text": "nolabel", "ops": "w"})
+    assert pane.posted[-1] == {"kind": "point_error", "text": "unknown label: nolabel"}
+
+
+def test_a_watchpoint_hit_and_the_pane(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx, _window, _view, c64 = a_session(tmp_path, monkeypatch)
+    d = c64.debugger
+    pane = ctx.panes["debug"]
+    assert d.add_watch("border", "w") is None
+    ctx.drain()
+    backend = ctx.dbg
+    assert backend.calls[-1] == ("watchpoints", {"items": [
+        {"id": "w1", "start": 0xD020, "end": 0xD020, "ops": 2, "condition": "", "ignore": 0}
+    ]})  # fmt: skip
+    backend.state_answer = {
+        "registers": {"PC": 0x0813, "X": 1, "Y": 0},
+        "memory": {"start": 0x0400, "bytes": "0102"},
+        "code": {"start": 0x0813, "bytes": "ad20d0"},
+        "before": "8e20d0",
+        "zero_page": "00" * 256,
+        "hits": {"w1": 1},
+        "clock": 1000,
+    }
+    backend.event({"kind": "stopped", "pc": 0x0813, "hits": ["w1"]})
+    ctx.drain()
+    assert backend.calls[-1][0] == "state" and backend.calls[-1][1]["zero_page"] is True
+    state = pane.posted[-1]
+    assert state["hit"] == (
+        "Watchpoint border ($D020): write of $D020 by STX $d020 at $0810 (multi.asm:5)"
+    )
+    assert state["cycles"] is None and state["memory"]["changed"] == []
+    assert pane.posted[-2]["watches"][0]["hits"] == 1
+    # the next stop: changed bytes and the cycles between the stops
+    backend.event({"kind": "resumed", "pc": 0x0813})
+    backend.state_answer = {**backend.state_answer, "memory": {"start": 0x0400, "bytes": "0103"},
+                            "clock": 1013, "hits": {"w1": 2}}  # fmt: skip
+    backend.event({"kind": "stopped", "pc": 0x0813, "hits": ["w1"]})
+    ctx.drain()
+    state = pane.posted[-1]
+    assert state["memory"]["changed"] == [1] and state["cycles"] == 13
+    # a poke (only while stopped, checked) and a state again: still against the last stop
+    for bad in [{"address": 0x10000, "value": 1}, {"address": 1, "value": 256},
+                {"address": "1", "value": 1}, {"address": 1, "value": True}]:  # fmt: skip
+        pane.send({"kind": "poke", **bad})
+    pane.send({"kind": "poke", "address": 0xD020, "value": 2})
+    ctx.drain()  # the poke
+    ctx.drain()  # then the state
+    assert [c for c in backend.calls if c[0] == "poke"] == [
+        ("poke", {"address": 0xD020, "bytes": [2]})
+    ]
+    assert backend.calls[-1][0] == "state"
+    assert pane.posted[-1]["cycles"] == 13 and pane.posted[-1]["memory"]["changed"] == [1]
+    # go to a label
+    pane.send({"kind": "goto", "text": "start"})
+    ctx.drain()
+    assert backend.calls[-1][1]["memory_start"] == 0x080D
+    pane.send({"kind": "goto", "text": "$zz"})
+    assert pane.posted[-1]["kind"] == "point_error"
+
+
+def test_breakpoint_conditions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx, window, view, c64 = a_session(tmp_path, monkeypatch)
+    d = c64.debugger
+    pane = ctx.panes["debug"]
+    annotations: dict[int, str] = {}
+    view.annotate = lambda key, line, text: annotations.__setitem__(line, text)  # type: ignore[method-assign]
+    caret(view, 4)  # line 5
+    ctx._commands.registered["c64_asm.edit_breakpoint"].fn(api.CommandContext(window, view, "key"))
+    bid = dbg.breakpoint_id(listing.norm_path(view.path), 5)  # type: ignore[arg-type]
+    assert d.breakpoints[listing.norm_path(view.path)] == {5}  # type: ignore[arg-type]
+    assert pane.posted[-1] == {"kind": "edit_breakpoint", "id": bid} and pane.focused
+    pane.send({"kind": "bp_edit", "id": bid, "condition": "X == $20", "ignore": 2})
+    ctx.drain()
+    assert ctx.dbg.calls[-1] == ("breakpoints", {"items": [
+        {"id": bid, "address": 0x0810, "condition": "X == $20", "ignore": 2}
+    ]})  # fmt: skip
+    (mark,) = view.markers[dbg.BP_KEY].items()
+    assert mark[0] == 4 and mark[1].icon == "diamond"
+    assert mark[1].tooltip == "Breakpoint if X == $20, ignore 2 hits (click to remove)"
+    assert annotations[4] == "◆ breakpoint if X == $20, ignore 2 hits"
+    pane.send({"kind": "bp_edit", "id": bid, "condition": "X == `id`", "ignore": 0})
+    assert pane.posted[-1]["kind"] == "point_error"
+    pane.send({"kind": "bp_edit", "id": bid, "condition": "x" * 500, "ignore": 0})  # too long
+    pane.send({"kind": "bp_edit", "id": bid, "condition": "", "ignore": True})  # not a number
+    assert ctx.dbg.calls[-1][1]["items"][0]["condition"] == "X == $20"
+    # the stop it makes says so
+    ctx.dbg.state_answer = {"registers": {"PC": 0x0810}, "memory": {}, "code": {},
+                            "hits": {bid: 3}}  # fmt: skip
+    ctx.dbg.event({"kind": "stopped", "pc": 0x0810, "hits": [bid]})
+    ctx.drain()
+    assert pane.posted[-1]["hit"] == "Breakpoint multi.asm:5 (if X == $20, ignore 2 hits; hit 3)"
+    # VICE refused it
+    d.got_errors("b")({"errors": {bid: "VICE did not accept the condition: X == $20"}})
+    assert pane.posted[-1]["breakpoints"][0]["error"].startswith("VICE did not accept")
+    pane.send({"kind": "bp_remove", "id": bid})
+    ctx.drain()
+    assert ctx.dbg.calls[-1] == ("breakpoints", {"items": []}) and d.options == {}
+
+
+class PickWindow:
+    def __init__(self, window: Any) -> None:
+        self.window = window
+        self.items: list[api.QuickItem] = []
+        self.pick: Any = None
+
+    def quick_panel(self, items: Any, on_select: Any, **kw: Any) -> None:
+        self.items, self.pick = list(items), on_select
+
+
+def test_the_add_watchpoint_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx, window, view, c64 = setup(tmp_path, monkeypatch)
+    picker = PickWindow(window)
+    monkeypatch.setattr(window, "quick_panel", picker.quick_panel, raising=False)
+    caret(view, 4)  # "loop    inc $d020": the caret at the line's start is on "loop"
+    at = view.text().index("$d020") + 2
+    view.set_selections([api.Region(at, at)])
+    ctx._commands.registered["c64_asm.add_watchpoint"].fn(api.CommandContext(window, view, "key"))
+    assert [i.text for i in picker.items] == [
+        "Write: $d020", "Read: $d020", "Read or write: $d020", "Execute: $d020",
+    ]  # fmt: skip
+    picker.pick(picker.items[2])
+    w = c64.debugger.watches[-1]
+    assert (w.start, w.end, w.ops) == (0xD020, 0xD020, 3)
+    assert window.statuses[-1] == "C64: watching $d020 ($D020)"
+    # a word that is no address: the pane's field, filled in
+    caret(view, 3)  # "start   jsr sub"
+    ctx._commands.registered["c64_asm.add_watchpoint"].fn(api.CommandContext(window, view, "key"))
+    assert ctx.panes["debug"].posted[-1] == {"kind": "watch_focus", "text": "start"}
+
+
+def test_the_screen_tab(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import base64
+
+    ctx, window, view, c64 = a_session(tmp_path, monkeypatch)
+    pane = ctx.panes["debug"]
+    good = {"width": 384, "height": 272, "palette": ["#000000"] * 16,
+            "pixels": base64.b64encode(bytes(384 * 272)).decode(),
+            "info": [["Mode", "standard text"], "bad row"],
+            "sprites": [{"n": 0, "x": 300, "enabled": 1}, "bad"]}  # fmt: skip
+    msg = dbg.valid_screen(good)
+    assert msg is not None and msg["info"] == [["Mode", "standard text"]]
+    assert msg["sprites"][0]["x"] == 300 and msg["sprites"][0]["enabled"] is True
+    for bad in [
+        {**good, "width": 100},
+        {**good, "pixels": base64.b64encode(bytes(10)).decode()},
+        {**good, "pixels": base64.b64encode(bytes([16]) * (384 * 272)).decode()},
+        {**good, "pixels": "!!!"},
+        {**good, "palette": ["red"] * 16},
+        "nope",
+    ]:
+        assert dbg.valid_screen(bad) is None
+    # stopped, the Screen tab shown: the picture is asked for at each stop
+    ctx.dbg.state_answer = {"registers": {"PC": 0x0810}, "memory": {}, "code": {}}
+    ctx.dbg.event({"kind": "stopped", "pc": 0x0810})
+    ctx.drain()
+    assert "screen" not in [m for m, _ in ctx.dbg.calls]
+    pane.send({"kind": "tab", "tab": "screen"})
+    pane.send({"kind": "tab", "tab": "<img>"})  # not a tab: ignored
+    ctx.drain()
+    assert [m for m, _ in ctx.dbg.calls].count("screen") == 1
+    c64.debugger.show_screen(good)
+    assert pane.posted[-1]["kind"] == "screen"
+    ctx._commands.registered["c64_asm.show_screen"].fn(api.CommandContext(window, view, "key"))
+    assert pane.posted[-1] == {"kind": "show_tab", "tab": "screen"}
+
+
+def test_run_to_cursor_counts_cycles(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx, window, view, _c64 = a_session(tmp_path, monkeypatch)
+    cmd = ctx._commands.registered["c64_asm.run_to_cursor"].fn
+    caret(view, 4)
+    cmd(api.CommandContext(window, view, "key"))
+    assert window.statuses[-1].startswith("C64: stop the program first")
+    ctx.dbg.state_answer = {"registers": {"PC": 0x080D}, "memory": {}, "code": {}, "clock": 500}
+    ctx.dbg.event({"kind": "stopped", "pc": 0x080D})
+    ctx.drain()
+    caret(view, 2)  # no code there
+    cmd(api.CommandContext(window, view, "key"))
+    assert window.statuses[-1] == "C64: no code on line 3"
+    caret(view, 4)
+    cmd(api.CommandContext(window, view, "key"))
+    ctx.drain()
+    assert ctx.dbg.calls[-1] == ("run_to", {"address": 0x0810})
+    ctx.dbg.event({"kind": "resumed", "pc": 0x080D})
+    ctx.dbg.state_answer = {"registers": {"PC": 0x0810}, "memory": {}, "code": {}, "clock": 506}
+    ctx.dbg.event({"kind": "stopped", "pc": 0x0810})
+    ctx.drain()
+    assert ctx.panes["debug"].posted[-1]["measured"] == "6 cycles from $080D to $0810"
+    assert window.statuses[-1] == "C64: 6 cycles from $080D to $0810"
+
+
+def test_no_cycle_counter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx, _, _, c64 = setup(tmp_path, monkeypatch)
+    ctx.settings.own["cycle_counter"] = False
+    monkeypatch.setattr(dbg.subprocess, "Popen", FakeVice)
+    FakeVice.started.clear()
+    c64.debugger.launch(build_for(tmp_path))
+    ctx.drain()
+    ctx.drain()
+    assert "-remotemonitor" not in FakeVice.started[-1]
+    assert ctx.dbg.calls[0][1]["text_port"] == 0
+
+
+def test_caret_word() -> None:
+    v = Marks("  lda $d020,x ; c\n", Path("a.asm"))
+    for pos, want in [(7, "$d020"), (3, "lda"), (13, "x"), (0, "")]:
+        v.set_selections([api.Region(pos, pos)])
+        assert dbg.caret_word(v) == want
+    v.set_selections([api.Region(6, 11)])
+    assert dbg.caret_word(v) == "$d020"
+    v.set_selections([api.Region(0, 18)])  # more than a line
+    assert dbg.caret_word(v) == ""
+
+
+def test_changes_while_starting_wait(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A watchpoint added while VICE starts is not sent before the start (it would be set
+    before ``start_at``, and the KERNAL's reset would stop on it): after it."""
+    ctx, _, view, c64 = setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(dbg.subprocess, "Popen", FakeVice)
+    c64.debugger.launch(build_for(tmp_path))
+    ctx.drain()  # the listing: the session exists, its start is queued
+    assert c64.debugger.add_watch("$0400-$07E7", "w") is None
+    caret(view, 4)
+    c64.debugger.toggle_breakpoint(view)
+    ctx.drain()  # the start
+    names = [m for m, _ in ctx.dbg.calls]
+    assert names[:2] == ["connect", "breakpoints"]
+    ctx.drain()  # then the changes
+    names = [m for m, _ in ctx.dbg.calls]
+    assert names[-2:] == ["breakpoints", "watchpoints"]
+    assert ctx.dbg.calls[-1][1]["items"][0]["start"] == 0x0400

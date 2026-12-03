@@ -476,8 +476,10 @@ def test_debugging_on_basic_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     ctx.drain()
     backend = ctx.dbg
     methods = [m for m, _ in backend.calls]
-    assert methods[:5] == ["connect", "breakpoints", "basic_breakpoints", "autostart", "pause"]
-    assert backend.calls[2][1] == {"lines": [40], "errors": True}
+    assert methods[:6] == [
+        "connect", "breakpoints", "watchpoints", "basic_breakpoints", "autostart", "pause"
+    ]  # fmt: skip
+    assert backend.calls[3][1] == {"lines": [40], "errors": True}
     # a stop: the line being run (CURLIN = 30) and the variables with their own names
     zp = bytearray(16)
     zp[0:2] = (0x0801).to_bytes(2, "little")

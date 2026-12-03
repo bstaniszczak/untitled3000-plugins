@@ -2,7 +2,7 @@
   "name": "c64_asm",
   "display_name": "C64 Studio",
   "version": "0.3.0",
-  "description": "6502 assembly and C (cc65) for the Commodore 64: colours, cycle counts in the gutter, hovers with opcodes, the C64's memory map and the cc65 library, completion; build with ACME, 64tass, KickAssembler, ca65 or cc65, run and debug in VICE (breakpoints, stepping by instructions or C lines, registers, memory, disassembly, C variables), the 6502 code of a C file with cycles per C line, Commodore BASIC V2 (.bas, and structured BASIC .sbas without line numbers: tokenized without tools, renumbering, debugging on BASIC lines with the variables), a sprite editor, a charset editor, a PETSCII screen editor and .d64 disk images.",
+  "description": "6502 assembly and C (cc65) for the Commodore 64: colours, cycle counts in the gutter, hovers with opcodes, the C64's memory map and the cc65 library, completion; build with ACME, 64tass, KickAssembler, ca65 or cc65, run and debug in VICE (breakpoints with conditions and hit counts, watchpoints, stepping by instructions or C lines, registers, a memory editor, disassembly, C variables, the C64's screen and VIC state, cycle counts), the 6502 code of a C file with cycles per C line, Commodore BASIC V2 (.bas, and structured BASIC .sbas without line numbers: tokenized without tools, renumbering, debugging on BASIC lines with the variables), a sprite editor, a charset editor, a PETSCII screen editor and .d64 disk images.",
   "author": "Piotr Stankiewicz",
   "entry": "main:activate",
   "min_editor_version": "0.5.0",
@@ -69,7 +69,27 @@
       {
         "id": "c64_asm.toggle_debug_pane",
         "title": "C64: Toggle Debug Pane",
-        "description": "Show or hide the C64 Debug pane: registers and flags, the disassembly at PC, a memory window."
+        "description": "Show or hide the C64 Debug pane: registers and flags, the disassembly at PC, a memory window you can edit, the C64's screen, breakpoints and watchpoints."
+      },
+      {
+        "id": "c64_asm.add_watchpoint",
+        "title": "C64: Add Watchpoint",
+        "description": "Stop when the program reads, writes or executes an address: the selection or the word at the caret ($D020, $0400-$07E7, a label, a C variable), the access picked from a list; with nothing usable there, the Debug pane's watchpoint field. The pane then says which instruction (and source line) made the access."
+      },
+      {
+        "id": "c64_asm.edit_breakpoint",
+        "title": "C64: Breakpoint Condition and Hit Count",
+        "description": "Give the caret line's breakpoint (set if there is none) a condition VICE checks at each hit (A == $20, X > 5, @io:$d012 == $30, RL > 100 && Y != 0) or a number of hits to ignore, in the Debug pane's breakpoint list."
+      },
+      {
+        "id": "c64_asm.run_to_cursor",
+        "title": "C64: Run to Cursor (Count Cycles)",
+        "description": "While stopped: run to the caret's line and show how many CPU cycles it took (VICE's stopwatch; setting c64_asm.cycle_counter)."
+      },
+      {
+        "id": "c64_asm.show_screen",
+        "title": "C64: Show Screen and VIC State",
+        "description": "The Debug pane's Screen tab: the C64's screen drawn from memory at each stop (text and bitmap modes, sprites) and the VIC-II's registers decoded."
       },
       {
         "id": "c64_asm.sprite_editor",
@@ -218,6 +238,13 @@
       },
       {
         "keys": [
+          "ctrl+f10"
+        ],
+        "command": "c64_asm.run_to_cursor",
+        "when": "editor_focus && c64_asm.stopped"
+      },
+      {
+        "keys": [
           "shift+f5"
         ],
         "command": "c64_asm.stop_debug",
@@ -299,6 +326,10 @@
         "default": 0,
         "description": "The port of VICE's binary monitor while debugging (127.0.0.1); 0: a free port picked at each start. A port already in use is reported instead of attaching to the program there; read from the user settings only (a project's value is ignored)",
         "scope": "machine"
+      },
+      "cycle_counter": {
+        "default": true,
+        "description": "Count the CPU cycles between two stops while debugging (shown in the Debug pane; C64: Run to Cursor): VICE's stopwatch, read through its text monitor on a second free port of 127.0.0.1"
       },
       "c1541": {
         "default": "c1541",

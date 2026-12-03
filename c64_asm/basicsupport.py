@@ -840,9 +840,18 @@ class BasicSupport:
             return
         dbg.request("basic_step")
 
-    def show_state(self, dbg: Any, session: Any, state: dict[str, Any], jam: bool) -> None:
+    def show_state(
+        self,
+        dbg: Any,
+        session: Any,
+        state: dict[str, Any],
+        jam: bool,
+        common: dict[str, Any] | None = None,
+    ) -> None:
         """A stop in a BASIC program: the machine's state as for assembly, the line being
-        run (CURLIN) shown in the source, and the program's variables."""
+        run (CURLIN) shown in the source, and the program's variables. ``common``: what the
+        debugger shows for every program (the memory window with its changed bytes, the
+        cycles since the stop before, what stopped it), posted with it."""
         from . import disasm
 
         info: BasicInfo | None = session.basic
@@ -858,6 +867,7 @@ class BasicSupport:
             rows.append({"address": d.address, "bytes": d.bytes.hex(" "), "text": d.text,
                          "line": None})  # fmt: skip
         mem = state.get("memory", {})
+        memory = {"start": mem.get("start", dbg.memory_start), "bytes": mem.get("bytes", "")}
         error = ""
         if pc == 0xA437 and 0 < int(regs.get("X", 0)) < 0x80:
             error = error_text(int(regs.get("X", 0)))
@@ -874,10 +884,8 @@ class BasicSupport:
             if info is not None and src is not None:
                 where = {"file": info.source.name, "line": src}
             dbg.post({
-                "kind": "state", "registers": regs, "code": rows, "jam": jam,
-                "memory": {"start": mem.get("start", dbg.memory_start),
-                           "bytes": mem.get("bytes", "")},
-                "where": where, "variables": variables, "note": note,
+                "kind": "state", "registers": regs, "code": rows, "jam": jam, "memory": memory,
+                **(common or {}), "where": where, "variables": variables, "note": note,
             })  # fmt: skip
             if where is not None and info is not None:
                 dbg.show_pc(info.source, where["line"])
