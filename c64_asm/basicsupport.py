@@ -194,6 +194,9 @@ class BasicSupport:
         self.results: dict[int, Analysis] = {}  # view id -> the latest analysis
         self.labels: dict[str, tuple[float, dict[int, list[str]]]] = {}
         self.builds: dict[str, BasicInfo] = {}  # .prg path -> its lines
+        # view id -> ((change count, length), a petcat control code in its head): is_basic
+        # runs on every caret move, hover and command check (main.is_source)
+        self.hints: dict[int, tuple[tuple[int, int], bool]] = {}
         self.gen = GeneratedView(self)
 
     # -- which files ------------------------------------------------------------------------------
@@ -226,8 +229,14 @@ class BasicSupport:
             return mode == "always"
         if self.folders.get(str(view.path.parent), False):
             return True
+        key = (self.c64.edits.get(view.id, 0), view.length())
+        cached = self.hints.get(view.id)
+        if cached is not None and cached[0] == key:
+            return cached[1]
         head = view.substr(api.Region(0, min(view.length(), 20000)))
-        return _CONTROL_HINT.search(head) is not None
+        found = _CONTROL_HINT.search(head) is not None
+        self.hints[view.id] = (key, found)
+        return found
 
     def check_folder(self, folder: Path) -> None:
         key = str(folder)
@@ -383,6 +392,8 @@ class BasicSupport:
             del self.results[vid]
         for vid in [v for v in self.tokens if v not in alive]:
             del self.tokens[vid]
+        for vid in [v for v in self.hints if v not in alive]:
+            del self.hints[vid]
 
     # -- hover ------------------------------------------------------------------------------------
     def hover(self, view: api.View, pos: int) -> api.Hover | None:

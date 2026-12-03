@@ -283,6 +283,26 @@ def test_line_lookup_does_not_read_the_view_line_by_line(tmp_path: Path) -> None
     assert c64.basic.references_to(view, 10010) is None  # never analysed here
 
 
+def test_is_basic_scans_a_bas_tab_once_per_change(tmp_path: Path) -> None:
+    """In auto mode a .bas tab outside a C64 folder is C64 BASIC by a {clr}-style code in its
+    head; that scan is cached on the tab's change count, not repeated on every call."""
+    sub = tmp_path / "plain"
+    sub.mkdir()
+    ctx, _, view, c64 = open_file(sub, "game.bas", BAS)
+    reads: list[api.Region] = []
+    real = view.substr
+    view.substr = lambda r: (reads.append(r), real(r))[1]  # type: ignore[method-assign]
+    c64.basic.hints.clear()
+    for _ in range(5):
+        assert c64.is_source(view)
+    assert len(reads) == 1
+    plain = "10 print 1\n"
+    view.set_text(plain)  # type: ignore[attr-defined]
+    ctx.events.emit(api.Event("text_changed", view=view))  # type: ignore[attr-defined]
+    assert not c64.basic.is_basic(view) and not c64.basic.is_basic(view)
+    assert len(reads) == 2
+
+
 def test_build_writes_the_prg(tmp_path: Path) -> None:
     ctx, window, view, c64 = open_file(tmp_path, "game.bas", BAS.replace("gosub 99", "end"))
     built: list[Any] = []
