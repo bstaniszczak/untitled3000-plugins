@@ -355,6 +355,65 @@ def test_changes_while_the_program_runs() -> None:
     assert ("resume",) not in client.calls
 
 
+def test_basic_line_breakpoints_count_hits() -> None:
+    """BASIC line checkpoints are points too: hit counts by id, ignored hits resumed at
+    once; a user's condition is refused (reported), the error checkpoint is not a point."""
+    dbg, client, notes = backend()
+    answer = dbg.basic_breakpoints({"items": [
+        {"line": 40, "id": "b40", "ignore": 1},
+        {"line": 20, "id": "b20", "condition": "A == 1"},
+        {"line": 40, "id": "dup"},
+    ], "errors": True})  # fmt: skip
+    assert answer["numbers"] == [1, 2, 3]
+    assert set(answer["errors"]) == {"b20"} and "no condition" in answer["errors"]["b20"]
+    assert ("condition", 1, "(@cpu:$39 == $14) && (@cpu:$3a == $00)") in client.calls
+    assert ("condition", 2, "(@cpu:$39 == $28) && (@cpu:$3a == $00)") in client.calls
+    assert ("condition", 3, "@cpu:$3a != $ff") in client.calls
+    assert dbg.points[2] == server.Point("b40", 1) and 3 not in dbg.points
+    dbg.on_event(hit(2))
+    dbg.on_event(STOP)  # ignored
+    assert notes.events == [] and wait_for(lambda: client.calls[-1] == ("resume",))
+    dbg.on_event(hit(2))
+    dbg.on_event(STOP)
+    assert notes.events == [{"kind": "stopped", "pc": 0x810, "hits": ["b40"]}]
+    assert dbg.hits["b40"] == 2
+    dbg.on_event(hit(3))  # a BASIC error: told, no point
+    dbg.on_event(STOP)
+    assert notes.events[-1] == {"kind": "stopped", "pc": 0x810}
+    # replaced: every old one deleted; the old form (lines) still works
+    client.calls.clear()
+    assert dbg.basic_breakpoints({"lines": [10]})["numbers"] == [4]
+    assert {("delete", 1), ("delete", 2), ("delete", 3)} <= set(client.calls)
+    assert dbg.points[4].id == "basic:10" and dbg.basic_error is None
+
+
+def test_a_new_connection_forgets_the_old_vices_checkpoints(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dbg, client, _ = backend()
+    dbg.basic_breakpoints({"lines": [10], "errors": True})
+    dbg.temporary = [7]
+    old = client
+
+    class NewClient(FakeClient):
+        def register_names(self) -> dict[int, str]:
+            return {}
+
+        def banks(self) -> dict[str, int]:
+            return {}
+
+    new = NewClient()
+    closed: list[Any] = []
+    old.close = lambda: closed.append(old)  # type: ignore[attr-defined]
+    monkeypatch.setattr(vm.Client, "connect", lambda *a, **kw: new)
+    dbg.server.cancelled = lambda: False  # type: ignore[attr-defined]
+    dbg.connect({"port": 6502})
+    assert closed == [old] and dbg.client is new
+    assert dbg.basic == [] and dbg.basic_error is None and dbg.temporary == []
+    dbg.basic_breakpoints({"lines": [20]})
+    assert not any(c[0] == "delete" for c in new.calls)  # nothing of the old VICE's
+
+
 def test_poke_checks() -> None:
     dbg, client, _ = backend()
     dbg.banks = {"cpu": 0}

@@ -69,8 +69,18 @@ All notable changes to this plugin are documented here. The format follows
   stopwatch (its text monitor on a second free local port, read only while stopped;
   setting `c64_asm.cycle_counter`), and **C64: Run to Cursor (Count Cycles)** (Ctrl+F10).
 
+- Debugging BASIC keeps the debugger's other views: a stop on a BASIC line shows the bytes
+  changed since the stop before, the cycles since then and what stopped it (a
+  watchpoint, a breakpoint's hit count) like a stop in assembly; breakpoints on BASIC lines
+  count their hits in the pane's list and take hits to ignore (no condition: refused with
+  a message). The backend's `basic_breakpoints` takes `items` `[{line, id, ignore}]` and
+  answers `errors`, and is sent while the program runs without a stray stop.
+
 ### Fixed
 
+- Starting a second debug session forgets the earlier VICE's checkpoint numbers (BASIC
+  line, temporary) and closes its connections: they no longer delete checkpoints of the
+  new VICE, and a stale text monitor no longer turns the cycle counter off.
 - A short or cut answer from VICE's monitor (registers, register names, banks, memory) is
   an error of the debugger backend's, not a Python `struct.error` / `IndexError`.
 

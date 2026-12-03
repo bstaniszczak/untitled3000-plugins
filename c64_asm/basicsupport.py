@@ -816,19 +816,26 @@ class BasicSupport:
 
     # -- debugging ---------------------------------------------------------------------------------
     def breakpoint_params(self, dbg: Any, info: BasicInfo) -> dict[str, Any]:
-        """The BASIC line numbers of the breakpoints in the program's source file; with
-        ``errors`` the debugger also stops on a BASIC error (?SYNTAX ERROR …)."""
+        """The breakpoints in the program's source file as BASIC line numbers, with their
+        ids (the pane's hit counts) and hits to ignore; with ``errors`` the debugger also
+        stops on a BASIC error (?SYNTAX ERROR …)."""
+        from .debugger import breakpoint_id
         from .listing import norm_path
 
-        lines: set[int] = set()
-        for line in dbg.breakpoints.get(norm_path(info.source), set()):
+        path = norm_path(info.source)
+        items: dict[int, dict[str, Any]] = {}
+        for line in sorted(dbg.breakpoints.get(path, set())):
             number = info.number_for(line)
-            if number is not None:
-                lines.add(number)
-        return {"lines": sorted(lines), "errors": True}
+            if number is not None and number not in items:
+                opt = dbg.options.get((path, line))
+                items[number] = {"line": number, "id": breakpoint_id(path, line),
+                                 "ignore": opt.ignore if opt else 0,
+                                 "condition": opt.condition if opt else ""}  # fmt: skip
+        return {"items": [items[n] for n in sorted(items)], "errors": True}
 
     def send_breakpoints(self, dbg: Any, info: BasicInfo) -> None:
-        dbg.request("basic_breakpoints", self.breakpoint_params(dbg, info))
+        dbg.request("basic_breakpoints", self.breakpoint_params(dbg, info),
+                    then=dbg.got_errors("b"))  # fmt: skip
 
     def step(self, dbg: Any, mode: str) -> None:
         if mode == "out":

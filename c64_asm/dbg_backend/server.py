@@ -30,10 +30,12 @@ Methods (params → result):
   lines: no events while it runs, then one ``stopped`` (or ``resumed`` when it had to let
   the program run with temporary breakpoints on the line starts; they go at the next
   ``state`` / ``c_step`` / ``breakpoints`` / ``resume``).
-* BASIC programs: ``basic_breakpoints`` ``{lines, errors}`` — checkpoints in the BASIC
+* BASIC programs: ``basic_breakpoints`` ``{items: [{line, id, ignore?}], errors}`` (or
+  ``{lines}``) → ``{numbers, errors: {id: message}}`` — checkpoints in the BASIC
   interpreter where it starts a line ($A7D8, after it stored the line number in CURLIN
-  $39/$3A), one per line number with a condition on CURLIN, and with ``errors`` one in its
-  error routine ($A437, X = the error) while a program runs; ``basic_step`` — runs to the
+  $39/$3A), one per line number with a condition on CURLIN (hits counted and ignored as
+  for ``breakpoints``; no condition of the user's), and with ``errors`` one in its error
+  routine ($A437, X = the error) while a program runs; ``basic_step`` — runs to the
   start of the next BASIC line (a temporary checkpoint, gone at the next ``state`` /
   ``resume``); ``basic_memory`` → ``{zp, start, bytes}`` — the zero page pointers
   $2B-$3A and the memory from TXTTAB to MEMSIZ (the program, its variables and strings).
@@ -107,6 +109,7 @@ class Debugger:
         self.addresses: set[int] = set()  # the user's plain breakpoints (C stepping stops)
         self.temporary: list[int] = []  # a C step's checkpoints on the line starts
         self.basic: list[int] = []  # the BASIC line checkpoints
+        self.basic_error: int | None = None  # … and the one on BASIC errors
         self.lines = cstep.Lines({})
         self.quiet = False  # a C step runs: its stops are not the editor's business
         self.running = False  # VICE runs the program (any command stops it: see holding)
@@ -216,6 +219,9 @@ class Debugger:
         host = str(params.get("host") or "127.0.0.1")
         port = int(params.get("port") or 6502)
         deadline = time.monotonic() + float(params.get("timeout") or 15.0)
+        # an earlier VICE's connections and checkpoint numbers (other checkpoints in this one)
+        self.close()
+        self.basic, self.basic_error, self.temporary, self.pending = [], None, [], []
         last: Exception | None = None
         while time.monotonic() < deadline:
             if self.server.cancelled():
@@ -466,21 +472,47 @@ class Debugger:
         return {"kind": "stopped", "pc": pc}
 
     def basic_breakpoints(self, params: dict[str, Any]) -> dict[str, Any]:
-        c = self.need()
-        for n in self.basic:
-            self.run(c.delete_checkpoint, n)
-        self.basic = []
-        lines = sorted({int(x) & 0xFFFF for x in params.get("lines", [])})[:MAX_BASIC_BREAKPOINTS]
-        for line in lines:
-            n = self.run(c.set_checkpoint, BASIC_LINE)
-            self.basic.append(n)
+        """The BASIC line checkpoints: ``items`` ``[{line, id, ignore?, condition?}]`` (or
+        ``lines``). They are points like the breakpoints (hits counted by id, ``ignore``
+        hits resumed at once); a user's condition is refused (the checkpoint's condition is
+        the CURLIN test, and the registers mean nothing on a BASIC line)."""
+        self.need()
+        items = params.get("items")
+        if items is None:
+            items = [{"line": x} for x in params.get("lines", [])]
+        by_line: dict[int, dict[str, Any]] = {}
+        for item in list(items)[:MAX_BASIC_BREAKPOINTS]:
+            if isinstance(item, dict):
+                by_line.setdefault(int(item.get("line", 0)) & 0xFFFF, item)
+        errors: dict[str, str] = {}
+        points = []
+        for line in sorted(by_line)[:MAX_BASIC_BREAKPOINTS]:
+            item = by_line[line]
+            pid = str(item.get("id") or f"basic:{line}")[:MAX_ID]
+            if str(item.get("condition") or "").strip():
+                errors[pid] = "a breakpoint on a BASIC line takes no condition (hits to ignore do)"
             lo, hi = line & 0xFF, line >> 8
-            self.run(c.set_condition, n, f"(@cpu:$39 == ${lo:02x}) && (@cpu:$3a == ${hi:02x})")
-        if params.get("errors"):
-            n = self.run(c.set_checkpoint, BASIC_ERROR)
-            self.basic.append(n)
-            self.run(c.set_condition, n, "@cpu:$3a != $ff")  # not in direct mode
-        return {"numbers": self.basic}
+            curlin = f"(@cpu:$39 == ${lo:02x}) && (@cpu:$3a == ${hi:02x})"
+            points.append(({"id": pid, "ignore": item.get("ignore"), "condition": curlin},
+                           BASIC_LINE, BASIC_LINE, vm.EXEC))  # fmt: skip
+
+        def apply() -> tuple[list[int], dict[str, str]]:
+            c = self.need()
+            if self.basic_error is not None:
+                with contextlib.suppress(vm.MonitorError):
+                    c.delete_checkpoint(self.basic_error)
+                self.basic_error = None
+            numbers, refused = self.replace(self.basic, points)
+            if params.get("errors"):
+                n = self.run(c.set_checkpoint, BASIC_ERROR)
+                self.basic_error = n
+                self.run(c.set_condition, n, "@cpu:$3a != $ff")  # not in direct mode
+            return numbers, refused
+
+        self.basic, refused = self.holding(apply)
+        errors.update(refused)
+        numbers = self.basic + ([self.basic_error] if self.basic_error is not None else [])
+        return {"numbers": numbers, "errors": errors}
 
     def basic_step(self) -> dict[str, Any]:
         c = self.need()

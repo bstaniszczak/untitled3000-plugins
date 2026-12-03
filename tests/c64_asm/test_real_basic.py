@@ -191,6 +191,30 @@ def test_border_colour_and_breakpoint_and_variables(tmp_path: Path) -> None:
 
 
 @needs_vice
+def test_ignored_hits_on_a_basic_line(tmp_path: Path) -> None:
+    """A BASIC line's breakpoint with 2 hits to ignore: it stops before line 20 runs the
+    third time (I = 2), and the hit count is in the state."""
+    path = prg_of(tmp_path, "10 i=0\n20 i=i+1\n30 goto 20\n")
+    vice = Vice()
+    s = vice.s
+    try:
+        answer = s.methods["basic_breakpoints"](
+            {"items": [{"line": 20, "id": "b20", "ignore": 2}], "errors": True}
+        )
+        assert answer["errors"] == {}
+        vice.autostart(path)
+        assert wait(vice.stopped, 30)
+        stop = next(e for e in s.events if e.get("kind") == "stopped")
+        assert stop.get("hits") == ["b20"]
+        line, variables = vice.basic()
+        assert line == 20
+        assert {v["name"]: v["value"] for v in variables}["I"] == "2"  # before line 20 runs
+        assert s.methods["state"]({})["hits"] == {"b20": 3}
+    finally:
+        vice.close()
+
+
+@needs_vice
 def test_a_basic_error_stops_the_debugger(tmp_path: Path) -> None:
     path = prg_of(tmp_path, "10 a=1\n20 print 1/0\n")
     vice = Vice()

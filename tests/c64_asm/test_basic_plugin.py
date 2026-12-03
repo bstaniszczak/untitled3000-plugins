@@ -479,7 +479,10 @@ def test_debugging_on_basic_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert methods[:6] == [
         "connect", "breakpoints", "watchpoints", "basic_breakpoints", "autostart", "pause"
     ]  # fmt: skip
-    assert backend.calls[3][1] == {"lines": [40], "errors": True}
+    params = backend.calls[3][1]
+    assert params["errors"] is True and [i["line"] for i in params["items"]] == [40]
+    bp_id = dbg.breakpoint_id(dbg.norm_path(tmp_path / "game.sbas"), 10)
+    assert params["items"][0] == {"line": 40, "id": bp_id, "ignore": 0, "condition": ""}
     # a stop: the line being run (CURLIN = 30) and the variables with their own names
     zp = bytearray(16)
     zp[0:2] = (0x0801).to_bytes(2, "little")
@@ -515,7 +518,61 @@ def test_debugging_on_basic_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     view.set_selections([api.Region(view.line_region(3).a, view.line_region(3).a)])
     c64.debugger.toggle_breakpoint(view)
     ctx.drain()
-    assert backend.calls[-1] == ("basic_breakpoints", {"lines": [20, 40], "errors": True})
+    method, params = backend.calls[-1]
+    assert method == "basic_breakpoints" and [i["line"] for i in params["items"]] == [20, 40]
+
+
+def test_a_basic_stop_keeps_hit_counts_cycles_and_changed_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stop in a BASIC program shows what a stop in assembly shows besides its BASIC line
+    and variables: the breakpoint's hit count, the cycles since the stop before, the bytes
+    of the memory window changed since then."""
+    ctx, _, view, c64 = open_file(tmp_path, "game.sbas", SBAS)
+    monkeypatch.setattr(dbg.subprocess, "Popen", FakeVice)
+    monkeypatch.setattr(dbg.asm, "find_program", lambda n: f"/bin/{n}")
+    at = view.line_region(9).a  # "goto done": BASIC line 40
+    view.set_selections([api.Region(at, at)])
+    c64.debugger.toggle_breakpoint(view)
+    built: list[Any] = []
+    c64.build(view, built.append)
+    ctx.drain()
+    c64.debugger.launch(built[0])
+    ctx.drain()
+    backend = ctx.dbg
+    bp_id = dbg.breakpoint_id(dbg.norm_path(tmp_path / "game.sbas"), 10)
+    zp = bytearray(16)
+    zp[0x39 - 0x2B : 0x3B - 0x2B] = (40).to_bytes(2, "little")
+    answers = iter([
+        {"clock": 1000, "hits": {bp_id: 1}, "memory": {"start": 0x0400, "bytes": "0102"}},
+        {"clock": 1500, "hits": {bp_id: 2}, "memory": {"start": 0x0400, "bytes": "0103"}},
+    ])  # fmt: skip
+
+    async def request(method: str, params: Any = None, **kw: Any) -> Any:
+        backend.calls.append((method, params))
+        if method == "basic_memory":
+            return {"zp": zp.hex(), "start": 0x0900, "bytes": ""}
+        if method == "state":
+            return {"registers": {"PC": 0xA7D8, "X": 0}, "code": {}, **next(answers)}
+        return {}
+
+    monkeypatch.setattr(backend, "request", request)
+    pane = ctx.panes["debug"]
+    backend.event({"kind": "resumed", "pc": 0xFD75})
+    states = []
+    for _ in range(2):
+        backend.event({"kind": "stopped", "pc": 0xA7D8, "hits": [bp_id]})
+        for _ in range(3):
+            ctx.drain()
+        states.append(pane.posted[-1])
+        backend.event({"kind": "resumed", "pc": 0xA7D8})
+    first, second = states
+    assert first["note"] == "BASIC line 40" and second["note"] == "BASIC line 40"
+    assert first["cycles"] is None and second["cycles"] == 500
+    assert first["memory"] == {"start": 0x0400, "bytes": "0102", "changed": []}
+    assert second["memory"]["changed"] == [1]  # $0401: 02 → 03
+    points = next(m for m in reversed(pane.posted) if m["kind"] == "points")
+    assert points["breakpoints"][0]["hits"] == 2
 
 
 def test_a_basic_error_is_shown() -> None:
