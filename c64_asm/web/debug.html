@@ -17,7 +17,9 @@
       <button id="instr" title="One instruction (Ctrl+F11); Over / Into / Out go by C lines in a C program">⇣ Instr</button>
       <button id="stop" title="Stop (Shift+F5)">■ Stop</button>
       <span id="status" class="muted"></span>
+      <span id="cycles" class="muted mono" title="CPU cycles since the stop before (VICE's stopwatch)"></span>
     </div>
+    <div id="hit" class="mono" hidden></div>
     <div id="main">
       <section id="left">
         <table id="regs" class="mono"></table>
@@ -25,22 +27,54 @@
         <table id="vars" class="mono" title="Global and static C variables (ld65's debug file)"></table>
         <div id="code" class="mono"></div>
       </section>
-      <section id="right">
-        <div class="bar">
-          <input id="addr" class="mono" size="6" value="$0400" title="Address ($hex or decimal)" />
-          <select id="preset" title="Jump to">
-            <option value="">…</option>
-            <option value="0000">zero page</option>
-            <option value="0100">stack</option>
-            <option value="0400">screen</option>
-            <option value="0801">BASIC / program</option>
-            <option value="d000">VIC-II</option>
-            <option value="d400">SID</option>
-            <option value="d800">color RAM</option>
-            <option value="dc00">CIA 1</option>
-          </select>
+      <section id="center">
+        <div class="bar tabs">
+          <button id="tab-memory" class="on" data-tab="memory">Memory</button>
+          <button id="tab-screen" data-tab="screen" title="The C64's screen from memory and the VIC-II's registers (drawn at each stop)">Screen</button>
+          <span class="gap"></span>
+          <span id="memtools">
+            <input id="addr" class="mono" size="10" value="$0400" title="Go to: $hex, decimal, a label or a C variable" />
+            <select id="preset" title="Jump to">
+              <option value="">…</option>
+              <option value="0000">zero page</option>
+              <option value="0100">stack</option>
+              <option value="0400">screen</option>
+              <option value="0801">BASIC / program</option>
+              <option value="d000">VIC-II</option>
+              <option value="d400">SID</option>
+              <option value="d800">color RAM</option>
+              <option value="dc00">CIA 1</option>
+            </select>
+            <select id="charset" title="The text column">
+              <option value="petscii">PETSCII</option>
+              <option value="screen">screen codes</option>
+            </select>
+          </span>
+          <label id="screentools" hidden><input id="boxes" type="checkbox" checked /> sprite boxes</label>
         </div>
-        <pre id="mem" class="mono"></pre>
+        <div id="memory" class="mono" title="Click a byte to change it (while stopped); bytes changed since the stop before are lit"></div>
+        <div id="screen" hidden>
+          <canvas id="canvas" width="384" height="272"></canvas>
+          <div id="vicinfo">
+            <table id="vic" class="mono"></table>
+            <table id="sprites" class="mono"></table>
+          </div>
+        </div>
+      </section>
+      <section id="points">
+        <div class="head">Watchpoints</div>
+        <div class="form">
+          <input id="wexpr" class="mono" placeholder="$D020, $0400-$07E7, label" title="An address, a range, a label or a C variable" />
+          <label title="Stop on reads"><input id="wr" type="checkbox" /> R</label>
+          <label title="Stop on writes"><input id="ww" type="checkbox" checked /> W</label>
+          <label title="Stop on execution"><input id="wx" type="checkbox" /> X</label>
+          <input id="wcond" class="mono" placeholder="if… (optional)" title="A condition VICE checks: A == $20, X > 5, @io:$d012 == $30" />
+          <button id="wadd">Add</button>
+        </div>
+        <table id="watches" class="mono list"></table>
+        <div class="head">Breakpoints</div>
+        <table id="bps" class="mono list"></table>
+        <div id="perror" class="error"></div>
       </section>
     </div>
   </body>

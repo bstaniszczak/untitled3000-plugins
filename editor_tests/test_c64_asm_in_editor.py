@@ -373,6 +373,106 @@ def test_a_ca65_file(frame: Any, tmp_path: Path) -> None:
     assert pump(lambda: plugin.debugger.session is None, timeout=TIMEOUT)
 
 
+HELLO_FLASH = (
+    '!to "pro.prg", cbm\n*= $0801\n'
+    "!byte $0c,$08,$0a,$00,$9e,$32,$30,$36,$31,$00,$00,$00\n"
+    "start   ldx #0\n"
+    "-       lda msg,x\n"
+    "        beq loop\n"
+    "        jsr $ffd2\n"
+    "        inx\n"
+    "        bne -\n"
+    "loop    inx\n"
+    "        stx $d020\n"  # line 11
+    "        jmp loop\n"
+    "msg     !byte $93, $48, $45, $4c, $4c, $4f, 0\n"
+)
+
+
+def test_watchpoints_and_the_screen(frame: Any, tmp_path: Path) -> None:
+    """The watchpoint list of the Debug pane (messages from the page, checked) and C64: Add
+    Watchpoint; with ACME and VICE, a write watchpoint on $D020 stops the program and names
+    the STX, the Screen tab draws HELLO, a byte typed into the memory view goes to VICE."""
+    path = tmp_path / "pro.asm"
+    path.write_text(HELLO_FLASH)
+    frame.open_file(path)
+    assert pump(lambda: frame.find_view(path.resolve()) is not None, timeout=TIMEOUT)
+    view = frame.find_view(path.resolve())
+    frame.focus_view(view)
+    assert pump(lambda: frame.context_keys().get("c64_asm.file") is True, timeout=TIMEOUT)
+    plugin = sys.modules["u3k_plugins.c64_asm.main"].PLUGIN
+    d = plugin.debugger
+    posted: list[Any] = []
+    real = d.pane.post
+    d.pane.post = lambda msg: (posted.append(msg), real(msg))
+    d.from_pane({"kind": "watch_add", "text": "$D020", "ops": "w"})
+    d.from_pane({"kind": "watch_add", "text": "$D020-", "ops": "w"})
+    d.from_pane({"kind": "watch_add", "text": ["$D020"], "ops": "w"})
+    assert [(w.start, w.ops) for w in d.watches] == [(0xD020, 2)]
+    assert posted[-1]["kind"] == "point_error"
+    lists = next(m for m in reversed(posted) if m["kind"] == "points")
+    assert lists["watches"][0]["range"] == "$D020" and lists["watches"][0]["ops"] == "W"
+    # the command on "$d020" in the code offers the accesses (a quick panel)
+    offered: list[Any] = []
+    window_type = type(plugin.ctx.window)
+    real_panel = window_type.quick_panel
+    window_type.quick_panel = lambda self, items, pick, **kw: offered.extend(items)
+    try:
+        line = view.PositionFromLine(10)
+        view.SetSelection(line + 13, line + 13)  # in "$d020" of "stx $d020"
+        assert frame.run_command("c64_asm.add_watchpoint")
+        assert pump(lambda: bool(offered), timeout=TIMEOUT), posted[-1]
+    finally:
+        window_type.quick_panel = real_panel
+    assert offered[0].text == "Write: $d020" and offered[0].hint == "$D020"
+    from untitled3000.core.keymap import KeyResolver
+
+    keys = KeyResolver(frame.app.keymap)
+    assert keys.feed("ctrl+f10", focused(frame)).binding is None  # only while stopped
+    if not (shutil.which("acme") and shutil.which("x64sc")):
+        return
+    posted.clear()
+    assert frame.run_command("c64_asm.debug")
+
+    def state() -> dict[str, Any] | None:
+        return next((m for m in reversed(posted) if m.get("kind") == "state"), None)
+
+    try:
+        assert pump(lambda: state() is not None, timeout=60), posted[-3:]
+        st = state()
+        assert st is not None and st["registers"]["PC"] == 0x081E
+        assert st["hit"] == (
+            "Watchpoint $D020 ($D020): write of $D020 by STX $d020 at $081B (pro.asm:11)"
+        ), st["hit"]
+        assert keys.feed("ctrl+f10", focused(frame)).binding.command == "c64_asm.run_to_cursor"  # type: ignore[union-attr]
+        posted.clear()
+        d.from_pane({"kind": "tab", "tab": "screen"})
+        assert pump(lambda: any(m.get("kind") == "screen" for m in posted), timeout=20)
+        screen = next(m for m in posted if m["kind"] == "screen")
+        assert dict(screen["info"])["Mode"] == "standard text"
+        import base64
+
+        pixels = base64.b64decode(screen["pixels"])
+        glyph_h = [0x66, 0x66, 0x66, 0x7E, 0x66, 0x66, 0x66, 0x00]
+        for r, bits in enumerate(glyph_h):  # HELLO's H, top left, from the character ROM
+            at = (36 + r) * 384 + 32
+            assert [p != 6 for p in pixels[at : at + 8]] == [
+                bool(bits & (0x80 >> i)) for i in range(8)
+            ]
+        posted.clear()
+        d.from_pane({"kind": "goto", "text": "$0400"})
+        assert pump(lambda: state() is not None, timeout=20)
+        posted.clear()
+        d.from_pane({"kind": "poke", "address": 0x0400, "value": 0x01})  # H becomes A
+        assert pump(lambda: state() is not None, timeout=20)
+        st = state()
+        assert st is not None and st["memory"]["bytes"][:4] == "0105"
+        assert 0 in st["memory"]["changed"]
+    finally:
+        frame.run_command("c64_asm.stop_debug")
+    assert pump(lambda: plugin.debugger.session is None, timeout=TIMEOUT)
+
+
 CHARSET_SRC = """\
 *= $2000
 font    !byte $3c,$66,$6e,$6e,$60,$62,$3c,$00  ; $00

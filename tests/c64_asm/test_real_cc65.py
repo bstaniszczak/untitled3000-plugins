@@ -15,7 +15,7 @@ import pytest
 from c64_asm import cc65, csupport, dbgfile
 from c64_asm.dbg_backend import server
 
-from .test_real_vice import FakeServer, free_port, wait
+from .test_real_vice import FakeServer, free_port, stopped_at, wait
 
 pytestmark = pytest.mark.skipif(shutil.which("cl65") is None, reason="cc65 is not installed")
 
@@ -156,7 +156,7 @@ def test_debug_a_c_program(tmp_path: Path, optimize: str) -> None:
         s.methods["breakpoints"]({"addresses": [bp]})
         s.methods["autostart"]({"path": str(build.prg)})
         s.methods["resume"](None)
-        assert wait(lambda: any(e == {"kind": "stopped", "pc": bp} for e in s.events), 30)
+        assert wait(lambda: any(stopped_at(e, bp) for e in s.events), 30)
 
         def step(mode: str) -> int | None:
             s.events.clear()

@@ -81,6 +81,7 @@ PROGRAM_KEYS = frozenset(
         "ld65_args",
         "c_check_on_save",
         "monitor_port",
+        "cycle_counter",
     }
 )
 DEFAULT_OUTPUT_DIR = "build"
@@ -809,6 +810,26 @@ class C64:
         """Stop debugging and close VICE."""
         self.debugger.stop()
 
+    def cmd_add_watchpoint(self, c: api.CommandContext) -> None:
+        """Watch an address, range, label or C variable: stop on its read, write or
+        execution."""
+        self.debugger.cmd_add_watch(c.view)
+
+    def cmd_edit_breakpoint(self, c: api.CommandContext) -> None:
+        """Give the caret line's breakpoint a condition or hits to ignore (in the pane)."""
+        if self.is_source(c.view):
+            self.debugger.edit_breakpoint(c.view)  # type: ignore[arg-type]
+
+    def cmd_run_to_cursor(self, c: api.CommandContext) -> None:
+        """Run to the caret's line and show the cycles it took."""
+        if c.view is not None:
+            self.debugger.run_to_cursor(c.view)
+
+    def cmd_show_screen(self, c: api.CommandContext) -> None:
+        """The Debug pane's Screen tab: the C64's screen and the VIC's registers."""
+        self.debugger.pane.focus()
+        self.debugger.post({"kind": "show_tab", "tab": "screen"})
+
     def cmd_toggle_debug_pane(self, c: api.CommandContext) -> None:
         """Show or hide the C64 Debug pane."""
         self.ctx.commands.execute("plugins.toggle_pane", {"pane": f"{NAME}.{DEBUG_PANE}"})
@@ -1092,6 +1113,10 @@ def activate(ctx: api.PluginContext) -> None:
         "step_out": c64.cmd_step_out,
         "stop_debug": c64.cmd_stop_debug,
         "toggle_debug_pane": c64.cmd_toggle_debug_pane,
+        "add_watchpoint": c64.cmd_add_watchpoint,
+        "edit_breakpoint": c64.cmd_edit_breakpoint,
+        "run_to_cursor": c64.cmd_run_to_cursor,
+        "show_screen": c64.cmd_show_screen,
         "sprite_editor": c64.cmd_sprite_editor,
         "build_disk": c64.cmd_build_disk,
         "step_instruction": c64.cmd_step_instruction,

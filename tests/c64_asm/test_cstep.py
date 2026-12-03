@@ -209,6 +209,21 @@ def test_c_step_is_quiet_until_it_stops(monkeypatch: pytest.MonkeyPatch) -> None
     assert s.events == [{"kind": "stopped", "pc": 0x203}]  # one stop, no resumes
 
 
+def test_c_step_holds_the_backend(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A C step keeps breakpoint / watchpoint changes (holding) out until it is done."""
+    s, client = backend(Fake(0x200), monkeypatch)
+    real = server.cstep.step
+    locked: list[bool] = []
+
+    def step(machine: Any, *args: Any) -> Any:
+        locked.append(machine.dbg.exclusive.locked())
+        return real(machine, *args)
+
+    monkeypatch.setattr(server.cstep, "step", step)
+    s.methods["c_step"]({"mode": "over"})
+    assert locked == [True] and not client.dbg.exclusive.locked()
+
+
 def test_c_step_lets_the_program_run(monkeypatch: pytest.MonkeyPatch) -> None:
     s, client = backend(Fake(0x20D), monkeypatch)
     assert s.methods["c_step"]({"mode": "over"})["kind"] == "running"

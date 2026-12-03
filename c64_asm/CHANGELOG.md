@@ -6,6 +6,46 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Debugger: watchpoints** (**C64: Add Watchpoint**, or the Debug pane's field): stop on
+  reads, writes or execution of an address or range (`$D020`, `$0400-$07E7`, a label of the
+  VICE labels file, a C global with its size), with a condition and hits to ignore; VICE
+  checkpoints with load / store / exec operations. The pane names the access: the
+  instruction before PC that made it (through X, Y and zero page pointers), read / write /
+  read+write, and its source line. They are set when the program reaches its BASIC line's
+  `SYS` address, so the KERNAL's reset does not stop on them (a breakpoint on that address
+  still stops there). A list with hits, enable, remove.
+- **Debugger: breakpoint conditions and hit counts** (**C64: Breakpoint Condition and Hit
+  Count**, or the pane's breakpoint list): a condition VICE checks at each hit (`X ==
+  $20`, `@io:$d012 == $30`, `RL > $80 && A != 0` …; only VICE's grammar characters, at most
+  80, balanced parentheses; what VICE refuses is shown) and hits to ignore (counted by the
+  backend, which resumes at once). The condition shows under the breakpoint's line.
+  Breakpoints and watchpoints changed while the program runs are sent without losing a
+  stop at one of them that comes in meanwhile.
+- **Debugger: memory editor**: click a byte in the pane's memory view while stopped and type
+  hex (VICE's memory set); bytes changed since the previous stop are lit; the go-to field
+  takes labels and C variables; PETSCII or screen code text.
+- **Debugger: the Screen tab** (**C64: Show Screen and VIC State**): the C64's screen drawn
+  from memory at each stop in the debugger backend (text and bitmap modes, scroll, 24 / 38
+  borders, sprites with priority; character ROM read through VICE's `rom` bank) and sent as
+  checked palette indices to a canvas; the VIC-II's registers decoded (mode, bank, screen
+  and charset addresses, `$D011` / `$D016` / `$D018` / `$D01A` / `$D019`, colours, raster
+  line and cycle) and a sprite table.
+- **Debugger: cycle counts** (off by default; setting `c64_asm.cycle_counter`, user
+  settings only): `+N cycles` since the previous stop in the pane, from VICE's stopwatch,
+  and **C64: Run to Cursor (Count Cycles)** (Ctrl+F10). VICE's binary monitor has no cycle
+  counter, so turning it on opens VICE's text monitor (no password, commands that write
+  files) on a second free port of 127.0.0.1 for the length of each debug session.
+
+### Fixed
+
+- A short or cut answer from VICE's monitor (registers, register names, banks, memory) is
+  an error of the debugger backend's, not a Python `struct.error` / `IndexError`; a memory
+  answer with fewer bytes than it says is an error too, not a shorter memory view.
+- Breakpoints changed during a C step (F10 / F11 in C) wait until the step ends, instead
+  of their monitor commands stopping and resuming the program in the middle of it.
+
 ## [0.3.0] - 2026-12-02
 
 ### Added
