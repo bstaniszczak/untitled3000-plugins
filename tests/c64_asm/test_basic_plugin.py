@@ -233,6 +233,49 @@ def test_build_writes_the_prg(tmp_path: Path) -> None:
     assert info is not None and info.number_for(10) == 40 and info.names["sc"] == "score"
 
 
+def test_run_never_hands_vice_a_labels_file_from_the_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A repository can ship build/game.vs next to game.bas: the BASIC build writes no labels,
+    so Run must not pass that file to VICE as -moncommands (monitor commands)."""
+    planted = tmp_path / "build" / "game.vs"
+    planted.parent.mkdir()
+    planted.write_text('save "x" 0 0000 ffff\n')
+    ctx, window, view, c64 = open_file(tmp_path, "game.bas", BAS.replace("gosub 99", "end"))
+    monkeypatch.setattr(plugin.asm, "find_program", lambda n: f"/bin/{n}" if n else None)
+    FakeVice.started.clear()
+    monkeypatch.setattr(plugin.subprocess, "Popen", FakeVice)
+    cmd(ctx, window, view, "run")
+    ctx.drain()
+    (argv,) = FakeVice.started
+    assert argv[0] == "/bin/x64sc" and argv[-1] == str(tmp_path / "build" / "game.prg")
+    assert "-moncommands" not in argv and str(planted) not in argv
+    built: list[Any] = []
+    c64.build(view, built.append)
+    ctx.drain()
+    assert built[0].labels is None
+
+
+def test_debug_never_hands_vice_a_labels_file_from_the_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    planted = tmp_path / "build" / "game.vs"
+    planted.parent.mkdir()
+    planted.write_text('save "x" 0 0000 ffff\n')
+    ctx, _, view, c64 = open_file(tmp_path, "game.sbas", SBAS)
+    FakeVice.started.clear()
+    monkeypatch.setattr(dbg.subprocess, "Popen", FakeVice)
+    monkeypatch.setattr(dbg.asm, "find_program", lambda n: f"/bin/{n}")
+    built: list[Any] = []
+    c64.build(view, built.append)
+    ctx.drain()
+    c64.debugger.launch(built[0])
+    ctx.drain()
+    (argv,) = FakeVice.started
+    assert "-binarymonitor" in argv
+    assert "-moncommands" not in argv and str(planted) not in argv
+
+
 def test_build_errors(tmp_path: Path) -> None:
     ctx, window, view, c64 = open_file(
         tmp_path, "game.bas", "10 print\n5 print\n", basic_files="always"

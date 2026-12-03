@@ -247,7 +247,7 @@ class Debugger:
         argv = [exe, "-binarymonitor", "-binarymonitoraddress", f"ip4://{HOST}:{port}"]
         argv += asm.REAL_SPEED
         argv += [str(x) for x in extra] if isinstance(extra, list) else []
-        if build.labels.exists():
+        if build.labels is not None and build.labels.exists():
             argv += ["-moncommands", str(build.labels)]
         try:
             proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,

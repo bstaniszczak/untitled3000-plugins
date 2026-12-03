@@ -887,7 +887,6 @@ def build_basic(
             info.lines.setdefault(ln.number, ln.index + 1)
             info.numbers[ln.index + 1] = ln.number
     prg = folder / (source.stem + ".prg")
-    labels = folder / (source.stem + ".vs")
     if asm.linked([prg]):
         return f"{prg} is a symbolic link: not written through (delete it)", None, problems
     folder.mkdir(parents=True, exist_ok=True)
@@ -901,7 +900,9 @@ def build_basic(
             first = next(p for p in program.problems if p.severity == "error")
             return f"BASIC line {first.line + 1}: {first.message}", None, problems
         prg.write_bytes(data)
-    return asm.Build("basic", [], prg, labels, None, source), info, problems
+    # no labels: the build writes none, and a .vs file found in the folder (a cloned repo's)
+    # would be played to VICE as monitor commands
+    return asm.Build("basic", [], prg, None, None, source), info, problems
 
 
 def run_petcat(petcat: str, listing: str, prg: Path, info: BasicInfo) -> str:

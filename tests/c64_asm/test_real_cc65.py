@@ -62,7 +62,8 @@ def test_build(tmp_path: Path) -> None:
                                                        src / "build")  # fmt: skip
     assert code == 0, output
     assert not isinstance(build, str) and build.prg.read_bytes()[:2] == b"\x01\x08"
-    assert build.debug_info is not None and build.debug_info.exists() and build.labels.exists()
+    assert build.debug_info is not None and build.debug_info.exists() and build.labels is not None
+    assert build.labels.exists()
     assert "._main" in build.labels.read_text()
     assert messages == []
     # nothing written next to the sources
