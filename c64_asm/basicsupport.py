@@ -62,6 +62,9 @@ KEY_COLOR = {"mnemonic": COLORS["keyword"], "number": COLORS["number"],
              "comment": COLORS["comment"], "directive": COLORS["variable"]}  # fmt: skip
 ANALYSE_DELAY = 0.25
 MAX_LIVE_CHARS = 400_000
+# the caret's line that hover, F12 and references read on the GUI thread (a BASIC line
+# is at most 80 characters on the C64; a longer one is no program line)
+MAX_LINE_CHARS = 4000
 MAX_PRG = 0x10000 + 2  # a .prg opened as a listing
 C64_SUFFIXES = {".prg", ".d64", ".t64", ".asm", ".a65", ".s65", ".tas", ".6502", ".65s", ".sbas"}
 MAX_FOLDER_ENTRIES = 2000
@@ -198,6 +201,7 @@ class BasicSupport:
         # runs on every caret move, hover and command check (main.is_source)
         self.hints: dict[int, tuple[tuple[int, int], bool]] = {}
         self.gen = GeneratedView(self)
+        self.state_seq = 0  # the latest BASIC stop shown (show_state): older answers drop
 
     # -- which files ------------------------------------------------------------------------------
     def files_setting(self) -> str:
@@ -401,6 +405,8 @@ class BasicSupport:
             return None
         line_no = view.line_of(pos)
         region = view.line_region(line_no)
+        if region.b - region.a > MAX_LINE_CHARS:
+            return None
         text = view.substr(region)
         col = pos - region.a
         if is_sbas(view):
@@ -537,6 +543,8 @@ class BasicSupport:
             return None
         line_no = view.line_of(pos)
         region = view.line_region(line_no)
+        if region.b - region.a > MAX_LINE_CHARS:
+            return None
         text = view.substr(region)
         col = pos - region.a
         if is_sbas(view):
@@ -546,13 +554,17 @@ class BasicSupport:
             out = result.output if result is not None else None
             if t is None or out is None or t.text not in out.label_lines:
                 return None
-            return [api.Location(view.path, out.label_lines[t.text], 0)]
-        line = basic.crunch(text, line_no)
-        target = next((t for t in line.targets if t.start <= col <= t.end), None)
-        if target is None:
+            found = out.label_lines[t.text]
+        else:
+            line = basic.crunch(text, line_no)
+            target = next((t for t in line.targets if t.start <= col <= t.end), None)
+            if target is None:
+                return None
+            found = self.line_with_number(view, target.number)
+        # the analysis may be a little older than the text (lines deleted since)
+        if found is None or found >= view.line_count():
             return None
-        found = self.line_with_number(view, target.number)
-        return [api.Location(view.path, found, 0)] if found is not None else None
+        return [api.Location(view.path, found, 0)]
 
     def cmd_references(self, c: api.CommandContext) -> None:
         """List the lines that jump to the caret's line (or label)."""
@@ -563,13 +575,18 @@ class BasicSupport:
             return
         sel = view.selections()
         line_no = view.line_of(sel[0].b) if sel else 0
-        text = view.substr(view.line_region(line_no))
-        col = (sel[0].b - view.line_region(line_no).a) if sel else 0
+        region = view.line_region(line_no)
+        if region.b - region.a > MAX_LINE_CHARS:
+            window.status_message(f"C64: the caret's line is over {MAX_LINE_CHARS} characters")
+            return
+        text = view.substr(region)
+        col = (sel[0].b - region.a) if sel else 0
         items: list[api.QuickItem] = []
         if is_sbas(view):
             result = self.results.get(view.id)
             out = result.output if result is not None else None
             if out is None:
+                window.status_message("C64: the file is still being analysed; try again")
                 return
             toks = sbasic.lex([(line_no, text)], [])
             name = next((t.text for t in toks if t.kind == "name" and t.col <= col <= t.end), "")
@@ -580,7 +597,7 @@ class BasicSupport:
                 window.status_message("C64: put the caret on a label")
                 return
             for r in out.refs:
-                if r.label == name:
+                if r.label == name and r.line < view.line_count():
                     items.append(api.QuickItem(view.substr(view.line_region(r.line)).strip(),
                                                f"line {r.line + 1}", (r.line, r.col)))  # fmt: skip
             what = name
@@ -596,6 +613,8 @@ class BasicSupport:
                 window.status_message("C64: the file is still being analysed; try again")
                 return
             for index, t in uses:
+                if index >= view.line_count():  # the analysis is older than the text
+                    continue
                 items.append(api.QuickItem(view.substr(view.line_region(index)).strip(),
                                            f"line {index + 1}", (index, t.start)))  # fmt: skip
             what = f"line {number}"
@@ -858,8 +877,23 @@ class BasicSupport:
         """A stop in a BASIC program: the machine's state as for assembly, the line being
         run (CURLIN) shown in the source, and the program's variables. ``common``: what the
         debugger shows for every program (the memory window with its changed bytes, the
-        cycles since the stop before, what stopped it), posted with it."""
+        cycles since the stop before, what stopped it), posted with it.
+
+        The variables are a second request (``basic_memory``): it is sent only while the
+        program is still stopped at this stop (a memory read would stop a running program),
+        and its answer is dropped when the program went on meanwhile or a later stop's state
+        came first (two quick F10 stops answer in any order)."""
         from . import disasm
+
+        if dbg.session is not session or not session.stopped:
+            return  # the program went on (F5 / F10) before this state arrived
+        stop = session.stops
+        self.state_seq += 1
+        seq = self.state_seq
+
+        def current() -> bool:
+            return (dbg.session is session and session.stopped and session.stops == stop
+                    and self.state_seq == seq)  # fmt: skip
 
         info: BasicInfo | None = session.basic
         regs = state.get("registers", {})
@@ -880,7 +914,7 @@ class BasicSupport:
             error = error_text(int(regs.get("X", 0)))
 
         def decoded(result: tuple[int | None, list[dict[str, Any]]]) -> None:
-            if dbg.session is not session:
+            if not current():
                 return
             line, variables = result
             where = None
@@ -898,6 +932,8 @@ class BasicSupport:
                 dbg.show_pc(info.source, where["line"])
 
         def got(answer: Any) -> None:
+            if not current() or (isinstance(answer, dict) and answer.get("running")):
+                return
             self.ctx.run_async(lambda: decode_variables(answer, info), on_done=decoded,
                                on_error=lambda _e: None)  # fmt: skip
 

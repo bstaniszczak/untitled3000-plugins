@@ -357,34 +357,43 @@ def test_changes_while_the_program_runs() -> None:
 
 def test_basic_line_breakpoints_count_hits() -> None:
     """BASIC line checkpoints are points too: hit counts by id, ignored hits resumed at
-    once; a user's condition is refused (reported), the error checkpoint is not a point."""
+    once; a user's condition is refused (reported) and that point left out, so it never
+    stops unconditionally; the error checkpoint is not a point."""
     dbg, client, notes = backend()
     answer = dbg.basic_breakpoints({"items": [
         {"line": 40, "id": "b40", "ignore": 1},
         {"line": 20, "id": "b20", "condition": "A == 1"},
         {"line": 40, "id": "dup"},
     ], "errors": True})  # fmt: skip
-    assert answer["numbers"] == [1, 2, 3]
+    assert answer["numbers"] == [1, 2]
     assert set(answer["errors"]) == {"b20"} and "no condition" in answer["errors"]["b20"]
-    assert ("condition", 1, "(@cpu:$39 == $14) && (@cpu:$3a == $00)") in client.calls
-    assert ("condition", 2, "(@cpu:$39 == $28) && (@cpu:$3a == $00)") in client.calls
-    assert ("condition", 3, "@cpu:$3a != $ff") in client.calls
-    assert dbg.points[2] == server.Point("b40", 1) and 3 not in dbg.points
-    dbg.on_event(hit(2))
+    assert not any("$14" in str(c) for c in client.calls)  # no checkpoint for line 20
+    assert ("condition", 1, "(@cpu:$39 == $28) && (@cpu:$3a == $00)") in client.calls
+    assert ("condition", 2, "@cpu:$3a != $ff") in client.calls
+    assert dbg.points[1] == server.Point("b40", 1) and 2 not in dbg.points
+    dbg.on_event(hit(1))
     dbg.on_event(STOP)  # ignored
     assert notes.events == [] and wait_for(lambda: client.calls[-1] == ("resume",))
-    dbg.on_event(hit(2))
+    dbg.on_event(hit(1))
     dbg.on_event(STOP)
     assert notes.events == [{"kind": "stopped", "pc": 0x810, "hits": ["b40"]}]
     assert dbg.hits["b40"] == 2
-    dbg.on_event(hit(3))  # a BASIC error: told, no point
+    dbg.on_event(hit(2))  # a BASIC error: told, no point
     dbg.on_event(STOP)
     assert notes.events[-1] == {"kind": "stopped", "pc": 0x810}
     # replaced: every old one deleted; the old form (lines) still works
     client.calls.clear()
-    assert dbg.basic_breakpoints({"lines": [10]})["numbers"] == [4]
-    assert {("delete", 1), ("delete", 2), ("delete", 3)} <= set(client.calls)
-    assert dbg.points[4].id == "basic:10" and dbg.basic_error is None
+    assert dbg.basic_breakpoints({"lines": [10]})["numbers"] == [3]
+    assert {("delete", 1), ("delete", 2)} <= set(client.calls)
+    assert dbg.points[3].id == "basic:10" and dbg.basic_error is None
+
+
+def test_no_basic_memory_read_while_the_program_runs() -> None:
+    """A memory read would stop a running program: ``basic_memory`` reads nothing then."""
+    dbg, client, notes = backend()
+    dbg.on_event(vm.Message(vm.RESUMED, 0, vm.EVENT_ID, b"\x10\x08"))
+    assert dbg.basic_memory() == {"running": True}
+    assert client.calls == [] and notes.events == [{"kind": "resumed", "pc": 0x810}]
 
 
 def test_a_new_connection_forgets_the_old_vices_checkpoints(
@@ -412,6 +421,41 @@ def test_a_new_connection_forgets_the_old_vices_checkpoints(
     assert dbg.basic == [] and dbg.basic_error is None and dbg.temporary == []
     dbg.basic_breakpoints({"lines": [20]})
     assert not any(c[0] == "delete" for c in new.calls)  # nothing of the old VICE's
+
+
+def test_an_old_connections_closed_event_does_not_end_the_new_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``connect`` closes the earlier connection; its reader then reports ``closed``, which
+    must not reach the editor as the end of the new session."""
+    dbg, _, notes = backend()
+    dbg.client = None
+    readers: list[Any] = []
+
+    class NewClient(FakeClient):
+        def register_names(self) -> dict[int, str]:
+            return {}
+
+        def banks(self) -> dict[str, int]:
+            return {}
+
+        def close(self) -> None:
+            self.closed = True
+
+    def connect(host: str, port: int, on_event: Any, **kw: Any) -> NewClient:
+        readers.append(on_event)
+        return NewClient()
+
+    monkeypatch.setattr(vm.Client, "connect", connect)
+    dbg.server.cancelled = lambda: False  # type: ignore[attr-defined]
+    closed = vm.Message(-1, 0, vm.EVENT_ID, b"")
+    dbg.connect({"port": 6502})
+    dbg.connect({"port": 6503})
+    readers[0](closed)  # the first connection's reader, after close()
+    readers[0](STOP)
+    assert notes.events == []
+    readers[1](closed)
+    assert notes.events == [{"kind": "closed"}]
 
 
 def test_poke_checks() -> None:

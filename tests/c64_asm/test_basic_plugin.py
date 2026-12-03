@@ -202,6 +202,42 @@ def test_definition_and_references(tmp_path: Path) -> None:
     assert [i.text for i in items] == ["30 goto 10"] and "line 10" in placeholder
 
 
+def test_definition_checks_a_stale_line_is_still_in_the_file(tmp_path: Path) -> None:
+    """The analysis may be a little older than the text: a line it names past the end of
+    the file is no place to go to."""
+    _, _, view, c64 = open_file(tmp_path, "game.bas", BAS)
+    text = view.text()
+    c64.basic.results[view.id].numbered[10] = view.line_count() + 5
+    assert c64.basic.definition(view, text.index("goto 10") + 6) is None
+    _, _, sview, c64 = open_file(tmp_path, "game.sbas", SBAS)
+    stext = sview.text()
+    c64.basic.results[sview.id].output.label_lines["main"] = sview.line_count()  # type: ignore[union-attr]
+    assert c64.basic.definition(sview, stext.index("goto main") + 6) is None
+
+
+def test_structured_references_before_the_first_analysis(tmp_path: Path) -> None:
+    ctx, window, view, c64 = open_file(tmp_path, "game.sbas", SBAS)
+    del c64.basic.results[view.id]
+    view.set_selections([api.Region(view.text().index("main:"), view.text().index("main:"))])
+    cmd(ctx, window, view, "basic_references")
+    assert window.statuses[-1] == "C64: the file is still being analysed; try again"
+    assert window.panels == []
+
+
+def test_a_very_long_caret_line_is_not_crunched(tmp_path: Path) -> None:
+    """Hover, F12 and references read only the caret's line on the GUI thread, and not
+    one over MAX_LINE_CHARS."""
+    long = "30 goto 10:rem " + "x" * basicsupport.MAX_LINE_CHARS
+    ctx, window, view, c64 = open_file(tmp_path, "game.bas", BAS + long + "\n")
+    at = view.text().index("goto 10:rem") + 6
+    assert c64.basic.hover(view, at) is None
+    assert c64.basic.definition(view, at) is None
+    view.set_selections([api.Region(at, at)])
+    cmd(ctx, window, view, "basic_references")
+    assert "over 4000 characters" in window.statuses[-1] and window.panels == []
+    assert c64.basic.definition(view, view.text().index("goto 10") + 6) is not None
+
+
 def test_renumber(tmp_path: Path) -> None:
     ctx, window, view, _ = open_file(tmp_path, "game.bas", BAS)
     cmd(ctx, window, view, "renumber_basic", start=100, step=5)
@@ -573,6 +609,95 @@ def test_a_basic_stop_keeps_hit_counts_cycles_and_changed_bytes(
     assert second["memory"]["changed"] == [1]  # $0401: 02 → 03
     points = next(m for m in reversed(pane.posted) if m["kind"] == "points")
     assert points["breakpoints"][0]["hits"] == 2
+
+
+def basic_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lines: list[int]
+) -> tuple[Ctx, plugin.C64, Any, list[tuple[str, Any]]]:
+    """A BASIC program under the debugger; its ``basic_memory`` answers report the BASIC
+    lines ``lines`` one after the other."""
+    ctx, _, view, c64 = open_file(tmp_path, "game.sbas", SBAS)
+    monkeypatch.setattr(dbg.subprocess, "Popen", FakeVice)
+    monkeypatch.setattr(dbg.asm, "find_program", lambda n: f"/bin/{n}")
+    built: list[Any] = []
+    c64.build(view, built.append)
+    ctx.drain()
+    c64.debugger.launch(built[0])
+    ctx.drain()
+    backend = ctx.dbg
+    calls: list[tuple[str, Any]] = []
+    answers = iter(lines)
+
+    async def request(method: str, params: Any = None, **kw: Any) -> Any:
+        calls.append((method, params))
+        if method == "basic_memory":
+            zp = bytearray(16)
+            zp[0x39 - 0x2B : 0x3B - 0x2B] = next(answers).to_bytes(2, "little")
+            return {"zp": zp.hex(), "start": 0x0900, "bytes": ""}
+        if method == "state":
+            return {"registers": {"PC": 0xA7D8, "X": 0}, "code": {}, "memory": {}}
+        return {}
+
+    monkeypatch.setattr(backend, "request", request)
+    backend.event({"kind": "resumed", "pc": 0xFD75})  # after our resume
+    return ctx, c64, backend, calls
+
+
+def notes(ctx: Ctx) -> list[str]:
+    return [m["note"] for m in ctx.panes["debug"].posted if m.get("kind") == "state"]
+
+
+def test_no_memory_read_after_the_program_went_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F5 / F10 between a stop and its answers: no ``basic_memory`` request (a memory read
+    would stop the running program) and nothing shown for that stop."""
+    ctx, _, backend, calls = basic_session(tmp_path, monkeypatch, [40, 40])
+    backend.event({"kind": "stopped", "pc": 0xA7D8})
+    backend.event({"kind": "resumed", "pc": 0xA7D8})  # before the state's answer
+    for _ in range(3):
+        ctx.drain()
+    assert [m for m, _ in calls] == ["state"] and notes(ctx) == []
+    # resumed after the memory request was sent: its answer is dropped
+    backend.event({"kind": "stopped", "pc": 0xA7D8})
+    ctx.drain()  # the state, which sends basic_memory
+    backend.event({"kind": "resumed", "pc": 0xA7D8})
+    for _ in range(3):
+        ctx.drain()
+    assert [m for m, _ in calls] == ["state", "state", "basic_memory"] and notes(ctx) == []
+
+
+def test_an_older_stops_variables_do_not_replace_a_newer_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two quick F10 stops: the first stop's variables, decoded after the second stop came,
+    are dropped; the pane shows the line of the latest stop."""
+    ctx, _, backend, _ = basic_session(tmp_path, monkeypatch, [30, 40])
+    backend.event({"kind": "stopped", "pc": 0xA7D8})
+    ctx.drain()  # the state: basic_memory sent
+    ctx.drain()  # its answer: decoding queued
+    backend.event({"kind": "resumed", "pc": 0xA7D8})
+    backend.event({"kind": "stopped", "pc": 0xA7D8})
+    ctx.pending.reverse()  # the second stop's state answers before the first is decoded
+    for _ in range(3):
+        ctx.drain()
+    assert notes(ctx) == ["BASIC line 40"]
+
+
+def test_a_second_state_of_the_same_stop_wins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The state read twice at one stop (a byte typed into the memory view): an older
+    answer decoded last does not replace the newer one."""
+    ctx, c64, backend, _ = basic_session(tmp_path, monkeypatch, [30, 40])
+    backend.event({"kind": "stopped", "pc": 0xA7D8})
+    ctx.drain()  # the first state: basic_memory sent
+    c64.debugger.refresh()
+    ctx.drain()  # the first memory answer (decoding queued) and the second state
+    ctx.pending.reverse()  # the second memory answer first, then the first decoded
+    for _ in range(2):
+        ctx.drain()
+    assert notes(ctx) == ["BASIC line 40"]
 
 
 def test_a_basic_error_is_shown() -> None:

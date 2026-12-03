@@ -38,7 +38,8 @@ Methods (params → result):
   routine ($A437, X = the error) while a program runs; ``basic_step`` — runs to the
   start of the next BASIC line (a temporary checkpoint, gone at the next ``state`` /
   ``resume``); ``basic_memory`` → ``{zp, start, bytes}`` — the zero page pointers
-  $2B-$3A and the memory from TXTTAB to MEMSIZ (the program, its variables and strings).
+  $2B-$3A and the memory from TXTTAB to MEMSIZ (the program, its variables and strings);
+  ``{running: true}`` and no read while the program runs (a read would stop it).
 * ``quit`` — closes VICE.
 
 Notifications to the editor: ``event`` ``{kind: stopped|resumed|jam|closed, pc?, hits?}``
@@ -116,13 +117,16 @@ class Debugger:
         self.held: list[dict[str, Any]] | None = None  # holding: stops at user points
         self.stops = 0
         self.cond = threading.Condition()
+        self.generation = 0  # the connection to VICE: an older one's events are dropped
 
     def need(self) -> vm.Client:
         if self.client is None or self.client.closed:
             raise self.server.Error(NOT_CONNECTED, "not connected to VICE")
         return self.client
 
-    def on_event(self, msg: vm.Message) -> None:
+    def on_event(self, msg: vm.Message, generation: int | None = None) -> None:
+        if generation is not None and generation != self.generation:
+            return  # an earlier connection's reader (its ``closed`` is not this session's end)
         info = vm.describe_event(msg, self.names)
         if info is None:
             return
@@ -219,7 +223,10 @@ class Debugger:
         host = str(params.get("host") or "127.0.0.1")
         port = int(params.get("port") or 6502)
         deadline = time.monotonic() + float(params.get("timeout") or 15.0)
-        # an earlier VICE's connections and checkpoint numbers (other checkpoints in this one)
+        # an earlier VICE's connections and checkpoint numbers (other checkpoints in this one);
+        # its reader still reports ``closed``: a new generation drops that
+        self.generation += 1
+        generation = self.generation
         self.close()
         self.basic, self.basic_error, self.temporary, self.pending = [], None, [], []
         last: Exception | None = None
@@ -227,7 +234,9 @@ class Debugger:
             if self.server.cancelled():
                 break
             try:
-                self.client = vm.Client.connect(host, port, self.on_event, timeout=2.0)
+                self.client = vm.Client.connect(
+                    host, port, lambda msg: self.on_event(msg, generation), timeout=2.0
+                )
                 break
             except OSError as e:
                 last = e
@@ -474,8 +483,9 @@ class Debugger:
     def basic_breakpoints(self, params: dict[str, Any]) -> dict[str, Any]:
         """The BASIC line checkpoints: ``items`` ``[{line, id, ignore?, condition?}]`` (or
         ``lines``). They are points like the breakpoints (hits counted by id, ``ignore``
-        hits resumed at once); a user's condition is refused (the checkpoint's condition is
-        the CURLIN test, and the registers mean nothing on a BASIC line)."""
+        hits resumed at once); a user's condition is refused and that point left out (the
+        checkpoint's condition is the CURLIN test, and the registers mean nothing on a BASIC
+        line)."""
         self.need()
         items = params.get("items")
         if items is None:
@@ -489,8 +499,9 @@ class Debugger:
         for line in sorted(by_line)[:MAX_BASIC_BREAKPOINTS]:
             item = by_line[line]
             pid = str(item.get("id") or f"basic:{line}")[:MAX_ID]
-            if str(item.get("condition") or "").strip():
+            if str(item.get("condition") or "").strip():  # left out, as replace() does
                 errors[pid] = "a breakpoint on a BASIC line takes no condition (hits to ignore do)"
+                continue
             lo, hi = line & 0xFF, line >> 8
             curlin = f"(@cpu:$39 == ${lo:02x}) && (@cpu:$3a == ${hi:02x})"
             points.append(({"id": pid, "ignore": item.get("ignore"), "condition": curlin},
@@ -523,6 +534,8 @@ class Debugger:
 
     def basic_memory(self) -> dict[str, Any]:
         c = self.need()
+        if self.running:  # a read would stop the program: the editor drops this answer
+            return {"running": True}
         zp = self.run(c.memory, 0x2B, 0x3A)
         start = zp[0] | zp[1] << 8
         top = min(zp[0x37 - 0x2B] | zp[0x38 - 0x2B] << 8, BASIC_END)

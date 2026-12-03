@@ -83,6 +83,18 @@ All notable changes to this plugin are documented here. The format follows
   new VICE, and a stale text monitor no longer turns the cycle counter off.
 - A short or cut answer from VICE's monitor (registers, register names, banks, memory) is
   an error of the debugger backend's, not a Python `struct.error` / `IndexError`.
+- A stop in a BASIC program reads its variables (`basic_memory`) only while the program is
+  still stopped at that stop: pressing F5 / F10 before the answer no longer makes the
+  read stop the running program (the backend also refuses the read while it runs), and of
+  two quick stops the older one's line and variables are dropped rather than shown last.
+- F12 in a BASIC file checks that the line from the analysis (a little older than the
+  text) is still in the file; hover, F12 and **Find BASIC References** skip a caret line
+  over 4000 characters; **Find BASIC References** in a `.sbas` file before its first
+  analysis says it is still being analysed instead of doing nothing.
+- A breakpoint on a BASIC line with a condition is left out (it stopped on every pass
+  while the pane showed the error), as a refused condition is for other breakpoints.
+- The debugger backend drops the events of an earlier VICE connection: closing it when a
+  new session connects no longer ends the new session.
 
 ## [0.3.0] - 2026-12-02
 

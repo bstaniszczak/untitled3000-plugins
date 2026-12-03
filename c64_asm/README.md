@@ -443,8 +443,9 @@ characters. No tool is needed: tokenizing, listing and renumbering are the plugi
    strings (`C$`) and arrays (`D(3)`: the first elements) — read from the C64's memory,
    with the registers and memory as for assembly (the bytes changed since the stop before
    lit, `+N cycles` since then, watchpoints). The pane's breakpoint list shows each BASIC
-   line's hits and takes hits to ignore (`2`: it stops on the third pass); a condition is
-   not used on a BASIC line (the pane says so). **F10** / **F11** run to the next BASIC
+   line's hits and takes hits to ignore (`2`: it stops on the third pass); a BASIC line
+   takes no condition: a breakpoint with one is left out until you remove the condition
+   (the pane says so). **F10** / **F11** run to the next BASIC
    line (Shift+F11 has no meaning in BASIC), **F5** continues. A BASIC error (`?DIVISION
    BY ZERO`) stops the program too: the pane shows the error and the line it happened in.
 
@@ -791,7 +792,9 @@ not resolved).
 BASIC: only BASIC V2 (no BASIC 7.0 / Simons' BASIC keywords); the variables view shows the
 first 12 elements of an array and 40 characters of a string; there is no step out in
 BASIC; a stop shows the line about to run, not the statement within a packed line; a
-breakpoint on a BASIC line takes hits to ignore but no condition. A
+breakpoint on a BASIC line takes hits to ignore but no condition. Two breakpoints whose
+source lines land in the same BASIC line (a structured file packs several statements into
+one) are one stop: only the topmost of them counts hits and uses its hits to ignore. A
 structured file's `ON … GOSUB` / `GOSUB` targets must be labels; `RESTORE` cannot go to a
 line in BASIC V2.
 
