@@ -1,0 +1,380 @@
+/* The settings tree: the editor's theme variables (set on <html>), light and dark. */
+:root {
+  color-scheme: light dark;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--u3k-bg, #1e1e1e);
+  color: var(--u3k-fg, #d4d4d4);
+  font-family: var(--u3k-font, system-ui, sans-serif);
+  font-size: var(--u3k-font-size, 13px);
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: var(--u3k-input-fg, var(--u3k-fg));
+  background: var(--u3k-input-bg, var(--u3k-bg));
+  border: 1px solid var(--u3k-border, #444);
+  border-radius: 3px;
+  padding: 1px 5px;
+}
+
+button {
+  cursor: pointer;
+  background: var(--u3k-panel-bg, var(--u3k-bg));
+  color: var(--u3k-panel-fg, var(--u3k-fg));
+}
+
+button:hover:not(:disabled) {
+  background: var(--u3k-hover, #2a2d2e);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 2px solid var(--u3k-accent, #0e639c);
+  outline-offset: 1px;
+}
+
+.bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--u3k-border, #444);
+  flex-wrap: wrap;
+}
+
+.bar .grow {
+  flex: 1;
+  min-width: 120px;
+}
+
+.right {
+  margin-left: auto;
+}
+
+.check {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.check input {
+  margin: 0;
+}
+
+.switch {
+  display: inline-flex;
+}
+
+.switch button {
+  border-radius: 0;
+}
+
+.switch button:first-child {
+  border-radius: 3px 0 0 3px;
+}
+
+.switch button:last-child {
+  border-radius: 0 3px 3px 0;
+  margin-left: -1px;
+}
+
+.switch button[aria-pressed="true"] {
+  background: var(--u3k-accent, #0e639c);
+  color: #fff;
+  border-color: var(--u3k-accent, #0e639c);
+}
+
+.muted {
+  color: var(--u3k-muted, #888);
+}
+
+.status {
+  padding: 4px 8px;
+}
+
+.banner {
+  padding: 4px 8px;
+  color: var(--u3k-warning, #cca700);
+  border-bottom: 1px solid var(--u3k-border, #444);
+}
+
+#tree {
+  flex: 1;
+  overflow: auto;
+  padding: 4px 0 40px;
+}
+
+/* -- rows ------------------------------------------------------------------------------ */
+.row {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 1px 8px 1px calc(8px + var(--depth, 0) * 16px);
+  min-height: 22px;
+  box-sizing: border-box;
+}
+
+.row:hover,
+.row.cur {
+  background: var(--u3k-hover, #2a2d2e);
+}
+
+.row:focus-visible {
+  outline-offset: -2px;
+}
+
+.twisty {
+  display: inline-block;
+  width: 14px;
+  flex: none;
+  text-align: center;
+  cursor: pointer;
+  color: var(--u3k-muted, #888);
+  user-select: none;
+}
+
+.twisty::before {
+  content: "\25B8";
+}
+
+.row[aria-expanded="true"] > .twisty::before {
+  content: "\25BE";
+}
+
+.twisty.leaf {
+  cursor: default;
+}
+
+.twisty.leaf::before {
+  content: "";
+}
+
+.name {
+  font-family: var(--u3k-mono, ui-monospace, monospace);
+  font-size: var(--u3k-mono-size, 12px);
+  white-space: nowrap;
+}
+
+.name.emph {
+  font-weight: 600;
+}
+
+.group > .row .name {
+  font-weight: 600;
+  font-family: inherit;
+  font-size: inherit;
+}
+
+.colon {
+  color: var(--u3k-muted, #888);
+}
+
+.sum {
+  font-family: var(--u3k-mono, ui-monospace, monospace);
+  font-size: var(--u3k-mono-size, 12px);
+  color: var(--u3k-muted, #888);
+}
+
+.val {
+  font-family: var(--u3k-mono, ui-monospace, monospace);
+  font-size: var(--u3k-mono-size, 12px);
+}
+
+input.val {
+  min-width: 6ch;
+  width: min(36ch, 50%);
+}
+
+input.val.num {
+  width: 14ch;
+}
+
+.t-string {
+  color: #3a8f4a;
+}
+
+.t-number {
+  color: #2a6fb5;
+}
+
+.t-boolean {
+  color: #b5681f;
+}
+
+.t-null {
+  color: var(--u3k-muted, #888);
+  font-style: italic;
+}
+
+[data-theme="dark"] .t-string {
+  color: #8cc98a;
+}
+
+[data-theme="dark"] .t-number {
+  color: #7fb4ea;
+}
+
+[data-theme="dark"] .t-boolean {
+  color: #e0a35c;
+}
+
+.inherited .val,
+.inherited .sum {
+  opacity: 0.6;
+}
+
+.badge {
+  font-size: 0.8em;
+  padding: 0 5px;
+  border: 1px solid var(--u3k-border, #444);
+  border-radius: 8px;
+  color: var(--u3k-muted, #888);
+  white-space: nowrap;
+}
+
+.badge.ignored {
+  color: var(--u3k-warning, #cca700);
+  border-color: var(--u3k-warning, #cca700);
+}
+
+.dot {
+  color: var(--u3k-accent, #0e639c);
+}
+
+.origin {
+  font-size: 0.8em;
+  color: var(--u3k-muted, #888);
+}
+
+.actions {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 2px;
+  visibility: hidden;
+}
+
+.row:hover .actions,
+.row:focus-within .actions,
+.row.cur .actions {
+  visibility: visible;
+}
+
+.actions button {
+  padding: 0 5px;
+  line-height: 1.4;
+}
+
+.desc,
+.effnote,
+.err,
+.sep {
+  padding: 0 8px 0 calc(8px + var(--depth, 0) * 16px + 18px);
+}
+
+.desc {
+  color: var(--u3k-muted, #888);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.92em;
+  margin-bottom: 2px;
+}
+
+.nodesc .desc {
+  display: none;
+}
+
+.effnote {
+  color: var(--u3k-info, #3794ff);
+  font-size: 0.9em;
+}
+
+.err {
+  color: var(--u3k-error, #f14c4c);
+  font-size: 0.92em;
+  white-space: pre-wrap;
+}
+
+.sep {
+  margin-top: 8px;
+  padding-top: 2px;
+  padding-left: calc(8px + var(--depth, 0) * 16px);
+  color: var(--u3k-muted, #888);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 0.8em;
+  border-top: 1px dashed var(--u3k-border, #444);
+}
+
+.row.busy {
+  opacity: 0.7;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 3px 8px 5px calc(8px + var(--depth, 0) * 16px + 18px);
+}
+
+.form textarea {
+  min-height: 7em;
+  font-family: var(--u3k-mono, ui-monospace, monospace);
+  font-size: var(--u3k-mono-size, 12px);
+  resize: vertical;
+}
+
+.form .line {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.form .line input {
+  flex: 1;
+  min-width: 10ch;
+}
+
+mark {
+  background: var(--u3k-selection, #264f78);
+  color: inherit;
+  border-radius: 2px;
+}
+
+.undo {
+  position: fixed;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 5px 8px;
+  background: var(--u3k-panel-bg, #252526);
+  color: var(--u3k-panel-fg, var(--u3k-fg));
+  border: 1px solid var(--u3k-border, #444);
+  border-radius: 4px;
+}
+
+.undo[hidden],
+[hidden] {
+  display: none !important;
+}

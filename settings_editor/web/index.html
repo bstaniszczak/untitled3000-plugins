@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Settings</title>
+    <link rel="stylesheet" href="app.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <div class="bar">
+      <input id="search" class="grow" type="search" placeholder="Search settings (Ctrl+F)" aria-label="Search settings" />
+      <label class="check"><input id="modified" type="checkbox" /> modified only</label>
+      <label class="check"><input id="descriptions" type="checkbox" checked /> descriptions</label>
+      <button id="expand" type="button" title="Expand all">Expand all</button>
+      <button id="collapse" type="button" title="Collapse all">Collapse all</button>
+    </div>
+    <div class="bar scopebar">
+      <span class="muted">Edit:</span>
+      <span class="switch" role="group" aria-label="Where to write">
+        <button id="scope-user" type="button" aria-pressed="true">User</button>
+        <button id="scope-project" type="button" aria-pressed="false">Project</button>
+      </span>
+      <span id="scope-hint" class="muted"></span>
+      <span id="count" class="muted right"></span>
+    </div>
+    <div id="banner" class="banner" role="status" hidden></div>
+    <div id="status" class="status muted">Loading…</div>
+    <div id="tree" role="tree" aria-label="Settings"></div>
+    <div id="empty" class="muted" hidden>No setting matches.</div>
+    <div id="undo" class="undo" role="status" hidden>
+      <span id="undo-text"></span>
+      <button id="undo-button" type="button">Undo</button>
+    </div>
+  </body>
+</html>
