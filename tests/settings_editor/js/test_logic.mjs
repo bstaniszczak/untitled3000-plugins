@@ -7,6 +7,7 @@ import {
   buildTree,
   directMatch,
   docFor,
+  docPath,
   highlightParts,
   jsonType,
   nestedMatches,
@@ -89,12 +90,25 @@ test("nodeId is stable and distinguishes keys from indexes", () => {
   assert.notEqual(nodeId("k", ["0"]), nodeId("k", [0]));
 });
 
-test("docFor finds nested descriptions, ignoring array indexes", () => {
-  const e = entry("lsp.servers", { docs: { "pyright.command": "The program", "pyright.args": "Arguments" } });
+test("docFor looks a path up by the editor's escaped, dotted key", () => {
+  const e = entry("lsp.servers", {
+    docs: {
+      "pyright.command": "The program",
+      "pyright.args": "Arguments",
+      "pyright.settings.basedpyright\\.analysis\\.mode": "Dotted key",
+      "a\\\\b.x": "Backslash",
+    },
+  });
   assert.equal(docFor(e, ["pyright", "command"]), "The program");
-  assert.equal(docFor(e, ["pyright", "args", 0]), "Arguments");
+  assert.equal(docFor(e, ["pyright", "settings", "basedpyright.analysis.mode"]), "Dotted key");
+  assert.equal(docFor(e, ["a\\b", "x"]), "Backslash");
+  assert.equal(docFor(e, ["pyright", "args", 0]), ""); // no array indexes in the keys
+  assert.equal(docFor(e, ["pyright", "settings", "basedpyright", "analysis", "mode"]), "");
   assert.equal(docFor(e, ["other"]), "");
+  assert.equal(docFor(e, []), "");
   assert.equal(docFor(entry("x"), ["a"]), "");
+  assert.equal(docFor(entry("x", { docs: {} }), ["constructor"]), "");
+  assert.equal(docPath(["a.b", "c\\d"]), "a\\.b.c\\\\d");
 });
 
 test("search matches key, description, section and value", () => {

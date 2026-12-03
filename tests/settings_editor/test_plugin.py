@@ -69,7 +69,7 @@ def test_inspect_of_all_keys_is_fast_for_a_big_schema() -> None:
     ready(ctx)
     assert time.perf_counter() - t0 < 1.0
     assert len(ctx.pane.of("layers")[0]["layers"]) == 800
-    assert len(ctx.settings.inspected) == 800
+    assert len(ctx.settings.inspected) == 801  # all of them, and one probe of the permission
     ctx.settings.inspected.clear()
     ctx.pane.send({"kind": "inspect", "keys": ["ns0.key3", "nope", 5]})
     assert ctx.settings.inspected == ["ns0.key3"]  # a group's keys only, unknown ones skipped
@@ -175,19 +175,54 @@ def test_the_editors_refusal_is_shown(tmp_path: Path) -> None:
             "op": "set",
             "path": [],
             "mode": "json",
-            "raw": "{}",
+            "raw": '{"y": {"command": "y"}}',
         }
     )
     r = ctx.pane.of("result")[-1]
-    assert r["ok"] is False and "untrusted" in r["error"]
+    assert r["ok"] is False and "lsp.servers" in r["error"] and "not trusted" in r["error"]
     assert ctx.settings.project == {}
+    # the refusal names the held-back parts; an object with a command is refused, unset is not
+    ctx.pane.send(
+        {
+            "kind": "edit",
+            "rid": 2,
+            "key": "lsp.servers",
+            "scope": "project",
+            "op": "set",
+            "path": [],
+            "mode": "json",
+            "raw": '{"x": {"command": "x"}}',
+        }
+    )
+    assert "lsp.servers.x.command" in ctx.pane.of("result")[-1]["error"]
+    post_edit(ctx, 3, "lsp.servers", "project", op="reset")
+    assert ctx.pane.of("result")[-1]["ok"] is True
 
 
 def test_a_missing_permission_is_shown() -> None:
     ctx = start(permissions=[])
     ready(ctx)
     r = edit(ctx, 1, "editor.font_size", op="set", path=[], mode="text", raw="20")
-    assert r["ok"] is False and "permission" in r["error"]
+    assert r["ok"] is False and "settings.write_any" in r["error"]
+    ctx.pane.of("init").clear()
+    ready(ctx)
+    assert "settings.write_any" in ctx.pane.of("init")[-1]["denied"]
+    assert ctx.pane.of("layers")[-1]["layers"] == {}  # every inspect was refused
+
+
+def test_with_the_permission_nothing_is_denied() -> None:
+    ctx = start()
+    ready(ctx)
+    assert ctx.pane.of("init")[0]["denied"] is None
+
+
+def test_the_editors_type_error_is_shown_as_it_is() -> None:
+    ctx = start()
+    ready(ctx)
+    # an editor setting of the string type refuses a number: the plugin's own check says so
+    r = edit(ctx, 1, "files.encoding", op="set", path=[], mode="json", raw="5")
+    assert r["ok"] is False and "string" in r["error"]
+    assert ctx.settings.write_log == []
 
 
 def test_unknown_keys_and_scopes_are_refused() -> None:

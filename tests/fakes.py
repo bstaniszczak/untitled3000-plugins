@@ -398,8 +398,11 @@ class FakeEvents(api.Events):
 
 @dataclass(frozen=True)
 class FakeSettingInfo:
-    """A stand-in for plugin API 1.6's ``SettingInfo`` (the settings schema of the editor);
-    ``docs`` is the optional field for nested paths."""
+    """A stand-in for plugin API 1.6's ``SettingInfo`` (the settings schema of the editor):
+    ``type`` one of boolean / integer / number / string / array / object / null, ``scope``
+    ``machine`` or ``any``, ``docs`` only for the named-entry maps (``lsp.servers``), keyed by
+    the path below the setting, segments joined with ``.`` (a dot inside a segment is written
+    backslash-dot, a backslash doubled)."""
 
     key: str
     default: Any = None
@@ -466,6 +469,15 @@ class FakePending[T](api.Pending[T]):
         raise NotImplementedError
 
 
+class FakeSettingKeyError(ValueError):
+    """The final API 1.6 refusal of a key: ``code`` is ``foreign_key``, ``unknown_key`` or
+    ``untrusted``."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
 class FakeSettings(api.Settings):
     """``schema`` (plugin API 1.6) and the writes of ``settings.write_any`` are on only when
     the test passes ``schema`` / ``permissions``; without ``permissions`` ``set`` / ``unset``
@@ -511,31 +523,61 @@ class FakeSettings(api.Settings):
     def _info(self, key: str) -> FakeSettingInfo | None:
         return next((i for i in self._schema if i.key == key), None)
 
-    # -- API 1.3 / 1.6 writes
-    def _write(
-        self, op: str, key: str, value: Any, scope: str, apply: Callable[[dict[str, Any]], None]
-    ) -> api.Pending[None]:
+    # -- API 1.3 / 1.6 writes and inspect (the final contract: errors at once)
+    def _check(self, op: str, key: str, value: Any, scope: str) -> FakeSettingInfo | None:
+        """``ValueError`` with ``code`` (``foreign_key`` / ``unknown_key`` / ``untrusted``),
+        ``TypeError`` for a wrong JSON type. Own keys (``<plugin>.…``) are not modelled."""
         if self.permissions is None:
             raise NotImplementedError
-        if "settings.write_any" not in self.permissions:
-            raise PermissionError("the plugin lacks the permission settings.write_any")
         info = self._info(key)
+        if "settings.write_any" not in self.permissions:
+            raise FakeSettingKeyError(
+                "foreign_key",
+                f"{key!r} is not one of this plugin's settings; the permission "
+                "settings.write_any lets a plugin use any setting",
+            )
         if info is None:
-            raise ValueError(f"unknown setting {key}")
+            raise FakeSettingKeyError("unknown_key", f"{key!r} is not a setting of the editor")
+        if op == "inspect":
+            return info
         if scope not in ("user", "project"):
             raise ValueError(f"bad scope {scope}")
         if scope == "project" and not self.project_open:
             raise ValueError("no project is open")
-        if scope == "project" and info.scope == "machine" and not self.trusted:
-            raise ValueError(f"{key} cannot be set by an untrusted project")
         if op == "set":
-            want = self.SCHEMA_TYPES.get(info.type)
-            if (
-                want is not None
-                and info.default is not None
-                and (not isinstance(value, want) or (isinstance(value, bool) and want is not bool))
-            ):
-                raise TypeError(f"{key} needs a JSON {info.type}")
+            self._check_type(info, value)
+            if scope == "project" and not self.trusted:
+                held = self._held_back(info, value)
+                if held:
+                    raise FakeSettingKeyError(
+                        "untrusted",
+                        f"{', '.join(held)}: not written to the project - this folder is not "
+                        "trusted and the setting chooses a program to run",
+                    )
+        return info
+
+    @staticmethod
+    def _held_back(info: FakeSettingInfo, value: Any) -> list[str]:
+        if info.scope != "machine":
+            return []
+        if info.type == "object" and isinstance(value, dict):
+            return sorted(f"{info.key}.{n}.command" for n, v in value.items() if "command" in v)
+        return [info.key]
+
+    def _check_type(self, info: FakeSettingInfo, value: Any) -> None:
+        if info.default is None:
+            return  # a null default takes any JSON value
+        want = self.SCHEMA_TYPES.get(info.type)
+        if value is None or (
+            want is not None
+            and (not isinstance(value, want) or (isinstance(value, bool) and want is not bool))
+        ):
+            raise TypeError(f"{info.key!r} takes a JSON {info.type} like its default")
+
+    def _write(
+        self, op: str, key: str, value: Any, scope: str, apply: Callable[[dict[str, Any]], None]
+    ) -> api.Pending[None]:
+        self._check(op, key, value, scope)
         layer = self.project if scope == "project" else self.own
         pending: FakePending[None] = FakePending()
         self.write_log.append((op, key, value, scope))
@@ -562,6 +604,7 @@ class FakeSettings(api.Settings):
         return self._write("unset", key, None, scope, lambda layer: layer.pop(key, None))
 
     def inspect(self, key: str) -> api.SettingLayers:
+        self._check("inspect", key, None, "user")
         self.inspected.append(key)
         merged = {**self.own, **self.project}
         info = self._info(key)

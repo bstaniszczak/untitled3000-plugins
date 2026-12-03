@@ -8,9 +8,11 @@ setting (``writes.py``).
 
 Messages page → shim (``kind``): ``ready``; ``inspect`` (``keys``, none = all); ``env``;
 ``edit`` (``rid``, ``key``, ``scope``, ``op``, ``path``, ``mode``, ``raw``, ``name``,
-``snapshot``). Shim → page: ``init`` (``entries``, ``env``); ``layers`` (``layers``: key →
-per-scope views); ``env`` (``project_open``, ``project_name``, ``trusted``); ``result``
-(``rid``, ``key``, ``ok``, ``error``, ``layers``).
+``snapshot``). Shim → page: ``init`` (``entries``, ``env``, ``denied``: the editor's refusal
+when the plugin may not use the settings, else None); ``layers`` (``layers``: key → both
+slots of the setting, ``user`` and ``project``, and its ``default``); ``env``
+(``project_open``, ``project_name``, ``trusted``); ``result`` (``rid``, ``key``, ``ok``,
+``error``, ``layers``).
 """
 
 from __future__ import annotations
@@ -85,6 +87,20 @@ class SettingsEditor:
             "trusted": trusted,
         }
 
+    def access_error(self) -> str | None:
+        """Why the plugin may not use the settings (the editor's own message), None when it
+        may: there is no "have I the permission" call, ``inspect`` of a core setting raising
+        ``ValueError`` answers it."""
+        if not self.order:
+            return None
+        try:
+            self.ctx.settings.inspect(self.order[0].key)
+        except ValueError as e:
+            return str(e) or type(e).__name__
+        except Exception:
+            return None
+        return None
+
     def layers_of(self, keys: list[str] | None = None) -> dict[str, Any]:
         """The per-scope views of ``keys`` (all settings when None): one ``inspect`` each; a
         failing one is skipped (its key goes to the log, never its value)."""
@@ -119,6 +135,7 @@ class SettingsEditor:
                         "kind": "init",
                         "entries": [e.to_json() for e in self.order],
                         "env": self.env(),
+                        "denied": self.access_error(),
                     }
                 )
                 self.post({"kind": "layers", "layers": self.layers_of()})

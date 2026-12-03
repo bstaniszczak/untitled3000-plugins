@@ -37,14 +37,23 @@ export function nodeId(key, path = []) {
   return JSON.stringify([key, ...path]);
 }
 
-/** The description of a nested element (`docs` of the schema entry, keyed by the path
- * relative to the setting, dotted; array indexes are not part of the path). */
+/** One segment of a `docs` key (API 1.6): a backslash is doubled, a dot gets a backslash. */
+export function escapeSegment(segment) {
+  return String(segment).replaceAll("\\", "\\\\").replaceAll(".", "\\.");
+}
+
+/** The `docs` key of a path below the setting: the escaped segments joined with ".". */
+export function docPath(path) {
+  return path.map(escapeSegment).join(".");
+}
+
+/** The description of a nested element: `docs` of the schema entry (only the maps of named entries,
+ * such as the language servers, have it), looked up by exactly the editor's key. The
+ * keys have no array indexes, so an element inside a list has no description of its own. */
 export function docFor(entry, path) {
   const docs = entry.docs || {};
-  const exact = path.join(".");
-  if (docs[exact]) return docs[exact];
-  const generic = path.filter((p) => typeof p !== "number").join(".");
-  return docs[generic] || "";
+  if (!path.length || path.some((p) => typeof p === "number")) return "";
+  return Object.hasOwn(docs, docPath(path)) ? docs[docPath(path)] : "";
 }
 
 /** The schema entries (in the editor's order) as a tree of nodes by the dotted keys:
