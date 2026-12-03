@@ -327,6 +327,9 @@ class Client:
         return parse_checkpoint(body).number
 
     def set_condition(self, number: int, text: str) -> None:
+        """A condition on a checkpoint, in the monitor's syntax: ``(@cpu:$39 == $0a) &&
+        (@cpu:$3a == $00)`` (VICE 3.10 needs the parentheses around each comparison);
+        checked by :func:`check_condition` (ValueError)."""
         self.call(CONDITION_SET, encode_condition(number, text))
 
     def delete_checkpoint(self, number: int) -> None:

@@ -373,6 +373,99 @@ def test_a_ca65_file(frame: Any, tmp_path: Path) -> None:
     assert pump(lambda: plugin.debugger.session is None, timeout=TIMEOUT)
 
 
+BAS = '10 print "{clr}{wht}hello"\n20 poke 53280,0\n30 goto 10\n40 gosub 99\n'
+SBAS = """\
+const BORDER = $d020
+score = 0
+main:
+  score = score + 1
+  poke BORDER, 5
+  if score < 3 then
+    goto main
+  end if
+done:
+  goto done
+"""
+
+
+def test_a_basic_file(frame: Any, tmp_path: Path) -> None:
+    """A C64 BASIC .bas file: the context key, colours, a missing GOTO target in Problems,
+    Renumber BASIC as one undoable edit, the build into build/game.prg."""
+    path = tmp_path / "game.bas"
+    path.write_text(BAS, encoding="utf-8", newline="\n")
+    frame.open_file(path)
+    assert pump(lambda: frame.find_view(path.resolve()) is not None, timeout=TIMEOUT)
+    view = frame.find_view(path.resolve())
+    frame.focus_view(view)
+    assert pump(lambda: frame.context_keys().get("c64_asm.basic_file") is True, timeout=TIMEOUT)
+    plugin = sys.modules["u3k_plugins.c64_asm.main"].PLUGIN
+    api_view = next(v for v in plugin.ctx.window.views() if v.path == path.resolve())
+    assert pump(lambda: api_view.id in plugin.basic.results, timeout=TIMEOUT)
+    pieces = plugin.basic.results[api_view.id].pieces
+    assert {kind for *_, kind in pieces} >= {"keyword", "lineno", "control", "string"}
+    pane = frame.problems
+    pane.ensure_built()
+    assert pump(lambda: [r.message for r in pane.rows] == ["there is no line 99"],
+                timeout=TIMEOUT)  # fmt: skip
+    hover = plugin.basic.hover(api_view, BAS.index("53280") + 1)
+    assert hover is not None and "53280" in hover.markdown
+    assert frame.run_command("c64_asm.renumber_basic", {"start": 100, "step": 10})
+    assert pump(lambda: view.GetText().startswith("100 print"), timeout=TIMEOUT)
+    assert "120 goto 100" in view.GetText()
+    view.Undo()
+    assert view.GetText().replace("\r\n", "\n") == BAS
+    view.SetText(BAS.replace("gosub 99", "end"))
+    assert frame.run_command("c64_asm.build")
+    prg = tmp_path / "build" / "game.prg"
+    assert pump(prg.exists, timeout=TIMEOUT)
+    assert prg.read_bytes()[:2] == b"\x01\x08" and b"\x97 53280,0" in prg.read_bytes()
+
+
+def test_a_structured_basic_file(frame: Any, tmp_path: Path) -> None:
+    """A .sbas file: the generated BASIC pane, the build; with VICE a breakpoint on a source
+    line stops there and the variables show by their long names."""
+    path = tmp_path / "game.sbas"
+    path.write_text(SBAS, encoding="utf-8", newline="\n")
+    frame.open_file(path)
+    assert pump(lambda: frame.find_view(path.resolve()) is not None, timeout=TIMEOUT)
+    view = frame.find_view(path.resolve())
+    frame.focus_view(view)
+    assert pump(lambda: frame.context_keys().get("c64_asm.basic_file") is True, timeout=TIMEOUT)
+    plugin = sys.modules["u3k_plugins.c64_asm.main"].PLUGIN
+    assert frame.run_command("c64_asm.show_generated_basic")
+    gen = plugin.basic.gen
+    assert pump(lambda: any(s.last for s in gen.sessions.values()), timeout=TIMEOUT)
+    last = next(s.last for s in gen.sessions.values() if s.last)
+    assert [r[1] for r in last["rows"]][:2] == ["sc=0", "sc=sc+1:poke 53280,5:if(sc<3)=0 then 40"]
+    frame.focus_view(view)
+    assert frame.run_command("c64_asm.build")
+    prg = tmp_path / "build" / "game.prg"
+    assert pump(prg.exists, timeout=TIMEOUT)
+    assert prg.read_bytes()[:2] == b"\x01\x08"
+    if not shutil.which("x64sc"):
+        return
+    posted: list[Any] = []
+    real = plugin.debugger.pane.post
+    plugin.debugger.pane.post = lambda msg: (posted.append(msg), real(msg))
+    view.GotoLine(9)  # line 10: "goto done", BASIC line 40
+    assert frame.run_command("c64_asm.toggle_breakpoint")
+    assert frame.run_command("c64_asm.debug")
+
+    def stopped() -> dict[str, Any] | None:
+        return next((m for m in reversed(posted) if m.get("kind") == "state"), None)
+
+    try:
+        assert pump(lambda: stopped() is not None, timeout=60), posted[-3:]
+        state = stopped()
+        assert state is not None and state["where"] == {"file": "game.sbas", "line": 10}
+        assert state["note"] == "BASIC line 40"
+        values = {v["name"]: v["value"] for v in state["variables"]}
+        assert values["score (SC)"] == "3"
+    finally:
+        frame.run_command("c64_asm.stop_debug")
+    assert pump(lambda: plugin.debugger.session is None, timeout=TIMEOUT)
+
+
 HELLO_FLASH = (
     '!to "pro.prg", cbm\n*= $0801\n'
     "!byte $0c,$08,$0a,$00,$9e,$32,$30,$36,$31,$00,$00,$00\n"

@@ -30,6 +30,16 @@ Methods (params → result):
   lines: no events while it runs, then one ``stopped`` (or ``resumed`` when it had to let
   the program run with temporary breakpoints on the line starts; they go at the next
   ``state`` / ``c_step`` / ``breakpoints`` / ``resume``).
+* BASIC programs: ``basic_breakpoints`` ``{items: [{line, id, ignore?}], errors}`` (or
+  ``{lines}``) → ``{numbers, errors: {id: message}}`` — checkpoints in the BASIC
+  interpreter where it starts a line ($A7D8, after it stored the line number in CURLIN
+  $39/$3A), one per line number with a condition on CURLIN (hits counted and ignored as
+  for ``breakpoints``; no condition of the user's), and with ``errors`` one in its error
+  routine ($A437, X = the error) while a program runs; ``basic_step`` — runs to the
+  start of the next BASIC line (a temporary checkpoint, gone at the next ``state`` /
+  ``resume``); ``basic_memory`` → ``{zp, start, bytes}`` — the zero page pointers
+  $2B-$3A and the memory from TXTTAB to MEMSIZ (the program, its variables and strings);
+  ``{running: true}`` and no read while the program runs (a read would stop it).
 * ``quit`` — closes VICE.
 
 Notifications to the editor: ``event`` ``{kind: stopped|resumed|jam|closed, pc?, hits?}``
@@ -53,6 +63,11 @@ from . import vicemon as vm
 STEP_WAIT = 2.0
 MAX_VARIABLES = 64
 MAX_VARIABLE_BYTES = 256
+# BASIC V2 in the C64's ROM: where NEWSTT starts a line (CURLIN set), the error routine
+BASIC_LINE = 0xA7D8
+BASIC_ERROR = 0xA437
+MAX_BASIC_BREAKPOINTS = 256
+BASIC_END = 0xA000  # BASIC's RAM ends below the ROM
 
 MAX_POINTS = 256
 MAX_ID = 200
@@ -94,12 +109,15 @@ class Debugger:
         self.text_port = 0  # VICE's text monitor (the cycle counter); 0: none
         self.addresses: set[int] = set()  # the user's plain breakpoints (C stepping stops)
         self.temporary: list[int] = []  # a C step's checkpoints on the line starts
+        self.basic: list[int] = []  # the BASIC line checkpoints
+        self.basic_error: int | None = None  # … and the one on BASIC errors
         self.lines = cstep.Lines({})
         self.quiet = False  # a C step runs: its stops are not the editor's business
         self.running = False  # VICE runs the program (any command stops it: see holding)
         self.held: list[dict[str, Any]] | None = None  # holding: stops at user points
         self.stops = 0
         self.cond = threading.Condition()
+        self.generation = 0  # the connection to VICE: an older one's events are dropped
         # a C step and holding (breakpoints / watchpoints sent while the program runs) one
         # at a time: the backend runs plain request handlers in a thread pool, and a
         # command of holding's in the middle of a step would stop, count and resume the CPU
@@ -111,7 +129,9 @@ class Debugger:
             raise self.server.Error(NOT_CONNECTED, "not connected to VICE")
         return self.client
 
-    def on_event(self, msg: vm.Message) -> None:
+    def on_event(self, msg: vm.Message, generation: int | None = None) -> None:
+        if generation is not None and generation != self.generation:
+            return  # an earlier connection's reader (its ``closed`` is not this session's end)
         info = vm.describe_event(msg, self.names)
         if info is None:
             return
@@ -208,12 +228,20 @@ class Debugger:
         host = str(params.get("host") or "127.0.0.1")
         port = int(params.get("port") or 6502)
         deadline = time.monotonic() + float(params.get("timeout") or 15.0)
+        # an earlier VICE's connections and checkpoint numbers (other checkpoints in this one);
+        # its reader still reports ``closed``: a new generation drops that
+        self.generation += 1
+        generation = self.generation
+        self.close()
+        self.basic, self.basic_error, self.temporary, self.pending = [], None, [], []
         last: Exception | None = None
         while time.monotonic() < deadline:
             if self.server.cancelled():
                 break
             try:
-                self.client = vm.Client.connect(host, port, self.on_event, timeout=2.0)
+                self.client = vm.Client.connect(
+                    host, port, lambda msg: self.on_event(msg, generation), timeout=2.0
+                )
                 break
             except OSError as e:
                 last = e
@@ -472,6 +500,70 @@ class Debugger:
         self.server.notify("event", {"kind": "stopped", "pc": pc})
         return {"kind": "stopped", "pc": pc}
 
+    def basic_breakpoints(self, params: dict[str, Any]) -> dict[str, Any]:
+        """The BASIC line checkpoints: ``items`` ``[{line, id, ignore?, condition?}]`` (or
+        ``lines``). They are points like the breakpoints (hits counted by id, ``ignore``
+        hits resumed at once); a user's condition is refused and that point left out (the
+        checkpoint's condition is the CURLIN test, and the registers mean nothing on a BASIC
+        line)."""
+        self.need()
+        items = params.get("items")
+        if items is None:
+            items = [{"line": x} for x in params.get("lines", [])]
+        by_line: dict[int, dict[str, Any]] = {}
+        for item in list(items)[:MAX_BASIC_BREAKPOINTS]:
+            if isinstance(item, dict):
+                by_line.setdefault(int(item.get("line", 0)) & 0xFFFF, item)
+        errors: dict[str, str] = {}
+        points = []
+        for line in sorted(by_line)[:MAX_BASIC_BREAKPOINTS]:
+            item = by_line[line]
+            pid = str(item.get("id") or f"basic:{line}")[:MAX_ID]
+            if str(item.get("condition") or "").strip():  # left out, as replace() does
+                errors[pid] = "a breakpoint on a BASIC line takes no condition (hits to ignore do)"
+                continue
+            lo, hi = line & 0xFF, line >> 8
+            curlin = f"(@cpu:$39 == ${lo:02x}) && (@cpu:$3a == ${hi:02x})"
+            points.append(({"id": pid, "ignore": item.get("ignore"), "condition": curlin},
+                           BASIC_LINE, BASIC_LINE, vm.EXEC))  # fmt: skip
+
+        def apply() -> tuple[list[int], dict[str, str]]:
+            c = self.need()
+            if self.basic_error is not None:
+                with contextlib.suppress(vm.MonitorError):
+                    c.delete_checkpoint(self.basic_error)
+                self.basic_error = None
+            numbers, refused = self.replace(self.basic, points)
+            if params.get("errors"):
+                n = self.run(c.set_checkpoint, BASIC_ERROR)
+                self.basic_error = n
+                self.run(c.set_condition, n, "@cpu:$3a != $ff")  # not in direct mode
+            return numbers, refused
+
+        self.basic, refused = self.holding(apply)
+        errors.update(refused)
+        numbers = self.basic + ([self.basic_error] if self.basic_error is not None else [])
+        return {"numbers": numbers, "errors": errors}
+
+    def basic_step(self) -> dict[str, Any]:
+        c = self.need()
+        self.clear_temporary()
+        self.temporary = [self.run(c.set_checkpoint, BASIC_LINE)]
+        self.run(c.resume)
+        return {}
+
+    def basic_memory(self) -> dict[str, Any]:
+        c = self.need()
+        if self.running:  # a read would stop the program: the editor drops this answer
+            return {"running": True}
+        zp = self.run(c.memory, 0x2B, 0x3A)
+        start = zp[0] | zp[1] << 8
+        top = min(zp[0x37 - 0x2B] | zp[0x38 - 0x2B] << 8, BASIC_END)
+        data = b""
+        if 0x0200 <= start < top:
+            data = self.run(c.memory, start, top - 1)
+        return {"zp": zp.hex(), "start": start, "bytes": data.hex()}
+
     def close(self) -> None:
         if self.text is not None:
             self.text.close()
@@ -527,6 +619,9 @@ def setup(server: Any) -> Debugger:
     method("state", lambda p: dbg.state(p or {}))
     method("lines", lambda p: dbg.set_lines(p or {}))
     method("c_step", lambda p: dbg.c_step(p or {}))
+    method("basic_breakpoints", lambda p: dbg.basic_breakpoints(p or {}))
+    method("basic_step", lambda p: dbg.basic_step())
+    method("basic_memory", lambda p: dbg.basic_memory())
 
     def quit_vice(params: Any) -> dict[str, Any]:
         if dbg.client is not None:

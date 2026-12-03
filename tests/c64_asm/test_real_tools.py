@@ -37,7 +37,8 @@ def build(kind: asm.Kind, tmp_path: Path, name: str, text: str) -> tuple[asm.Bui
 def test_acme(tmp_path: Path) -> None:
     b, code, out = build("acme", tmp_path, "border.asm", ACME_OK)
     assert code == 0 and b.prg.read_bytes()[:2] == b"\x01\x08"  # the load address $0801
-    assert ".start" in b.labels.read_text() and asm.parse_messages("acme", out) == []
+    assert b.labels is not None and ".start" in b.labels.read_text()
+    assert asm.parse_messages("acme", out) == []
     b, code, out = build("acme", tmp_path, "bad.asm", "*= $0801\nstart   sta BORDR\n")
     assert code != 0
     (m,) = asm.parse_messages("acme", out)
@@ -47,7 +48,8 @@ def test_acme(tmp_path: Path) -> None:
 @pytest.mark.skipif(shutil.which("64tass") is None, reason="64tass is not installed")
 def test_64tass(tmp_path: Path) -> None:
     b, code, out = build("64tass", tmp_path, "tass.asm", TASS_OK)
-    assert code == 0 and b.prg.read_bytes()[:2] == b"\x01\x08" and ".start" in b.labels.read_text()
+    assert code == 0 and b.prg.read_bytes()[:2] == b"\x01\x08"
+    assert b.labels is not None and ".start" in b.labels.read_text()
     b, code, out = build("64tass", tmp_path, "bad.asm", "* = $0801\nstart lda #1\n  sta nope\n")
     assert code != 0
     (m,) = asm.parse_messages("64tass", out)

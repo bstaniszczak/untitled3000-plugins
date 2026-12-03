@@ -118,7 +118,11 @@ def test_the_plugin_needs_few_highlight_slots() -> None:
                 and node.args
             ):
                 keys.add(ast.unparse(node.args[0]))
-    assert keys == {"f'{NAME}.{cls}'", "PC_KEY"}
+    # BASIC paints with the assembly colour keys (``KEY_COLOR`` has the same names)
+    assert keys == {"f'{NAME}.{cls}'", "f'{NAME}.{key}'", "PC_KEY"}
+    from c64_asm import basicsupport
+
+    assert set(basicsupport.KEY_COLOR) <= set(plugin.COLORS)
     assert len(plugin.COLORS) + 1 <= 7
 
 

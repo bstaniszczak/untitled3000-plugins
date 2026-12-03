@@ -191,8 +191,11 @@ def parse_labels(text: str, symbols: Symbols | None = None) -> Symbols:
     return out
 
 
-def read_labels(path: Path, symbols: Symbols | None = None) -> Symbols:
-    """``path`` parsed (worker thread); empty when missing or over the size cap."""
+def read_labels(path: Path | None, symbols: Symbols | None = None) -> Symbols:
+    """``path`` parsed (worker thread); empty when missing (or None: a BASIC build writes
+    no labels file) or over the size cap."""
+    if path is None:
+        return symbols if symbols is not None else Symbols()
     try:
         if path.stat().st_size > MAX_LABELS_FILE:
             return symbols if symbols is not None else Symbols()

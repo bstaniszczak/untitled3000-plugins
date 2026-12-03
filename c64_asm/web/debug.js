@@ -184,7 +184,8 @@ function renderState(msg) {
   renderMemory();
   renderVariables(msg.variables || []);
   const where = msg.where ? ` at ${str(msg.where.file, 200)}:${num(msg.where.line, 0, 1e7)}` : "";
-  statusEl.textContent = (msg.jam ? "CPU JAM" : "Stopped") + where;
+  const note = typeof msg.note === "string" && msg.note ? ` — ${str(msg.note, 200)}` : "";
+  statusEl.textContent = (msg.jam ? "CPU JAM" : "Stopped") + where + note;
   statusEl.className = msg.jam ? "jam" : "muted";
   const cycles = num(msg.cycles, 0, Number.MAX_SAFE_INTEGER, -1);
   cyclesEl.textContent = cycles >= 0 ? `+${cycles} cycles` : "";

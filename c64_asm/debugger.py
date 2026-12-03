@@ -155,9 +155,12 @@ class Session:
         build: asm.Build,
         smap: SourceMap,
         info: dbgfile.DebugInfo | None = None,
+        *,
         symbols: wt.Symbols | None = None,
+        basic: Any = None,
     ) -> None:
         self.vice = vice
+        self.basic = basic  # a BASIC program's lines (basicsupport.BasicInfo)
         self.build = build
         self.smap = smap
         self.info = info  # a C program's debug information: C stepping, variables
@@ -292,6 +295,9 @@ class Debugger:
             return
         if not session.ready:  # the start sends them; after it, the changed ones again
             session.dirty = True
+            return
+        if session.basic is not None:
+            self.c64.basic.send_breakpoints(self, session.basic)
             return
         items, missing = self.breakpoint_items(session.smap)
         self.request("breakpoints", {"items": items}, then=self.got_errors("b"))
@@ -487,6 +493,9 @@ class Debugger:
 
     def launch(self, build: asm.Build) -> None:
         window = self.ctx.window
+        if build.kind == "basic":  # stops on BASIC lines: no listing, see basicsupport
+            self.open_session(build, SourceMap(), basic=self.c64.basic.info_for(build))
+            return
         if build.kind in ("cc65", "ca65"):
             self.launch_c(build)
             return
@@ -546,15 +555,19 @@ class Debugger:
             if window is not None:
                 window.show_error(f"C64: could not read the debug file: {exc}")
 
-        self.ctx.run_async(work, on_done=lambda r: self.open_session(build, r[0], r[1], r[2]),
-                           on_error=failed)  # fmt: skip
+        def done(r: tuple[SourceMap, dbgfile.DebugInfo, wt.Symbols]) -> None:
+            self.open_session(build, r[0], r[1], symbols=r[2])
+
+        self.ctx.run_async(work, on_done=done, on_error=failed)
 
     def open_session(
         self,
         build: asm.Build,
         smap: SourceMap,
         info: dbgfile.DebugInfo | None = None,
+        *,
         symbols: wt.Symbols | None = None,
+        basic: Any = None,
     ) -> None:
         """Start VICE under the debugger for ``build`` (its lines mapped by ``smap``)."""
         window = self.ctx.window
@@ -586,7 +599,7 @@ class Debugger:
             argv += ["-remotemonitor", "-remotemonitoraddress", f"ip4://{HOST}:{text_port}"]
         argv += asm.REAL_SPEED
         argv += [str(x) for x in extra] if isinstance(extra, list) else []
-        if build.labels.exists():
+        if build.labels is not None and build.labels.exists():
             argv += ["-moncommands", str(build.labels)]
         try:
             proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -595,7 +608,7 @@ class Debugger:
             if window is not None:
                 window.show_error(f"C64: VICE did not start: {e}")
             return
-        session = self.session = Session(proc, build, smap, info, symbols)
+        session = self.session = Session(proc, build, smap, info, symbols=symbols, basic=basic)
         self.hits, self.errors = {}, {}
         self.ctx.set_context("c64_asm.debugging", True)
         self.pane.focus()
@@ -621,6 +634,9 @@ class Debugger:
             w = await backend.request("watchpoints", {"items": watches}, timeout=10.0)
             if table is not None:
                 await backend.request("lines", table, timeout=10.0)
+            if basic is not None:  # stops on BASIC lines (no addresses: ``items`` is empty)
+                b = await backend.request("basic_breakpoints", self.c64.basic.breakpoint_params(
+                    self, basic), timeout=10.0)  # fmt: skip
             await backend.request("autostart", {"path": str(build.prg)}, timeout=20.0)
             # the autostart resets the machine and VICE reports stops in the KERNAL; the
             # answer to a ping comes after every event before it (one pipe, in order), so
@@ -712,6 +728,8 @@ class Debugger:
             return
         if mode == "instruction":
             self.request("step", {"over": False})
+        elif session.basic is not None:
+            self.c64.basic.step(self, mode)
         elif session.info is not None and session.info.c_lines and self.in_c(session):
             self.request("c_step", {"mode": mode}, timeout=C_STEP_TIMEOUT)
         elif mode == "out":
@@ -846,15 +864,6 @@ class Debugger:
                          if isinstance(v, int)}  # fmt: skip
         regs = state.get("registers", {})
         pc = int(regs.get("PC", session.pc or 0))
-        where = session.smap.nearest_line(pc)
-        code = state.get("code", {})
-        rows = []
-        for d in disasm.disassemble(
-            bytes.fromhex(code.get("bytes", "")), int(code.get("start", pc)), 16
-        ):
-            line = session.smap.line_of.get(d.address)
-            rows.append({"address": d.address, "bytes": d.bytes.hex(" "), "text": d.text,
-                         "line": line[1] if line else None})  # fmt: skip
         mem = state.get("memory", {})
         try:
             mem_start = int(mem.get("start", self.memory_start)) & 0xFFFF
@@ -878,6 +887,26 @@ class Debugger:
             if now is not None and before is not None and now >= before:
                 cycles = now - before
         hit = self.describe_hit(session, state, regs)
+        self.post_points()  # the hit counts
+        # the same for assembly, C and BASIC: changed bytes, cycles, what stopped it
+        common = {
+            "memory": {"start": mem_start, "bytes": mem_bytes.hex(), "changed": changed},
+            "hit": hit, "cycles": cycles, "measured": measured,
+        }  # fmt: skip
+        if measured and self.ctx.window is not None:
+            self.ctx.window.status_message(f"C64: {measured}", 10.0)
+        if session.basic is not None:  # the BASIC line and variables (read from VICE first)
+            self.c64.basic.show_state(self, session, state, jam, common)
+            return
+        where = session.smap.nearest_line(pc)
+        code = state.get("code", {})
+        rows = []
+        for d in disasm.disassemble(
+            bytes.fromhex(code.get("bytes", "")), int(code.get("start", pc)), 16
+        ):
+            line = session.smap.line_of.get(d.address)
+            rows.append({"address": d.address, "bytes": d.bytes.hex(" "), "text": d.text,
+                         "line": line[1] if line else None})  # fmt: skip
         values = state.get("variables") or []
         variables = []
         for v, raw in zip(self.shown_variables(), values, strict=False):
@@ -891,15 +920,11 @@ class Debugger:
                     "value": dbgfile.format_value(data),
                 }
             )
-        self.post_points()  # the hit counts
         self.post({
             "kind": "state", "registers": regs, "code": rows, "jam": jam,
-            "memory": {"start": mem_start, "bytes": mem_bytes.hex(), "changed": changed},
             "where": {"file": Path(where[0]).name, "line": where[1]} if where else None,
-            "variables": variables, "hit": hit, "cycles": cycles, "measured": measured,
+            "variables": variables, **common,
         })  # fmt: skip
-        if measured and self.ctx.window is not None:
-            self.ctx.window.status_message(f"C64: {measured}", 10.0)
         if where is not None:
             self.show_pc(Path(where[0]), where[1])
 

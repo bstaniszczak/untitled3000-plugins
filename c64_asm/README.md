@@ -382,6 +382,145 @@ folders, `cfg/c64.cfg` (unless your `c64_asm.ld65_args` name a `-C` / `-t`) and
 `lib/c64.lib` by their full paths, so a `c64.cfg` or `c64.lib` in the project's folder is
 not picked up in their place.
 
+## Using it with BASIC
+
+Commodore **BASIC V2** (the C64's own BASIC) is written in `.bas` files in **petcat's text
+form** — the form VICE's `petcat` tool reads and writes: lower case letters are the C64's
+normal letters, capitals its shifted (graphics) characters, and inside strings `{clr}`,
+`{red}`, `{down}`, `{2 down}`, `{rvon}`, `{CBM-A}`, `{$93}` or `{147}` stand for the control
+characters. No tool is needed: tokenizing, listing and renumbering are the plugin's own.
+
+1. **Open or write a program.** A `.bas` file is taken as C64 BASIC when its folder has
+   other C64 files (`.prg`, `.d64`, `.t64`, assembly, `.sbas`) or the file has a petcat
+   control code (`{clr}`, `{red}` …) in it; other `.bas` files (QBasic, FreeBASIC …) stay
+   plain. `c64_asm.basic_files` = `always` / `never` overrides that. To start from a
+   program you have as a `.prg`, run **C64: Open BASIC PRG as Listing**: it opens the
+   listing in a new tab (save it as a `.bas`).
+
+   ```basic
+   10 print "{clr}{wht}hello"
+   20 for i=0 to 15:poke 53280,i:next i
+   30 if peek(197)=64 then 20
+   40 sys 49152
+   ```
+2. **Write it with help.** Keywords, numbers (line numbers too), strings (and `DATA`
+   text), control codes, variables and `REM` get colours — the assembly colours, since the
+   editor has only 8 highlight slots for all plugins. Hover a keyword for what it does and
+   its token (`POKE` · `$97`), a control code for its byte, a number after `POKE`, `PEEK`,
+   `SYS` or `WAIT` for the C64 memory map (`53280` is the border colour), and an address
+   after `SYS` for the **assembly label** there when the build folder has a VICE label
+   file (`build/*.vs`, `.lbl`) — handy for BASIC that calls your machine code. A `GOTO`
+   target shows its line; a line number how many jumps go to it. Completion offers the
+   keywords, and the control code names after `{` inside a string.
+3. **Check it.** Squiggles mark: a `GOTO` / `GOSUB` / `THEN` / `ON … GOTO` / `RUN` / `LIST`
+   target that does not exist; a line without a number, a duplicate line number or one out
+   of order; a line number over 63999; a line longer than the screen editor takes (80
+   characters) or than a tokenized line may be (255 bytes); two variables that are the same
+   for BASIC V2, which only looks at the first two letters (`score` and `scale` are both
+   `SC`); a keyword hiding inside a name (`fort` is `FOR T`, `ifa` is `IF A`); an unknown
+   control code; and capitals (shifted characters) outside strings.
+4. **Find your way.** **F12** on a jump target goes to that line; **C64: Find BASIC
+   References** (**Shift+F12**) lists the lines that jump to the caret's line. **C64: Go to
+   BASIC Line** picks a line by its number, for the `?SYNTAX ERROR IN 120` the C64 printed.
+   A file over 400 K characters (far more than a C64 holds) is not analysed: colours,
+   squiggles, hovers, F12, references, Go to BASIC Line and renumbering are off in it.
+5. **Renumber.** **C64: Renumber BASIC** asks for the first number and the step (10, 10)
+   and renumbers the lines and every jump to them — `GOTO`, `GOSUB`, `THEN 100`, `ON X
+   GOTO 10,20,30`, `RUN 50`, `LIST 10-50`, `GO TO` — in one edit (one undo). A jump to a
+   line that does not exist is left as it is and reported. The renumbering runs in the
+   background; if you type meanwhile, the file is left as you typed it.
+6. **Build and run.** **Ctrl+Shift+B** tokenizes the file into `build/<name>.prg` (loading
+   at `$0801`, `c64_asm.output_dir` as for assembly); **Ctrl+F5** builds and starts it in
+   VICE (without monitor labels: a BASIC build writes none, and a `.vs` file found in the
+   build folder is never handed to VICE). The plugin's tokenizer does what the C64's own input routine does; its bytes are
+   the same as `petcat -w2`'s (the tests compare them when petcat is installed), except
+   where petcat differs from the C64: the C64 reads `?` as `PRINT`, takes the first keyword
+   for an abbreviation (`pO` is `POKE`, petcat makes it `POS`) and keeps `DATA` text as
+   written, and the plugin also reads control codes in `REM` and `DATA` text. To use petcat
+   itself, set `c64_asm.basic_tokenizer` to `petcat` (and `c64_asm.petcat` if it is not on
+   PATH) in your user settings.
+7. **Debug.** **F9** on a line sets a breakpoint on that BASIC line, **F5** builds and
+   starts VICE under the debugger: it stops when the line is about to run (a checkpoint
+   on the BASIC ROM's line loop, with the line number as a condition), the line lights up
+   and the **C64 Debug** pane shows the **BASIC variables** — floats, integers (`B%`),
+   strings (`C$`) and arrays (`D(3)`: the first elements) — read from the C64's memory,
+   with the registers and memory as for assembly (the bytes changed since the stop before
+   lit, `+N cycles` since then, watchpoints). The pane's breakpoint list shows each BASIC
+   line's hits and takes hits to ignore (`2`: it stops on the third pass); a BASIC line
+   takes no condition: a breakpoint with one is left out until you remove the condition
+   (the pane says so). **F10** / **F11** run to the next BASIC
+   line (Shift+F11 has no meaning in BASIC), **F5** continues. A BASIC error (`?DIVISION
+   BY ZERO`) stops the program too: the pane shows the error and the line it happened in.
+
+   ![A structured BASIC file next to the BASIC it compiles to: the caret's line lit up in both, the long names mapped to two-letter ones](docs/images/basic.png)
+
+### Structured BASIC
+
+`.sbas` files are BASIC V2 without line numbers. **Ctrl+Shift+B** compiles them into a
+normal numbered listing and tokenizes that; **C64: Show Generated BASIC** (**Ctrl+K, B**)
+shows the listing next to the source — the caret's line lights up its BASIC line, a click
+on a BASIC line goes to its source line.
+
+<table>
+<tr><th><code>game.sbas</code></th><th>The BASIC it becomes</th></tr>
+<tr><td>
+
+```basic
+const BORDER = $d020
+score = 0
+main:
+  score = score + 1
+  poke BORDER, score and 15
+  if score < 10 then
+    goto main
+  else
+    print "done"
+  end if
+do
+  get key$
+loop until key$ <> ""
+```
+
+</td><td>
+
+```basic
+10 sc=0
+20 sc=sc+1:poke 53280,sc and 15:if(sc<10)=0 then 40
+30 goto 20
+40 print"done"
+50 get ke$:if(ke$<>"")=0 then 50
+```
+
+</td></tr>
+</table>
+
+- **Labels** instead of numbers: `name:` at the start of a line; `GOTO name`, `GOSUB
+  name`, `IF … THEN name`, `ON k GOTO a, b, c` and `RUN name` jump there. A number as a
+  target is an error, and so is `RESTORE name` (BASIC V2's `RESTORE` takes no line).
+- **Free layout**: indentation, blank lines, comments after `'` (left out of the
+  listing), `REM` (kept, or left out with `c64_asm.basic_strip_rem`), and a `\` at the end
+  of a line continues it on the next.
+- **Long names**: `score`, `player_x$` become unique two-letter names (`sc`, `pl$`),
+  never a keyword; names of one or two letters stay, `ti`, `ti$` and `st` are the C64's.
+  Hover a name to see what it became; the debugger shows the variables by your names
+  (`score (SC)`). No keyword-in-name or first-two-letters trouble.
+- **`const NAME = value`** (a number, `$d020`, `%1010` or a string) is put in where the
+  name is used.
+- **Blocks**: `IF cond THEN` … `ELSEIF cond THEN` … `ELSE` … `END IF`; `DO` [`WHILE` /
+  `UNTIL` cond] … `LOOP` [`WHILE` / `UNTIL` cond]; `WHILE cond` … `WEND`; `EXIT DO` /
+  `EXIT WHILE`. They become `IF … THEN` and `GOTO`.
+- **Packing**: the statements of several source lines share a numbered line (joined with
+  `:`) up to 80 characters, except at a jump target, after an `IF` (the rest of the line
+  would belong to it) and after `GOTO`, `RETURN`, `END`, `RUN`, `STOP` and `REM`.
+  `c64_asm.basic_pack` = `false` gives one numbered line per source line (then stepping
+  goes by source lines). `c64_asm.basic_start` / `c64_asm.basic_step` set the numbers.
+- **Checks**: an unknown or duplicate label, a variable used before it gets a value (it
+  would be 0), a block without its end, a generated line too long, and the problems of the
+  generated listing — all shown on the source line they come from.
+- **Debugging and errors** work on the source: breakpoints, stepping and the line that
+  lights up map through the generated line numbers; **C64: Go to BASIC Line** lists the
+  generated lines, so `?SYNTAX ERROR IN 120` leads to the source line.
+
 ## Versions and platforms
 
 - **VICE 3.5 or newer** for debugging: the debugger talks to VICE's binary monitor
@@ -405,8 +544,8 @@ not picked up in their place.
 
 The settings that name a program or its arguments — `c64_asm.acme`, `c64_asm.tass`,
 `c64_asm.java`, `c64_asm.kickass_jar`, `c64_asm.vice`, `c64_asm.c1541`,
-`c64_asm.extra_args`, `c64_asm.vice_args`, `c64_asm.cl65`, `c64_asm.cc65_args` and
-`c64_asm.ld65_args` — and `c64_asm.c_check_on_save`, which runs cc65 by itself on every
+`c64_asm.extra_args`, `c64_asm.vice_args`, `c64_asm.cl65`, `c64_asm.cc65_args`,
+`c64_asm.ld65_args`, `c64_asm.petcat` and `c64_asm.basic_tokenizer` — and `c64_asm.c_check_on_save`, which runs cc65 by itself on every
 save, and `c64_asm.monitor_port` (the port the debugger connects to) — are read from your user settings (and the defaults) only. A project's `.untitled/project.json` comes with a cloned repository, so its
 values for them are ignored (the status bar says so once). They are also marked
 `"scope": "machine"`, so Untitled 3000 0.6.0 and later hold them back from an untrusted
@@ -599,6 +738,11 @@ start   inc BORDER
 | **C64: Set Up C Project** (`c64_asm.setup_c_project`) | `compile_flags.txt` and `.clangd` for clangd (asks before replacing one) |
 | **C64: New C Program** (`c64_asm.new_c_program`) | A starter `main.c` |
 | **C64: Show 6502 Code** (`c64_asm.show_c_code`) | Ctrl+K, 6 in a C64 `.c` file: cc65's 6502 code of the file next to it, with cycles per instruction, C line and function |
+| **C64: Renumber BASIC** (`c64_asm.renumber_basic`) | Renumber a `.bas` file and every jump in it (start and step asked; one undo) |
+| **C64: Find BASIC References** (`c64_asm.basic_references`) | Shift+F12 in a BASIC file: the lines that jump to the caret's line or label |
+| **C64: Go to BASIC Line** (`c64_asm.goto_basic_line`) | Pick a BASIC line by its number (a `.sbas` file: its generated lines) |
+| **C64: Open BASIC PRG as Listing** (`c64_asm.open_basic_prg`) | A BASIC `.prg` as a listing in a new tab |
+| **C64: Show Generated BASIC** (`c64_asm.show_generated_basic`) | Ctrl+K, B in a `.sbas` file: the numbered BASIC it compiles to, next to it |
 
 ## Settings
 
@@ -623,6 +767,13 @@ start   inc BORDER
 | `c64_asm.cc65_optimize` | `"-O"` | `-O`, `-Oi`, `-Or`, `-Os`, combined (`-Oirs`), or `none` (the most exact stepping); the 6502 Code pane starts with it and picks its own |
 | `c64_asm.c_files` | `"auto"` | Which C files get the keys, hover and completion: `auto`, `always`, `never` |
 | `c64_asm.c_check_on_save` | `true` | Run cc65 on a saved C file and show its messages (user settings only; only in a trusted folder: Untitled 3000 0.6.0 or later) |
+| `c64_asm.basic_files` | `"auto"` | Which `.bas` files are C64 BASIC: `auto` (a folder with other C64 files, or a petcat control code in the file), `always`, `never`; `.sbas` files always are |
+| `c64_asm.basic_tokenizer` | `"builtin"` | `builtin` (the plugin's tokenizer, no tool) or `petcat` (VICE's `petcat -w2`); user settings only |
+| `c64_asm.petcat` | `"petcat"` | VICE's petcat, for `basic_tokenizer` = `petcat` (a name on PATH or a full path); user settings only |
+| `c64_asm.basic_start` | `10` | Structured BASIC: the first generated line number |
+| `c64_asm.basic_step` | `10` | Structured BASIC: the step between generated line numbers |
+| `c64_asm.basic_pack` | `true` | Structured BASIC: join several source lines into one numbered line (up to 80 characters); `false`: one per source line |
+| `c64_asm.basic_strip_rem` | `false` | Structured BASIC: leave `REM` out of the generated BASIC (`'` comments always are) |
 | `c64_asm.colors` | `true` | Colour the code |
 | `c64_asm.show_cycles` | `true` | Cycles in the gutter |
 
@@ -643,6 +794,15 @@ files are shown (a header's code shows where a `.c` file uses it, without a line
 macros are not expanded (their lines get no cycles), `.include`d files are not read for
 labels, go to label stays in the file, and `.proc` scopes do not hide names (`main::x` is
 not resolved).
+
+BASIC: only BASIC V2 (no BASIC 7.0 / Simons' BASIC keywords); the variables view shows the
+first 12 elements of an array and 40 characters of a string; there is no step out in
+BASIC; a stop shows the line about to run, not the statement within a packed line; a
+breakpoint on a BASIC line takes hits to ignore but no condition. Two breakpoints whose
+source lines land in the same BASIC line (a structured file packs several statements into
+one) are one stop: only the topmost of them counts hits and uses its hits to ignore. A
+structured file's `ON … GOSUB` / `GOSUB` targets must be labels; `RESTORE` cannot go to a
+line in BASIC V2.
 
 Debugging KickAssembler programs (no listing of addresses per line: Run works), register
 edits from the pane, macro expansion and the undocumented opcodes. The charset and screen
@@ -670,7 +830,12 @@ build's steps and reads the messages, `dbgfile.py` reads ld65's debug file (C an
 lines, functions, variables), `cheaders.py` indexes the installed headers, `csupport.py`
 is the editor side, and the backend's `cstep.py` steps by C lines. The 6502 Code pane:
 `cgen.py` runs cc65 on the buffer (killable, capped) and reads its assembly into rows with
-C lines, cycles and sums, `cview.py` is the preview provider and `web/cview.*` its page. The debugger backend (`dbg_backend/`, `env: "plugin"`, standard library
+C lines, cycles and sums, `cview.py` is the preview provider and `web/cview.*` its page. BASIC: `basic.py` tokenizes, lists, renumbers and checks BASIC V2 (pure Python, the BASIC
+ROM's own rules), `sbasic.py` compiles structured BASIC into numbered BASIC with a source
+map, `basicvars.py` decodes the variables from memory (MFLPT floats, integers, strings,
+arrays), `basicsupport.py` is the editor side and `web/basgen.*` / `web/renumber.*` its
+pages; the backend stops on BASIC lines with VICE checkpoints on the ROM's line loop
+(`$A7D8`) conditioned on CURLIN, and on errors at `$A437`. The debugger backend (`dbg_backend/`, `env: "plugin"`, standard library
 only) talks to VICE's binary monitor (`vicemon.py`: checkpoints with conditions, memory
 get / set), reads the stopwatch from VICE's text monitor (`textmon.py`), draws the screen
 (`vic.py`) and sends the stops as notifications (with the checkpoints hit; it counts the
@@ -697,4 +862,9 @@ checked). With ACME / 64tass / cc65 and VICE installed, real builds and debug se
 too (the pane's compile, a pure ca65 program and a breakpoint in a C program's `.s` file
 among them; a write watchpoint on $D020, a conditional breakpoint, ignored hits, memory set
 changing the border, the screen showing HELLO, the cycles between stops; skipped
-otherwise). `uv run pytest tests/c64_asm`.
+otherwise). BASIC:
+the tokenizer, listing, renumbering and checks, the structured compiler, the variable
+decoder, and the editor side on a fake editor; with petcat installed the tokenizer is
+compared byte for byte with `petcat -w2` and the listing with `petcat -2`; with VICE a
+BASIC program runs, stops on a BASIC line and on an error, steps and shows its variables.
+`uv run pytest tests/c64_asm`.

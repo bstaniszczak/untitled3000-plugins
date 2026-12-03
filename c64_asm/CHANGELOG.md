@@ -8,6 +8,39 @@ All notable changes to this plugin are documented here. The format follows
 
 ### Added
 
+- **Commodore BASIC V2** in `.bas` files (petcat's text form; `c64_asm.basic_files` picks
+  which `.bas` files: `auto` = a folder with other C64 files, or a `{clr}`-style control
+  code in the file). Colours, hovers (keywords with their tokens, control codes, the memory
+  map after POKE / PEEK / SYS / WAIT, the assembly label at a SYS address from the build
+  folder's VICE labels), completion of keywords and control code names, F12 to a jump
+  target, **C64: Find BASIC References** (Shift+F12), **C64: Go to BASIC Line**, and
+  diagnostics: missing targets, duplicate / out-of-order / missing line numbers, numbers
+  over 63999, lines over 80 characters or 255 bytes, variables that collide in their first
+  two letters, keywords inside names, unknown control codes.
+- A pure-Python BASIC tokenizer (the BASIC ROM's CRUNCH rules; bytes equal to `petcat -w2`
+  except where petcat differs from the C64), the build into `build/<name>.prg` at `$0801`,
+  and `petcat` as an option (`c64_asm.basic_tokenizer`, `c64_asm.petcat`: user settings
+  only, `"scope": "machine"`). **C64: Open BASIC PRG as Listing** detokenizes a `.prg`.
+- **C64: Renumber BASIC**: start and step from a dialog (or the command's arguments), every
+  GOTO / GOSUB / THEN / ON … GOTO / RUN / LIST / GO TO target renumbered, one undo.
+- Debugging BASIC in VICE: F9 breakpoints on BASIC lines (VICE checkpoints on the ROM's
+  line loop with a CURLIN condition), F10 / F11 to the next BASIC line, the line being run
+  lit up, a stop on BASIC errors with the error's name, and the BASIC variables (floats,
+  integers, strings, arrays) in the C64 Debug pane. The backend gained `basic_breakpoints`,
+  `basic_step` and `basic_memory`; the VICE client `set_condition`.
+- **Structured BASIC** in `.sbas` files: no line numbers; `name:` labels for GOTO / GOSUB /
+  THEN / ON … GOTO / RUN; free indentation, `'` comments, `\` continuation; long names
+  mapped to unique two-letter names (shown on hover and in the debugger); `const`; block
+  IF / ELSEIF / ELSE / END IF, DO / LOOP WHILE / UNTIL, WHILE / WEND, EXIT DO / WHILE;
+  statements packed into numbered lines up to 80 characters (`c64_asm.basic_start`,
+  `basic_step`, `basic_pack`, `basic_strip_rem`). **C64: Show Generated BASIC** (Ctrl+K, B)
+  shows the listing next to the source with the caret's line synchronised; diagnostics,
+  breakpoints, stepping and VICE errors map back to the source lines.
+- A BASIC build hands VICE no labels file (it writes none; a `.vs` file in the build folder,
+  say from a cloned repository, is not run as VICE monitor commands). Hovers, F12,
+  references, Go to BASIC Line and renumbering are off in a BASIC file over 400 K characters
+  and never analyse the text on the GUI thread; renumbering runs in a worker and is dropped
+  when the file changes meanwhile.
 - **Debugger: watchpoints** (**C64: Add Watchpoint**, or the Debug pane's field): stop on
   reads, writes or execution of an address or range (`$D020`, `$0400-$07E7`, a label of the
   VICE labels file, a C global with its size), with a condition and hits to ignore; VICE
@@ -38,11 +71,33 @@ All notable changes to this plugin are documented here. The format follows
   counter, so turning it on opens VICE's text monitor (no password, commands that write
   files) on a second free port of 127.0.0.1 for the length of each debug session.
 
+- Debugging BASIC keeps the debugger's other views: a stop on a BASIC line shows the bytes
+  changed since the stop before, the cycles since then and what stopped it (a
+  watchpoint, a breakpoint's hit count) like a stop in assembly; breakpoints on BASIC lines
+  count their hits in the pane's list and take hits to ignore (no condition: refused with
+  a message). The backend's `basic_breakpoints` takes `items` `[{line, id, ignore}]` and
+  answers `errors`, and is sent while the program runs without a stray stop.
+
 ### Fixed
 
+- Starting a second debug session forgets the earlier VICE's checkpoint numbers (BASIC
+  line, temporary) and closes its connections: they no longer delete checkpoints of the
+  new VICE, and a stale text monitor no longer turns the cycle counter off.
 - A short or cut answer from VICE's monitor (registers, register names, banks, memory) is
   an error of the debugger backend's, not a Python `struct.error` / `IndexError`; a memory
   answer with fewer bytes than it says is an error too, not a shorter memory view.
+- A stop in a BASIC program reads its variables (`basic_memory`) only while the program is
+  still stopped at that stop: pressing F5 / F10 before the answer no longer makes the
+  read stop the running program (the backend also refuses the read while it runs), and of
+  two quick stops the older one's line and variables are dropped rather than shown last.
+- F12 in a BASIC file checks that the line from the analysis (a little older than the
+  text) is still in the file; hover, F12 and **Find BASIC References** skip a caret line
+  over 4000 characters; **Find BASIC References** in a `.sbas` file before its first
+  analysis says it is still being analysed instead of doing nothing.
+- A breakpoint on a BASIC line with a condition is left out (it stopped on every pass
+  while the pane showed the error), as a refused condition is for other breakpoints.
+- The debugger backend drops the events of an earlier VICE connection: closing it when a
+  new session connects no longer ends the new session.
 - Breakpoints changed during a C step (F10 / F11 in C) wait until the step ends, instead
   of their monitor commands stopping and resuming the program in the middle of it.
 

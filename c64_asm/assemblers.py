@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
 
-type Kind = Literal["acme", "64tass", "kickass", "ca65", "cc65"]
+type Kind = Literal["acme", "64tass", "kickass", "ca65", "cc65", "basic"]
 # the assemblers c64_asm.assembler may name (ca65 and cc65 / C build through cc65.py)
 KINDS: tuple[Kind, ...] = ("acme", "64tass", "kickass", "ca65")
 
@@ -22,7 +22,9 @@ class Build:
     kind: Kind
     argv: list[str]
     prg: Path
-    labels: Path  # VICE monitor labels (al C:0810 .start)
+    # VICE monitor labels (al C:0810 .start), handed to VICE as -moncommands; None for a
+    # build that writes none (BASIC): a file of that name in the folder is never passed
+    labels: Path | None
     listing: Path | None = None  # address per source line (ACME report, 64tass listing)
     source: Path | None = None  # its paths are relative to this file's folder
     # C (cc65.py): the commands run one after the other (``argv`` is the first), ld65's
