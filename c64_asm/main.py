@@ -81,6 +81,7 @@ PROGRAM_KEYS = frozenset(
         "ld65_args",
         "c_check_on_save",
         "monitor_port",
+        "cycle_counter",
     }
 )
 DEFAULT_OUTPUT_DIR = "build"

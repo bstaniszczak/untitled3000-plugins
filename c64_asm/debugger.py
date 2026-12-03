@@ -11,7 +11,7 @@ address range (an address, a label, a C variable), and the pane tells which inst
 made the access; the memory view edits bytes while stopped and lights up the ones changed
 since the last stop; the Screen tab draws the C64's screen from memory (``vic`` in the
 backend) and decodes the VIC's registers; VICE's cycle counter (its text monitor's
-stopwatch) gives the cycles between two stops.
+stopwatch; opt-in, c64_asm.cycle_counter) gives the cycles between two stops.
 
 The plugin API lets plugins start the editor's own debugger only for its adapters, so the
 C64 debugger has its own keys (F5 / F9 / F10 / F11 … in assembly files and while a session
@@ -650,8 +650,10 @@ class Debugger:
 
     def text_monitor_port(self, binary: int) -> int:
         """A free port for VICE's text monitor (its stopwatch counts the cycles between
-        stops), 0 when c64_asm.cycle_counter is off."""
-        if not self.c64.get("cycle_counter", True):
+        stops), 0 when c64_asm.cycle_counter is off (the default: VICE's text monitor has
+        no authentication and commands that write files, so it is opened only when the user
+        turns the counter on in their own settings)."""
+        if self.c64.get("cycle_counter", False) is not True:
             return 0
         for _ in range(3):
             port = monitor_port(0) or 0
@@ -735,6 +737,11 @@ class Debugger:
             return
         if session.pc is not None and session.clock is not None:
             session.measure = (session.pc, session.clock)
+        elif session.clock is None and window is not None:
+            window.status_message(
+                "C64: running to the caret; no cycle count (setting c64_asm.cycle_counter is off)",
+                6.0,
+            )
         self.request("run_to", {"address": addr})
 
     @staticmethod

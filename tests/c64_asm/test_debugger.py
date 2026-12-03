@@ -16,7 +16,7 @@ from c64_asm import listing, sprite
 from c64_asm import main as plugin
 
 from .test_debug_parts import ACME_REPORT, SPRITE_LINES
-from .test_plugin import View, start
+from .test_plugin import MANIFEST, View, start
 
 
 class Marks(View):
@@ -135,16 +135,15 @@ def test_a_debug_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     assert argv[:3] == ["/bin/x64sc", "-binarymonitor", "-binarymonitoraddress"]
     # a free port picked for this session, and the backend connects to that one
     port = int(argv[3].removeprefix("ip4://127.0.0.1:"))
-    # VICE's text monitor on a second free port: its stopwatch counts cycles
-    assert argv[4:6] == ["-remotemonitor", "-remotemonitoraddress"]
-    text_port = int(argv[6].removeprefix("ip4://127.0.0.1:"))
-    assert port > 0 and text_port not in (0, port)
+    assert port > 0
+    # no text monitor by default (no authentication, commands that write files)
+    assert "-remotemonitor" not in argv and "-remotemonitoraddress" not in argv
     assert ctx.dbg.calls[0] == (
         "connect",
-        {"host": "127.0.0.1", "port": port, "timeout": 20.0, "text_port": text_port},
+        {"host": "127.0.0.1", "port": port, "timeout": 20.0, "text_port": 0},
     )
     assert "-moncommands" in argv and str(tmp_path / "build" / "multi.prg") not in argv
-    assert argv[7:9] == ["+warp", "+autostart-warp"]  # 100 % speed
+    assert argv[4:6] == ["+warp", "+autostart-warp"]  # 100 % speed
     backend = ctx.dbg
     assert [m for m, _ in backend.calls] == [
         "connect",
@@ -553,16 +552,60 @@ def test_run_to_cursor_counts_cycles(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert window.statuses[-1] == "C64: 6 cycles from $080D to $0810"
 
 
-def test_no_cycle_counter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def launched_with(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **layers: Any) -> Any:
     ctx, _, _, c64 = setup(tmp_path, monkeypatch)
-    ctx.settings.own["cycle_counter"] = False
+    for layer, value in layers.items():
+        getattr(ctx.settings, layer)["cycle_counter"] = value
     monkeypatch.setattr(dbg.subprocess, "Popen", FakeVice)
     FakeVice.started.clear()
     c64.debugger.launch(build_for(tmp_path))
     ctx.drain()
     ctx.drain()
+    return ctx
+
+
+@pytest.mark.parametrize("layers", [{}, {"own": False}, {"own": "yes"}])
+def test_cycle_counter_is_off_by_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layers: dict[str, Any]
+) -> None:
+    assert MANIFEST["contributes"]["settings"]["cycle_counter"]["default"] is False
+    ctx = launched_with(tmp_path, monkeypatch, **layers)
     assert "-remotemonitor" not in FakeVice.started[-1]
     assert ctx.dbg.calls[0][1]["text_port"] == 0
+
+
+def test_cycle_counter_on_opens_the_text_monitor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = launched_with(tmp_path, monkeypatch, own=True)
+    argv = FakeVice.started[-1]
+    port = int(argv[3].removeprefix("ip4://127.0.0.1:"))
+    # VICE's text monitor on a second free port of 127.0.0.1: its stopwatch counts cycles
+    assert argv[4:6] == ["-remotemonitor", "-remotemonitoraddress"]
+    text_port = int(argv[6].removeprefix("ip4://127.0.0.1:"))
+    assert text_port not in (0, port)
+    assert ctx.dbg.calls[0][1]["text_port"] == text_port
+
+
+def test_a_project_cannot_open_the_text_monitor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = launched_with(tmp_path, monkeypatch, project=True)
+    assert "-remotemonitor" not in FakeVice.started[-1]
+    assert ctx.dbg.calls[0][1]["text_port"] == 0
+    assert any("c64_asm.cycle_counter from the project" in s for s in ctx.window.statuses)
+
+
+def test_run_to_cursor_without_the_counter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx, window, view, _c64 = a_session(tmp_path, monkeypatch)
+    ctx.dbg.state_answer = {"registers": {"PC": 0x080D}, "memory": {}, "code": {}}
+    ctx.dbg.event({"kind": "stopped", "pc": 0x080D})
+    ctx.drain()
+    caret(view, 4)
+    ctx._commands.registered["c64_asm.run_to_cursor"].fn(api.CommandContext(window, view, "key"))
+    ctx.drain()
+    assert ctx.dbg.calls[-1] == ("run_to", {"address": 0x0810})
+    assert "c64_asm.cycle_counter is off" in window.statuses[-1]
 
 
 def test_caret_word() -> None:
