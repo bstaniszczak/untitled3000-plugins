@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>C64 Charset</title>
+    <link rel="stylesheet" href="common.css" />
+    <link rel="stylesheet" href="charset.css" />
+    <script type="module" src="charset.js"></script>
+  </head>
+  <body>
+    <div class="bar">
+      <button id="hires" class="on" title="One colour, 8 x 8 pixels">Hires</button>
+      <button id="multi" title="Multicolor, 4 x 8 double-wide pixels">Multicolor</button>
+      <span class="sep"></span>
+      <button id="load" title="Read the character set at the caret again">From caret</button>
+      <button id="insert" title="Write the character set back into the code (one undo step)">Into code</button>
+      <span class="sep"></span>
+      <span class="muted">Start from</span>
+      <button id="romUpper" title="The C64's upper case / graphics set (VICE's ROM)">ROM upper</button>
+      <button id="romLower" title="The C64's lower / upper case set (VICE's ROM)">ROM lower</button>
+      <button id="blank" title="All characters empty">Blank</button>
+    </div>
+    <div class="bar" id="paint"></div>
+    <div class="bar">
+      <button id="clear" title="Clear the character">Clear</button>
+      <button id="invert" title="Invert">Invert</button>
+      <button id="fliph" title="Flip left / right">⇋</button>
+      <button id="flipv" title="Flip up / down">⇵</button>
+      <button id="rotate" title="Rotate a quarter turn clockwise">⟳</button>
+      <button id="left" title="Roll left">←</button>
+      <button id="right" title="Roll right">→</button>
+      <button id="up" title="Roll up">↑</button>
+      <button id="down" title="Roll down">↓</button>
+      <span class="sep"></span>
+      <button id="copy" title="Copy the character">Copy</button>
+      <button id="paste" title="Paste into the character">Paste</button>
+      <button id="undo" title="Undo (Ctrl+Z)">Undo</button>
+    </div>
+    <div id="main">
+      <canvas id="grid" width="320" height="320" title="Click / drag to paint, right-click to erase"></canvas>
+      <div id="side">
+        <canvas id="set" width="256" height="256" title="The 256 characters: click to pick one"></canvas>
+        <div id="info" class="muted mono"></div>
+        <div id="source" class="muted"></div>
+      </div>
+    </div>
+  </body>
+</html>

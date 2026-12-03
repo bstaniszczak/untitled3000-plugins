@@ -36,6 +36,37 @@ All notable changes to this plugin are documented here. The format follows
   `basic_step`, `basic_pack`, `basic_strip_rem`). **C64: Show Generated BASIC** (Ctrl+K, B)
   shows the listing next to the source with the caret's line synchronised; diagnostics,
   breakpoints, stepping and VICE errors map back to the source lines.
+
+## [0.3.0] - 2026-12-02
+
+### Added
+
+- **Charset editor** (**C64: Edit Charset at Caret**, pane **C64 Charset**): 256
+  characters of 8 x 8, hires or multicolor; paint, clear, invert, flip, rotate, roll,
+  copy / paste a character, undo; start from the ROM's upper / lower case set (read from
+  the user's VICE install next to the emulator `c64_asm.vice` names, user settings only;
+  never copied into the plugin; without it only a blank set) or a blank one. Reads the
+  byte lines at the caret (`!byte` / `!by` / `!8` for ACME, `.byte` / `.byt` for 64tass,
+  KickAssembler and ca65; label and comment lines between them) or a C array
+  (`unsigned char charset[] = {...};`) and writes the set back into the same place as one
+  undo step, looking like the original: the directive it was read with (also when the
+  file's assembler is not known), the number format, the values a line, trailing comments
+  and the comment lines between data lines. Of two identical blocks, the one read is
+  written (the nearest when the text moved).
+- **PETSCII screen editor** (**C64: Edit Screen at Caret**, pane **C64 Screen**): 40 x 25
+  screen codes with colours, border and background, drawn with the ROM's set or the
+  charset editor's; draw, colour, text typing (reverse too), line, rectangle, fill,
+  select / copy / paste blocks, undo. A screen block is 1000 screen codes, 1000 colours,
+  border and background (one run of byte lines, two with a label between, or two C
+  arrays); written back as one undo step (an assembly block of the 1000 screen codes only
+  grows by the colours, border and background).
+- **C64: Insert New Charset / Screen**: a blank or ROM character set, or a blank screen,
+  above the caret's line in the file's syntax or as C arrays, opened in its editor.
+  Every message from the pages is checked (kinds, lengths, ranges); reading a block is
+  bounded (256 K characters around the caret, 2600 lines and 8192 values a run), the ROM
+  is read in a worker (again when `c64_asm.vice` changes, also during a read, and when a
+  pane asks after a read found none). The pages check their saved state field by field.
+
 - **C64: Show 6502 Code** (Ctrl+K, 6 in a C64 `.c` file; a preview provider, **6502**): the
   6502 assembly cc65 makes of the buffer (unsaved text too) next to it, compiled in the
   background a moment after typing pauses (one compile per tab, a newer one kills the
@@ -248,6 +279,7 @@ The first version. Needs Untitled 3000 0.5.0 (plugin API 1.3).
   1.60.3243, VICE 3.10, macOS only), where the Windows VICE zip has `x64sc` / `c1541`, and
   a note that building untrusted sources runs code (KickAssembler's Java plugins).
 
+[0.3.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/c64_asm/v0.3.0
 [0.2.1]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/c64_asm/v0.2.1
 [0.2.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/c64_asm/v0.2.0
 [0.1.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/c64_asm/v0.1.0
