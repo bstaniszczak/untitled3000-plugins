@@ -84,6 +84,7 @@ PROGRAM_KEYS = frozenset(
         "petcat",
         "basic_tokenizer",
         "monitor_port",
+        "cycle_counter",
     }
 )
 DEFAULT_OUTPUT_DIR = "build"

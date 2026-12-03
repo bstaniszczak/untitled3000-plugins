@@ -65,9 +65,11 @@ All notable changes to this plugin are documented here. The format follows
   checked palette indices to a canvas; the VIC-II's registers decoded (mode, bank, screen
   and charset addresses, `$D011` / `$D016` / `$D018` / `$D01A` / `$D019`, colours, raster
   line and cycle) and a sprite table.
-- **Debugger: cycle counts**: `+N cycles` since the previous stop in the pane, from VICE's
-  stopwatch (its text monitor on a second free local port, read only while stopped;
-  setting `c64_asm.cycle_counter`), and **C64: Run to Cursor (Count Cycles)** (Ctrl+F10).
+- **Debugger: cycle counts** (off by default; setting `c64_asm.cycle_counter`, user
+  settings only): `+N cycles` since the previous stop in the pane, from VICE's stopwatch,
+  and **C64: Run to Cursor (Count Cycles)** (Ctrl+F10). VICE's binary monitor has no cycle
+  counter, so turning it on opens VICE's text monitor (no password, commands that write
+  files) on a second free port of 127.0.0.1 for the length of each debug session.
 
 - Debugging BASIC keeps the debugger's other views: a stop on a BASIC line shows the bytes
   changed since the stop before, the cycles since then and what stopped it (a
@@ -82,7 +84,8 @@ All notable changes to this plugin are documented here. The format follows
   line, temporary) and closes its connections: they no longer delete checkpoints of the
   new VICE, and a stale text monitor no longer turns the cycle counter off.
 - A short or cut answer from VICE's monitor (registers, register names, banks, memory) is
-  an error of the debugger backend's, not a Python `struct.error` / `IndexError`.
+  an error of the debugger backend's, not a Python `struct.error` / `IndexError`; a memory
+  answer with fewer bytes than it says is an error too, not a shorter memory view.
 - A stop in a BASIC program reads its variables (`basic_memory`) only while the program is
   still stopped at that stop: pressing F5 / F10 before the answer no longer makes the
   read stop the running program (the backend also refuses the read while it runs), and of
@@ -95,6 +98,8 @@ All notable changes to this plugin are documented here. The format follows
   while the pane showed the error), as a refused condition is for other breakpoints.
 - The debugger backend drops the events of an earlier VICE connection: closing it when a
   new session connects no longer ends the new session.
+- Breakpoints changed during a C step (F10 / F11 in C) wait until the step ends, instead
+  of their monitor commands stopping and resuming the program in the middle of it.
 
 ## [0.3.0] - 2026-12-02
 

@@ -163,6 +163,14 @@ def _count(body: bytes, what: str) -> int:
     return struct.unpack("<H", body[:2])[0]
 
 
+def parse_memory(body: bytes) -> bytes:
+    """*memory get*: the bytes; MonitorError when the body is shorter than its length."""
+    length = _count(body, "memory")
+    if len(body) < 2 + length:
+        raise MonitorError(f"short memory answer ({len(body) - 2} of {length} bytes)")
+    return body[2 : 2 + length]
+
+
 def parse_banks(body: bytes) -> dict[str, int]:
     """*banks available*: name → bank id (``cpu``, ``ram``, ``rom``, ``io``, ``cart`` …)."""
     count = _count(body, "banks")
@@ -305,8 +313,7 @@ class Client:
 
     def memory(self, start: int, end: int, bank: int = 0) -> bytes:
         body = self.call(MEMORY_GET, struct.pack("<BHHBH", 0, start, end, 0, bank)).body
-        length = _count(body, "memory")
-        return body[2 : 2 + length]
+        return parse_memory(body)
 
     def set_memory(self, start: int, data: bytes, bank: int = 0) -> None:
         self.call(MEMORY_SET, encode_memory_set(start, data, bank))

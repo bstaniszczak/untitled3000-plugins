@@ -138,8 +138,11 @@ greeting printed with the KERNAL and raster bars in the border).
       ROM or RAM), `$D011` / `$D016` (scroll, 24 / 25 rows, 38 / 40 columns, display on),
       the interrupts (`$D01A` / `$D019`), the colours, the raster line and cycle, and a
       table of the 8 sprites.
-   5. **Count cycles.** At every stop the pane shows `+N cycles` since the stop before
-      (VICE's stopwatch: interrupts and the VIC's stolen cycles included). To time a piece
+   5. **Count cycles.** Turn on `c64_asm.cycle_counter` in your user settings first (off by
+      default: it opens VICE's text monitor, which has no password, on a local port for
+      the length of the debug session). At every stop the pane then shows `+N cycles`
+      since the stop before (VICE's stopwatch: interrupts and the VIC's stolen cycles
+      included). To time a piece
       of code, stop at its start, put the caret on the line after it and press
       **Ctrl+F10** (**C64: Run to Cursor (Count Cycles)**): the status bar says `213 cycles
       from $0810 to $0832`. F10 over a `JSR` gives the subroutine's cycles the same way.
@@ -651,8 +654,11 @@ untrusted users run programs on it.
     border, sprites (multicolour, expanded, behind the foreground); the page gets 384 × 272
     palette indices, checked, and draws them on a canvas. It is memory as it is at the stop,
     not a raster emulation: splits and mid-frame changes do not show.
-  - **Cycles**: VICE's stopwatch through its text monitor (`-remotemonitor` on a second free
-    port of 127.0.0.1, read only while the CPU is stopped; `c64_asm.cycle_counter`).
+  - **Cycles** (off by default, `c64_asm.cycle_counter`): VICE's stopwatch through its text
+    monitor (`-remotemonitor` on a second free port of 127.0.0.1, read only while the CPU is
+    stopped). VICE's binary monitor has no cycle counter (only the raster line and cycle),
+    so the count needs the text monitor, which has no password and can write files: it is
+    opened only while a debug session runs and only when you turn the setting on.
 - **Sprite editor** (**C64: Sprite Editor**): a 24 × 21 grid, hires or multicolor (12 × 21
   double-wide pixels with the $D025 / sprite / $D026 colours), the C64 palette, clear /
   invert / flip / shift and a preview. Select the `!byte` / `.byte` lines of a sprite (63
@@ -753,7 +759,7 @@ start   inc BORDER
 | `c64_asm.vice_args` | `[]` | More VICE arguments. VICE runs at 100 % speed (the plugin passes `+warp +autostart-warp`); `["-warp"]` turns warp mode on, `["-autostart-warp"]` only for the load |
 | `c64_asm.restart_vice` | `true` | Close the VICE started before when running again |
 | `c64_asm.monitor_port` | `0` | The port of VICE's binary monitor while debugging (127.0.0.1); `0` picks a free port at each start, a port in use is reported (no attaching to another VICE); user settings only |
-| `c64_asm.cycle_counter` | `true` | Count the cycles between stops (VICE's stopwatch through its text monitor, on a second free local port) |
+| `c64_asm.cycle_counter` | `false` | Count the cycles between stops (VICE's stopwatch through its text monitor). Turning it on opens VICE's text monitor on a second free port of 127.0.0.1 for the length of each debug session: it has no password and has commands that write files, and any program on this computer can connect to it meanwhile; user settings only |
 | `c64_asm.c1541` | `"c1541"` | VICE's disk tool (for `.d64` images) |
 | `c64_asm.cl65` | `"cl65"` | cc65's `cl65`; `cc65`, `ca65` and `ld65` are run from its folder (user settings only) |
 | `c64_asm.cc65_args` | `[]` | More cc65 arguments, e.g. `["-DDEBUG=1"]` (user settings only) |

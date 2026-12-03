@@ -9,6 +9,7 @@ import socket
 import struct
 import threading
 import time
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -68,6 +69,15 @@ def test_short_register_answers() -> None:
             vm.parse_registers(body, {})
         with pytest.raises(vm.MonitorError):
             vm.parse_register_names(body)
+
+
+def test_short_memory_answers() -> None:
+    body = struct.pack("<H", 3) + b"\xa9\x01\x60"
+    assert vm.parse_memory(body) == b"\xa9\x01\x60"
+    assert vm.parse_memory(body + b"\x00") == b"\xa9\x01\x60"  # more than said: cut
+    for short in (b"", b"\x03", body[:4], body[:-1]):  # no count, or fewer bytes than said
+        with pytest.raises(vm.MonitorError):
+            vm.parse_memory(short)
 
 
 @pytest.mark.parametrize(
@@ -332,6 +342,24 @@ def test_a_breakpoint_stop_while_holding_is_told() -> None:
     dbg.quiet = True
     dbg.breakpoints({"items": []})
     assert dbg.quiet
+
+
+def test_breakpoints_wait_for_a_c_step() -> None:
+    """Breakpoints sent while a C step runs (request handlers run in a thread pool) wait for
+    it: holding's commands would stop and resume the CPU in the middle of the step."""
+    dbg, client, _ = backend()
+    dbg.on_event(vm.Message(vm.RESUMED, 0, vm.EVENT_ID, b"\x10\x08"))
+    done = threading.Event()
+
+    def send() -> None:
+        dbg.breakpoints({"items": [{"id": "b", "address": 0x900}]})
+        done.set()
+
+    with dbg.exclusive:  # what a C step holds
+        threading.Thread(target=send, daemon=True).start()
+        assert not done.wait(0.2)
+        assert client.calls == []
+    assert done.wait(2) and ("set", 0x900, 0x900, vm.EXEC) in client.calls
 
 
 def test_changes_while_the_program_runs() -> None:
@@ -671,22 +699,51 @@ def test_labels() -> None:
     assert SYMS.find(".start") == (0x080D, 1) and SYMS.find("nope") is None
 
 
+class CountedNames(wt.Names):
+    """Counts the scans of every name (iterations)."""
+
+    scans = 0
+
+    def __iter__(self) -> Iterator[str]:
+        self.scans += 1
+        return super().__iter__()
+
+
 def test_loose_lookups_use_an_index() -> None:
     """Case and ``.`` / ``_`` are folded through an index built once (not a scan of every
     label per lookup); the first name in the file wins; names added later are found."""
-    syms = wt.Symbols({f".l{i}": i & 0xFFFF for i in range(100_000)})
+    names = CountedNames({f".l{i}": i & 0xFFFF for i in range(1000)})
+    syms = wt.Symbols(names)
+    assert syms.addresses is names
     syms.addresses["_Counter"] = 0x0900
     syms.addresses[".counter"] = 0x0A00  # the same folded name: the first one wins
     syms.sizes["_Counter"] = 2
-    assert syms.find("L99999") == (99999 & 0xFFFF, 1)
+    assert syms.find("L999") == (999, 1)
     index = syms.folded()
-    started = time.perf_counter()
-    for _ in range(10_000):
+    for _ in range(1000):
         assert syms.find("COUNTER") == (0x0900, 2)
-    assert time.perf_counter() - started < 1.0
+    assert names.scans == 1  # the index, built once
     assert syms.folded() is index  # not rebuilt
     syms.addresses["late"] = 0x1234
     assert syms.find("LATE") == (0x1234, 1) and syms.find("nope") is None
+    assert names.scans == 2
+
+
+def test_a_replaced_name_is_found() -> None:
+    """The index follows every change of the names, not only their number."""
+    syms = wt.Symbols({".border": 0xD020, ".other": 0x1000})
+    assert syms.find("BORDER") == (0xD020, 1) and syms.find("BACKGROUND") is None
+    del syms.addresses[".border"]
+    syms.addresses[".Background"] = 0xD021  # as many names as before
+    assert syms.find("BACKGROUND") == (0xD021, 1) and syms.find("BORDER") is None
+    syms.addresses.pop(".Background")
+    syms.addresses.update({"_Background": 0xD021})
+    assert syms.find("background") == (0xD021, 1)
+    syms.addresses = {"_frame": 0x0800}  # a plain dict assigned later
+    assert syms.find("FRAME") == (0x0800, 1) and syms.find("background") is None
+    # a labels file parsed into existing symbols
+    wt.parse_labels("al C:0900 .fresh\n", syms)
+    assert syms.find("FRESH") == (0x0900, 1)
 
 
 @pytest.mark.parametrize(

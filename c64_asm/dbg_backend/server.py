@@ -118,6 +118,11 @@ class Debugger:
         self.stops = 0
         self.cond = threading.Condition()
         self.generation = 0  # the connection to VICE: an older one's events are dropped
+        # a C step and holding (breakpoints / watchpoints sent while the program runs) one
+        # at a time: the backend runs plain request handlers in a thread pool, and a
+        # command of holding's in the middle of a step would stop, count and resume the CPU
+        # under the step's feet
+        self.exclusive = threading.Lock()
 
     def need(self) -> vm.Client:
         if self.client is None or self.client.closed:
@@ -309,6 +314,10 @@ class Debugger:
         command; that stop is nobody's business, the program goes on after — unless a stop
         that arrived meanwhile was at a user's breakpoint or watchpoint: that one is told and
         the program stays stopped. ``quiet`` is put back as it was (a C step's)."""
+        with self.exclusive:
+            return self._holding(fn)
+
+    def _holding(self, fn: Any) -> Any:
         if not self.running or self.client is None:
             return fn()
         was_quiet, self.quiet, self.held = self.quiet, True, []
@@ -319,6 +328,13 @@ class Debugger:
                 self.client.call(vm.PING)  # its answer comes after the stop event
             held, self.held = self.held, None
             self.quiet = was_quiet
+            # ``stops`` counts every stop event of VICE's (Machine.advance waits on it), not
+            # the stops told to the editor, so a held stop has been counted either way. When
+            # the caller was already quiet, a C step owns the CPU: it decides where to stop
+            # (the user's breakpoint addresses are among its own stop conditions) and tells
+            # the stop itself, so the held stop is resumed like any other inside the step.
+            # Not reached today: ``exclusive`` keeps holding out of a C step, the only
+            # place that sets ``quiet``.
             if held and not was_quiet:
                 self.server.notify("event", held[-1])
             else:
@@ -458,6 +474,10 @@ class Debugger:
         mode = str(params.get("mode", "over"))
         if mode not in cstep.MODES:
             raise self.server.Error(FAILED, f"unknown step: {mode}")
+        with self.exclusive:
+            return self._c_step(mode)
+
+    def _c_step(self, mode: str) -> dict[str, Any]:
         c = self.need()
         self.clear_temporary()
         machine = Machine(self, c)

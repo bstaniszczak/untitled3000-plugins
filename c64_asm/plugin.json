@@ -328,8 +328,9 @@
         "scope": "machine"
       },
       "cycle_counter": {
-        "default": true,
-        "description": "Count the CPU cycles between two stops while debugging (shown in the Debug pane; C64: Run to Cursor): VICE's stopwatch, read through its text monitor on a second free port of 127.0.0.1"
+        "default": false,
+        "description": "Count the CPU cycles between two stops while debugging (shown in the Debug pane; C64: Run to Cursor): VICE's stopwatch, read through its text monitor. Turning it on opens VICE's text monitor (no password; it has commands that write files) on a second free port of 127.0.0.1 for the length of each debug session; read from the user settings only (a project's value is ignored)",
+        "scope": "machine"
       },
       "c1541": {
         "default": "c1541",
