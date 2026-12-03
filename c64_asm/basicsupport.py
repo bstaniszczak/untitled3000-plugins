@@ -75,6 +75,7 @@ _CONTROL_HINT = re.compile(
     r"\$[0-9a-f]{2})\}"
 )
 _LABEL_LINE = re.compile(r"al\s+(?:C:)?([0-9A-Fa-f]{4,6})\s+\.?([\w.@]+)")
+_LINE_NUMBER = re.compile(r"^[ \t]*(\d*).*$", re.M)  # one match a line: its number, or ""
 _WORD_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ$#(")
 _PETCAT_ERROR = re.compile(r"line (\d+)\s*-\s*(.+)")
 MEMORY_KEYWORDS = {0x97: "POKE", 0x9E: "SYS", 0x92: "WAIT", 0xC2: "PEEK"}
@@ -142,19 +143,25 @@ class Analysis:
     problems: list[basic.Problem]
     program: basic.Program | None = None
     output: sbasic.Output | None = None
+    # a .bas file: BASIC line number -> the (first) source line with it, for hovers and F12
+    numbered: dict[int, int] = field(default_factory=dict)
 
 
 def analyse(text: str, structured: bool, options: dict[str, Any]) -> Analysis:
+    """Colours, problems and the line numbers of ``text`` (worker thread)."""
     if structured:
         out = sbasic.compile_text(text, **options)
         return Analysis(sbasic.pieces(text), out.problems, output=out)
     program = basic.analyse(text)
     pieces: list[tuple[int, int, int, str]] = []
+    numbered: dict[int, int] = {}
     for line in program.lines:
+        if line.number is not None:
+            numbered.setdefault(line.number, line.index)
         for p in line.pieces:
             if p.kind in COLORS:
                 pieces.append((line.index, p.start, p.end, p.kind))
-    return Analysis(pieces, program.problems, program=program)
+    return Analysis(pieces, program.problems, program=program, numbered=numbered)
 
 
 @dataclass
@@ -193,6 +200,20 @@ class BasicSupport:
     def files_setting(self) -> str:
         value = str(self.c64.get("basic_files", "auto")).lower()
         return value if value in ("auto", "always", "never") else "auto"
+
+    def too_big(self, view: api.View, what: str = "") -> bool:
+        """Over :data:`MAX_LIVE_CHARS`: the file is not analysed, and the features that need
+        its analysis (hovers, F12, references, go to line, renumbering) are off; ``what``
+        names a refused command in a status message."""
+        if view.length() <= MAX_LIVE_CHARS:
+            return False
+        window = self.ctx.window
+        if what and window is not None:
+            window.status_message(
+                f"C64: {what} is off in a BASIC file over {MAX_LIVE_CHARS // 1000} K characters",
+                6.0,
+            )
+        return True
 
     def is_basic(self, view: api.View | None) -> bool:
         """A C64 BASIC file: ``.sbas``, or a ``.bas`` file by ``c64_asm.basic_files``."""
@@ -365,7 +386,7 @@ class BasicSupport:
 
     # -- hover ------------------------------------------------------------------------------------
     def hover(self, view: api.View, pos: int) -> api.Hover | None:
-        if not self.is_basic(view):
+        if not self.is_basic(view) or self.too_big(view):
             return None
         line_no = view.line_of(pos)
         region = view.line_region(line_no)
@@ -393,6 +414,8 @@ class BasicSupport:
             return None
         if piece.kind == "lineno" and line.number is not None:
             uses = self.references_to(view, line.number)
+            if uses is None:  # not analysed yet
+                return api.Hover(f"**line {line.number}**", reg)
             return api.Hover(f"**line {line.number}** · {len(uses)} reference"
                              f"{'' if len(uses) == 1 else 's'} (GOTO, GOSUB, THEN …)",
                              reg)  # fmt: skip
@@ -455,7 +478,10 @@ class BasicSupport:
         found = self.line_with_number(view, number)
         if found is None:
             return f"**line {number}** · not in this program"
-        return f"**line {number}** (line {found + 1} of the file)\n\n`{view.substr(view.line_region(found)).strip()[:120]}`"  # noqa: E501
+        if found >= view.line_count():
+            return f"**line {number}**"
+        text = view.substr(view.line_region(found)).strip()[:120]
+        return f"**line {number}** (line {found + 1} of the file)\n\n`{text}`"
 
     def address_markdown(self, view: api.View, word: str, kw: int) -> str:
         from .main import number_markdown
@@ -474,24 +500,29 @@ class BasicSupport:
 
     # -- lines and references ---------------------------------------------------------------------
     def line_with_number(self, view: api.View, number: int) -> int | None:
-        for i in range(view.line_count()):
-            text = view.substr(view.line_region(i)).lstrip()
-            j = 0
-            while j < len(text) and text[j].isdigit():
-                j += 1
-            if j and int(text[:j]) == number:
+        """The source line of BASIC line ``number``: from the latest analysis (a dict, no
+        call per line), else one read of the text (bounded by :data:`MAX_LIVE_CHARS`)."""
+        result = self.results.get(view.id)
+        if result is not None and result.program is not None:
+            return result.numbered.get(number)
+        if self.too_big(view):
+            return None
+        for i, m in enumerate(_LINE_NUMBER.finditer(view.text())):
+            if m.group(1) and int(m.group(1)) == number:
                 return i
         return None
 
-    def references_to(self, view: api.View, number: int) -> list[tuple[int, basic.Target]]:
+    def references_to(self, view: api.View, number: int) -> list[tuple[int, basic.Target]] | None:
+        """The jumps to line ``number`` by the latest analysis; None before there is one (the
+        analysis runs in a worker, never here on the GUI thread)."""
         result = self.results.get(view.id)
         program = result.program if result is not None else None
         if program is None:
-            program = basic.analyse(view.text())
+            return None
         return [(ln.index, t) for ln in program.lines for t in ln.targets if t.number == number]
 
     def definition(self, view: api.View, pos: int) -> list[api.Location] | None:
-        if not self.is_basic(view) or view.path is None:
+        if not self.is_basic(view) or view.path is None or self.too_big(view):
             return None
         line_no = view.line_of(pos)
         region = view.line_region(line_no)
@@ -516,6 +547,8 @@ class BasicSupport:
         """List the lines that jump to the caret's line (or label)."""
         view, window = c.view, c.window or self.ctx.window
         if window is None or view is None or not self.is_basic(view):
+            return
+        if self.too_big(view, "Find BASIC References"):
             return
         sel = view.selections()
         line_no = view.line_of(sel[0].b) if sel else 0
@@ -547,7 +580,11 @@ class BasicSupport:
             if number is None:
                 window.status_message("C64: put the caret on a numbered line or a GOTO target")
                 return
-            for index, t in self.references_to(view, number):
+            uses = self.references_to(view, number)
+            if uses is None:
+                window.status_message("C64: the file is still being analysed; try again")
+                return
+            for index, t in uses:
                 items.append(api.QuickItem(view.substr(view.line_region(index)).strip(),
                                            f"line {index + 1}", (index, t.start)))  # fmt: skip
             what = f"line {number}"
@@ -572,6 +609,8 @@ class BasicSupport:
             if window is not None:
                 window.status_message("C64: open a C64 BASIC file (.bas / .sbas)")
             return
+        if self.too_big(view, "Go to BASIC Line"):
+            return
         result = self.results.get(view.id)
         items: list[api.QuickItem] = []
         if is_sbas(view):
@@ -581,10 +620,14 @@ class BasicSupport:
                 items.append(api.QuickItem(f"{gl.number} {gl.text}"[:120], f"line {src + 1}",
                                            src))  # fmt: skip
         else:
-            program = result.program if result is not None else basic.analyse(view.text())
+            program = result.program if result is not None else None  # analysed in a worker
             for ln in program.lines if program is not None else []:
                 items.append(api.QuickItem(ln.text.strip()[:120], f"line {ln.index + 1}",
                                            ln.index))  # fmt: skip
+
+        if result is None:
+            window.status_message("C64: the file is still being analysed; try again")
+            return
 
         def go(item: api.QuickItem) -> None:
             if view.is_alive:
@@ -673,20 +716,35 @@ class BasicSupport:
             if window is not None:
                 window.status_message("C64: start 0-63999, step 1-1000")
             return
-        if view.length() > MAX_LIVE_CHARS * 2:
-            if window is not None:
-                window.status_message("C64: the file is too big to renumber")
+        if self.too_big(view, "Renumber BASIC"):
             return
-        result = basic.renumber(view.text(), start, step)
-        if isinstance(result, str):
+        source = view.text()
+        # the tab's change count and length: an edit while the worker runs drops the result
+        before = (self.c64.edits.get(view.id, 0), view.length())
+
+        def done(result: tuple[str, int] | str) -> None:
+            if not view.is_alive:
+                return
+            if (self.c64.edits.get(view.id, 0), view.length()) != before:
+                if window is not None:
+                    window.status_message("C64: not renumbered: the file changed meanwhile")
+                return
+            if isinstance(result, str):
+                if window is not None:
+                    window.show_error(f"C64: not renumbered: {result}")
+                return
+            text, missing = result
+            view.set_text(text)
             if window is not None:
-                window.show_error(f"C64: not renumbered: {result}")
-            return
-        text, missing = result
-        view.set_text(text)
-        if window is not None:
-            note = f"; {missing} target(s) point nowhere (left as they were)" if missing else ""
-            window.status_message(f"C64: renumbered from {start} by {step}{note}", 6.0)
+                note = f"; {missing} target(s) point nowhere (left as they were)" if missing else ""
+                window.status_message(f"C64: renumbered from {start} by {step}{note}", 6.0)
+
+        def failed(exc: BaseException) -> None:
+            if window is not None:
+                window.show_error(f"C64: not renumbered: {exc}")
+
+        self.ctx.run_async(lambda: basic.renumber(source, start, step), on_done=done,
+                           on_error=failed)  # fmt: skip
 
     # -- building ---------------------------------------------------------------------------------
     def build(self, view: api.View, then: Any = None) -> None:

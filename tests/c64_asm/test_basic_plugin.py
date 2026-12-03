@@ -205,15 +205,82 @@ def test_definition_and_references(tmp_path: Path) -> None:
 def test_renumber(tmp_path: Path) -> None:
     ctx, window, view, _ = open_file(tmp_path, "game.bas", BAS)
     cmd(ctx, window, view, "renumber_basic", start=100, step=5)
+    assert view.text() == BAS  # renumbered in a worker
+    ctx.drain()
     assert view.text().splitlines()[2] == "110 goto 100"
     assert "1 target(s) point nowhere" in window.statuses[-1]
     window.answer = {"start": 1000, "step": 10}
     cmd(ctx, window, view, "renumber_basic")
+    ctx.drain()
     assert window.dialogs[-1][0] == "web/renumber.html"
     assert view.text().splitlines()[2] == "1020 goto 1000"
     window.answer = {"start": "x", "step": True}  # not numbers: nothing happens
     cmd(ctx, window, view, "renumber_basic")
     assert view.text().splitlines()[0].startswith("1000")
+
+
+def test_renumber_drops_a_result_for_an_edited_text(tmp_path: Path) -> None:
+    """The renumbering runs in a worker; typing meanwhile wins (the edit is not undone)."""
+    ctx, window, view, _ = open_file(tmp_path, "game.bas", BAS)
+    cmd(ctx, window, view, "renumber_basic", start=100, step=5)
+    edited = BAS + "50 end\n"
+    view.set_text(edited)  # type: ignore[attr-defined]
+    ctx.events.emit(api.Event("text_changed", view=view))  # type: ignore[attr-defined]
+    ctx.drain()
+    assert view.text() == edited
+    assert "changed meanwhile" in window.statuses[-1]
+
+
+def big_bas() -> str:
+    """Over MAX_LIVE_CHARS: numbered lines that jump to line 10."""
+    body = "".join(f"{n} goto 10\n" for n in range(10, 60000))
+    assert len(body) > basicsupport.MAX_LIVE_CHARS
+    return body
+
+
+def test_a_huge_file_has_no_hover_definition_references_or_renumbering(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over MAX_LIVE_CHARS nothing analyses the text on the GUI thread: hovers and F12 are
+    off, and the commands say why in the status bar."""
+    ctx, window, view, c64 = open_file(tmp_path, "game.bas", big_bas(), basic_files="always")
+    assert view.id not in c64.basic.results  # not analysed
+    calls: list[str] = []
+    real_analyse, real_renumber = basic.analyse, basic.renumber
+    monkeypatch.setattr(basic, "analyse", lambda t: (calls.append("analyse"), real_analyse(t))[1])
+    monkeypatch.setattr(basic, "renumber",
+                        lambda *a: (calls.append("renumber"), real_renumber(*a))[1])  # fmt: skip
+    text = view.text()
+    assert c64.basic.hover(view, 1) is None
+    assert c64.basic.hover(view, text.index("goto 10") + 6) is None
+    assert c64.basic.definition(view, text.index("goto 10") + 6) is None
+    view.set_selections([api.Region(1, 1)])
+    for name, what in (("basic_references", "Find BASIC References"),
+                       ("goto_basic_line", "Go to BASIC Line"),
+                       ("renumber_basic", "Renumber BASIC")):  # fmt: skip
+        cmd(ctx, window, view, name, **({"start": 10, "step": 10} if "renumber" in name else {}))
+        ctx.drain()
+        assert window.statuses[-1].startswith(f"C64: {what} is off in a BASIC file over 400 K")
+    assert window.panels == [] and view.text() == text and calls == []
+
+
+def test_line_lookup_does_not_read_the_view_line_by_line(tmp_path: Path) -> None:
+    """A hover on a GOTO target finds its line in the analysis, not by one substr a line."""
+    text = "".join(f"{n} print {n}\n" for n in range(10, 20010, 10)) + "20010 goto 10010\n"
+    _, _, view, c64 = open_file(tmp_path, "game.bas", text, basic_files="always")
+    assert view.id in c64.basic.results
+    reads: list[api.Region] = []
+    real = view.substr
+    view.substr = lambda r: (reads.append(r), real(r))[1]  # type: ignore[method-assign]
+    md = markdown_of(c64)(view, text.index("goto 10010") + 6)
+    assert md.startswith("**line 10010** (line 1001 of the file)") and "print 10010" in md
+    assert len(reads) < 5
+    # without an analysis yet: one read of the text, still not a call a line
+    c64.basic.results.clear()
+    reads.clear()
+    assert c64.basic.line_with_number(view, 10010) == 1000
+    assert c64.basic.line_with_number(view, 7) is None and reads == []
+    assert c64.basic.references_to(view, 10010) is None  # never analysed here
 
 
 def test_build_writes_the_prg(tmp_path: Path) -> None:
