@@ -6,6 +6,8 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-04
+
 The first version. Needs Untitled 3000 0.8.0 (plugin API 1.6: the settings schema and
 `settings.write_any`).
 
@@ -29,3 +31,5 @@ The first version. Needs Untitled 3000 0.8.0 (plugin API 1.6: the settings schem
   *descriptions* switch, expand / collapse all; the expanded nodes are remembered.
   Keyboard: arrows, Enter / F2, Delete, Ctrl+F, Esc.
 - On an editor older than 0.8.0 the command only says that a newer editor is needed.
+
+[0.1.0]: https://github.com/mstaniszczak/untitled3000-plugins/releases/tag/settings_editor/v0.1.0
