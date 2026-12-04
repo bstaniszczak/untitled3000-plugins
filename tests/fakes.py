@@ -604,7 +604,8 @@ class FakeSettings(api.Settings):
         return self._write("unset", key, None, scope, lambda layer: layer.pop(key, None))
 
     def inspect(self, key: str) -> api.SettingLayers:
-        self._check("inspect", key, None, "user")
+        if self.permissions is not None:  # else API 1.3: a plugin reads its own keys freely
+            self._check("inspect", key, None, "user")
         self.inspected.append(key)
         merged = {**self.own, **self.project}
         info = self._info(key)
