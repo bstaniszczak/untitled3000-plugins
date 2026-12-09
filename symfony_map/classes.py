@@ -12,7 +12,7 @@ import os
 import re
 
 from . import php
-from .index import Location, ProjectIndex, location
+from .index import Location, ProjectIndex, location, path_key
 
 MAX_PARENTS = 10
 _PSR4_LINE = re.compile(r"""^\s*'((?:[^'\\]|\\.)*)'\s*=>\s*array\((.*)\),?\s*$""", re.M)
@@ -65,6 +65,15 @@ def _classmap_file(root: str, text: str) -> dict[str, str]:
     }
 
 
+def _inside(root: str, path: str) -> bool:
+    """Is ``path`` in the project folder (``vendor/`` included)? ``composer.json`` and the
+    autoload files belong to the project: an absolute folder or ``../..`` in them must not
+    make a click read files elsewhere on the disk."""
+    r = path_key(root).rstrip("\\/")
+    p = path_key(path)
+    return p == r or p.startswith((r + os.sep, r + "/"))
+
+
 def class_file(index: ProjectIndex, fqcn: str) -> str | None:
     """The file declaring the class ``fqcn`` (PSR-4, then the class map); None if unknown."""
     root = index.root
@@ -82,12 +91,14 @@ def class_file(index: ProjectIndex, fqcn: str) -> str | None:
         rest = fqcn[len(prefix) :].replace("\\", os.sep) + ".php"
         for d in dirs:
             p = os.path.normpath(os.path.join(d, rest))
-            if os.path.isfile(p):
+            if _inside(root, p) and os.path.isfile(p):
                 return p
     cm = os.path.join(root, "vendor", "composer", "autoload_classmap.php")
     mapping = index.memo("autoload-classmap", cm, lambda t: _classmap_file(root, t))
     hit = mapping.get(fqcn.lower()) if mapping else None
-    return os.path.normpath(hit) if hit is not None and os.path.isfile(hit) else None
+    if hit is not None and _inside(root, hit) and os.path.isfile(hit):
+        return os.path.normpath(hit)
+    return None
 
 
 def resolve(text: str, name: str) -> str:

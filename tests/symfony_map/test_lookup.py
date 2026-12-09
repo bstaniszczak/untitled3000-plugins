@@ -476,3 +476,20 @@ def test_yaml_with_a_byte_order_mark_and_quoted_values_over_several_lines(projec
     locs = defs(project, "templates/c.html.twig", "cycle_finished", at=3)
     assert where(project, locs) == [("translations/messages.pl.yaml", "cycle_finished: Zmień cykl")]
     assert defs(project, "templates/c.html.twig", "module.eval360", at=1) != []
+
+
+def test_composer_paths_outside_the_project_are_not_read(tmp_path: Path) -> None:
+    from symfony_map import classes
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "Secret.php").write_text("<?php\nnamespace Out;\nclass Secret {}\n", "utf-8")
+    root = tmp_path / "proj"
+    (root / "src/In").mkdir(parents=True)
+    (root / "src/In/Ok.php").write_text("<?php\nnamespace App\\In;\nclass Ok {}\n", "utf-8")
+    (root / "composer.json").write_text(
+        '{"autoload": {"psr-4": {"Out\\\\": "../outside/", "App\\\\": "src/"}}}', "utf-8"
+    )
+    files = index.index_for(str(root))
+    assert classes.class_file(files, "Out\\Secret") is None
+    assert classes.class_file(files, "App\\In\\Ok") == str(root / "src/In/Ok.php")
