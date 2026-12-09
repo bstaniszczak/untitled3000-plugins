@@ -11,15 +11,9 @@ from typing import Any
 
 from untitled3000 import api
 
-from tests.fakes import FakeContext, FakeWindow
-from tests.fakes import FakeView as _BaseView
+from tests.fakes import FakeContext, FakeView, FakeWindow
 
 __all__ = ["FakeView", "SfContext", "SfWindow"]
-
-
-class FakeView(_BaseView):
-    def point_of(self, pos: int) -> Any:  # plugin API 1.7 (abstract there)
-        return None
 
 
 class SfWindow(FakeWindow):
