@@ -5,6 +5,14 @@ Formats **JavaScript, TypeScript, CSS, SCSS, Less, JSON, HTML, Markdown and YAML
 [prettier](https://prettier.io) — its version, its `.prettierrc`, its `.prettierignore` —
 by command or **on save**.
 
+Before:
+
+![cart.js before formatting: uneven indentation, no semicolons, crammed statements and a line that runs off the right edge](docs/images/before.png)
+
+After **Format with Prettier**:
+
+![The same file after Format with Prettier: even indentation, single quotes, semicolons, the long object literal one property per line; "prettier: formatted (6 changes)" in the status bar](docs/images/after.png)
+
 Needs **Untitled 3000 0.8.1** (the TypeScript, SCSS and Less syntaxes; save participants).
 
 ## Install
