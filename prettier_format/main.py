@@ -6,8 +6,8 @@ parser from the file name and finds the project's configuration from it (``.pret
 ``.prettierignore`` comes back unchanged). Exit 2 = the file cannot be parsed. A buffer
 without a file name has no parser: it is not formatted.
 
-The project's own prettier (``node_modules/.bin``) is used in a trusted folder, else the
-one on ``PATH``.
+The project's own prettier (``node_modules/.bin``) is used, else the one on ``PATH`` — in a
+trusted folder only: ``prettier.config.js`` and prettier plugins are code prettier runs.
 """
 
 from __future__ import annotations
@@ -81,6 +81,7 @@ SPEC = ToolSpec(
     noun="web (JavaScript, TypeScript, CSS, JSON, HTML, Markdown, YAML)",
     project_bin_dirs=("node_modules/.bin",),
     uvx=False,
+    config_is_code=True,
 )
 
 
