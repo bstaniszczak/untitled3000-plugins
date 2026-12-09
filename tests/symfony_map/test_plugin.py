@@ -41,7 +41,7 @@ def view_of(project: Path, rel: str) -> FakeView:
 
 def test_providers_are_for_php_and_twig(project: Path) -> None:
     ctx, _window, _sf = start(project)
-    assert ctx.provider_args["definition"]["syntaxes"] == ["php", "twig"]
+    assert ctx.provider_args["definition"]["syntaxes"] == ["php", "twig", "html"]
     assert ctx.provider_args["completion"]["trigger_characters"] == ["'", '"', "/"]
     assert set(ctx.commands.registered) == {
         "symfony.go_to_route",

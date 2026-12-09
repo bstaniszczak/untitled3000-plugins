@@ -2,11 +2,11 @@
   "name": "symfony_map",
   "display_name": "Symfony Map",
   "version": "0.1.0",
-  "description": "A map of a Symfony project: go to definition, hover and completion for route names and template names in PHP and Twig, a Routes pane, console commands, the controllers that render a template, a diagram of the Doctrine entities. Reads the source; in a trusted folder it also asks the project's bin/console.",
+  "description": "A map of a Symfony project: go to definition for route names, templates, Twig functions and filters, translation keys and Stimulus controllers, hover and completion for route and template names in PHP and Twig, a Routes pane, console commands, the controllers that render a template, a diagram of the Doctrine entities. Reads the source; in a trusted folder it also asks the project's bin/console.",
   "author": "ZeroJedynkowy",
   "entry": "main:activate",
   "min_editor_version": "0.6.0",
-  "activation": ["on_syntax:php", "on_syntax:twig"],
+  "activation": ["on_syntax:php", "on_syntax:twig", "on_syntax:html"],
   "contributes": {
     "commands": [
       {

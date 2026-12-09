@@ -24,12 +24,13 @@ from typing import Any
 
 from untitled3000 import api
 
-from . import console, diagrams, scan
+from . import console, diagrams, index, lookup, scan
 from .refs import completion_at, ref_at
 
 NAME = "symfony_map"
 ROUTES_VIEW = "routes"
 SYNTAXES = ("php", "twig")
+DEFINITION_SYNTAXES = lookup.SYNTAXES  # also Stimulus attributes in plain HTML
 WATCHED_SUFFIXES = (".php", ".twig", ".yaml", ".yml")
 MAX_OUTPUT_CHARS = 2_000_000
 
@@ -60,6 +61,7 @@ class Project:
         self.mode = self.note = ""
         self.told = False
         self.psr4 = scan.Psr4.read(self.root)
+        index.forget(str(self.root))
 
     def shown(self, path: str) -> str:
         try:
@@ -118,7 +120,7 @@ class SymfonyMap:
             ("symfony.refresh", self.cmd_refresh),
         ):
             ctx.commands.register(cid, fn)
-        ctx.definition_provider(self.definition, syntaxes=list(SYNTAXES), timeout=8.0)
+        ctx.definition_provider(self.definition, syntaxes=list(DEFINITION_SYNTAXES), timeout=8.0)
         ctx.hover_provider(self.hover, syntaxes=list(SYNTAXES), timeout=4.0)
         ctx.completion_provider(
             self.complete, syntaxes=list(SYNTAXES), trigger_characters=["'", '"', "/"], timeout=4.0
@@ -244,21 +246,34 @@ class SymfonyMap:
         p = self.project()
         if p is None:
             return None
-        text, _, col = self._line(view, pos)
-        ref = ref_at(text, col)
-        if ref is None:
-            return None
+        line, _, col = self._line(view, pos)
+        ref = ref_at(line, col)
         cfg, live = self.config(), self.live_allowed(p)
+        if ref is not None and ref.kind == "route":
+
+            async def route() -> list[api.Location]:
+                return [
+                    api.Location(Path(r.file), r.line, title=f"{r.name} → {r.action or r.path}")
+                    for r in await self.get_routes(p, cfg, live)
+                    if r.name == ref.name and r.file
+                ]
+
+            return route()
+        syntax = view.syntax
+        if syntax == "php" and "'" not in line and '"' not in line and "<" not in line:
+            return None  # PHP code: the language server's (the editor's) business
+        # everything read from the view here, on the GUI thread; the files in a thread
+        text = view.text()
+        path = str(view.path) if view.path is not None else ""
 
         async def find() -> list[api.Location]:
-            if ref.kind == "template":
-                path = (await self.get_templates(p)).get(ref.name)
-                return [api.Location(Path(path), 0, title=f"template {ref.name}")] if path else []
-            return [
-                api.Location(Path(r.file), r.line, title=f"{r.name} → {r.action or r.path}")
-                for r in await self.get_routes(p, cfg, live)
-                if r.name == ref.name and r.file
-            ]
+            if ref is not None:  # a template of templates/: already listed
+                known = (await self.get_templates(p)).get(ref.name)
+                if known:
+                    return [api.Location(Path(known), 0, title=f"template {ref.name}")]
+            files = index.index_for(str(p.root), {path: text} if path else None)
+            found = await asyncio.to_thread(lookup.definitions, files, syntax, path, text, pos)
+            return [api.Location(Path(f.path), f.line, f.col, title=f.title or None) for f in found]
 
         return find()
 

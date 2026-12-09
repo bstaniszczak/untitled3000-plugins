@@ -1,8 +1,9 @@
 # Symfony Map (`symfony_map`)
 
 A map of a **Symfony** project inside [Untitled 3000](https://github.com/mstaniszczak/untitled3000):
-go to definition, hover and completion for route names and template names in PHP and Twig, a
-pane with every route, the uses of a template, the project's console commands, a diagram of
+go to definition (F12, Ctrl+click) for route names, templates, Twig functions and filters,
+translation keys and Stimulus controllers, hover and completion for route and template names,
+a pane with every route, the uses of a template, the project's console commands, a diagram of
 its Doctrine entities.
 
 Needs **Untitled 3000 0.8.2** (the PHP and Twig syntaxes; plugin API 1.4: tree views,
@@ -32,8 +33,9 @@ that has a `bin/console`, a `symfony.lock` or `symfony/framework-bundle` in its
 * Doctrine entities: `#[ORM\Entity]` classes with their `#[ORM\Column]` and association
   attributes.
 
-Only the folders of `composer.json`'s `autoload` (`src/`) are read — never `vendor/` or
-`var/`. This reading is light, not a PHP parser: routes built in PHP code, imported with a
+For these, only the folders of `composer.json`'s `autoload` (`src/`) are read — never
+`vendor/` or `var/` (go to definition also looks into `vendor/` for Twig extensions and
+bundle templates, see below). This reading is light, not a PHP parser: routes built in PHP code, imported with a
 prefix, or coming from a bundle are not seen.
 
 **From `bin/console`** — in a **trusted** folder (*Project: Trust This Folder*) with
@@ -72,7 +74,25 @@ In `path('blog_show')`, `url(…)`, `$this->generateUrl(…)`, `$this->redirectT
 * **Completion**: inside the quotes of a route call the route names (with their path),
   after `render(` / `extends` / `include` … the template names.
 
-Twig's own language features (blocks, filters, variables) come from the `twiggy` language
+### Go to definition for the rest (PHP, Twig, HTML)
+
+F12 or Ctrl+click, read from the source in the background (no language server needed):
+
+| On | Opens |
+|---|---|
+| a Twig function, filter or test (`{{ x\|price }}`, `area(2, 3)`) | the extension that registers it: the method of `new TwigFunction('name', [$this, 'method'])` (also `[Runtime::class, 'm']`, `$this->m(...)`), or the method under `#[AsTwigFunction]` / `#[AsTwigFilter]` / `#[AsTwigTest]`; the project first, then `vendor/` |
+| `'@Shop/menu.html.twig'` | the bundle's template: `vendor/`, a bundle inside the project (the folder of `ShopBundle.php`), `templates/bundles/`, the `paths` of `config/packages/twig.yaml` |
+| `ui.badge()` after `{% import 'macros.html.twig' as ui %}`, `{% from … import %}`, `_self.x()` | the `{% macro %}` |
+| `{% block body %}` | the same block in the parent templates |
+| `'user.form.name'\|trans`, `t('…')`, `$translator->trans('…')`, `new TranslatableMessage('…')`, a form's `'label' => 'user.name'` | the key in every file of the `translations` folders that has it (YAML nested or dotted, XLIFF, PHP, JSON) — a list titled `messages.pl — the text` when there are several; the domain given in the call comes first |
+| `asset('images/logo.png')` | the file in `public/` or `assets/` |
+| `data-controller="hello"`, `data-action="click->hello#greet"`, `data-hello-target="name"`, `stimulus_controller('hello')` | the Stimulus controller in `assets/controllers`, its method, its `static targets` (also in plain HTML files) |
+
+PHP classes, methods and variables, CSS classes and JavaScript functions are the editor's
+own go to definition (and the language servers'): the plugin answers only what needs to
+know Symfony.
+
+Twig's own language features (completion, diagnostics) come from the `twiggy` language
 server, PHP's from `intelephense` — see the editor's *PHP and web projects* guide; this
 plugin adds what needs to know Symfony.
 
