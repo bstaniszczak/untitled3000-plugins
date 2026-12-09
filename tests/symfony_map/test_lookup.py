@@ -454,3 +454,25 @@ def test_through_the_definition_provider(project: Path) -> None:
         ("assets/controllers/hello_controller.js", 5, 4, "hello#greet")
     ]
     assert ask(TPL, "btn-primary", 2) == []  # CSS: left to the editor
+
+
+def test_yaml_with_a_byte_order_mark_and_quoted_values_over_several_lines(project: Path) -> None:
+    """A BOM before the first key and a quoted text that continues at column 0 must not
+    lose the keys that follow."""
+    (project / "translations/messages.pl.yaml").write_text(
+        "﻿module:\n"
+        "  eval360:\n"
+        "    help:\n"
+        '      long: "pierwsza \\" linia\n'
+        'dalej: w kolumnie zero"\n'
+        "      short: 'it''s'\n"
+        "    invites:\n"
+        "      cycle_finished: Zmień cykl\n",
+        encoding="utf-8",
+    )
+    tpl = project / "templates/c.html.twig"
+    tpl.write_text("{{ 'module.eval360.invites.cycle_finished'|trans }}\n", encoding="utf-8")
+    index.forget()
+    locs = defs(project, "templates/c.html.twig", "cycle_finished", at=3)
+    assert where(project, locs) == [("translations/messages.pl.yaml", "cycle_finished: Zmień cykl")]
+    assert defs(project, "templates/c.html.twig", "module.eval360", at=1) != []

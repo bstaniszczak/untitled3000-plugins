@@ -50,16 +50,44 @@ _YAML_KEY = re.compile(
 )
 
 
+def _closes(text: str, quote: str) -> bool:
+    """Does the quoted scalar opened with ``quote`` end in ``text``? (``''`` and ``\\"``
+    are escapes, not the end)"""
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if quote == '"' and ch == "\\":
+            i += 2
+            continue
+        if ch == quote:
+            if quote == "'" and text[i + 1 : i + 2] == "'":
+                i += 2
+                continue
+            return True
+        i += 1
+    return False
+
+
 def yaml_keys(text: str) -> Keys:
     """Every key path of a YAML mapping, parents joined with ``.``."""
     out: Keys = {}
     stack: list[tuple[int, str]] = []  # (indent, key path so far)
     block_indent: int | None = None  # inside a ``|`` / ``>`` block scalar deeper than this
+    quote = ""  # inside a quoted value that goes on over several lines
     pos = 0
-    for raw in text.split("\n"):
+    for n, raw in enumerate(text.split("\n")):
         line = raw.rstrip("\r")
         start = pos
         pos += len(raw) + 1
+        if n == 0 and line.startswith("\ufeff"):  # a byte order mark (Windows editors)
+            line = " " + line[1:]  # keeps the offsets; no key is indented at the top
+            if _YAML_KEY.match(line[1:]):
+                line = line[1:]
+                start += 1
+        if quote:
+            if _closes(line, quote):
+                quote = ""
+            continue
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
@@ -82,6 +110,8 @@ def yaml_keys(text: str) -> Keys:
         if not value or value.startswith("#"):
             stack.append((indent, path))
             value = ""
+        elif value[0] in "'\"" and not _closes(value[1:], value[0]):
+            quote = value[0]
         g = "qk" if m.group("q") else "k"
         a = start + m.start(g)
         out.setdefault(path, (a, a + len(key), value.strip("'\"")))
