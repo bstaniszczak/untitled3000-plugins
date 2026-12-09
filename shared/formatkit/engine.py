@@ -56,6 +56,20 @@ class ToolSpec:
     filename_must_exist: bool = False  # isort skips a --filename that is not on disk
     done_message: str = "formatted"
     unchanged_message: str = "already formatted"
+    # which files the tool formats: the editor's syntax ids, else the file name's suffix
+    syntaxes: tuple[str, ...] = ("python",)
+    suffixes: frozenset[str] = PYTHON_SUFFIXES
+    noun: str = "Python"  # "not a Python file"
+    # folders of the project that hold its own copy of the tool, relative to the project
+    # folder ("node_modules/.bin", "vendor/bin"); looked in only when the folder is trusted
+    project_bin_dirs: tuple[str, ...] = ()
+    uvx: bool = True  # a Python tool: ``uvx <tool>`` is the last resort
+
+    def handles(self, syntax: str | None, path: Path | None) -> bool:
+        """A buffer this tool formats: by the editor's syntax id, or by the file name."""
+        if syntax in self.syntaxes:
+            return True
+        return path is not None and path.suffix.lower() in self.suffixes
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,6 +203,8 @@ def plan_invocation(
         search_path=search_path,
         windows=windows,
         trusted=trusted,
+        bin_dirs=spec.project_bin_dirs,
+        uvx=spec.uvx,
     )
     filename = _filename(spec, path, str(path) if path is not None else None, is_file)
     argv = (*resolved.argv, *spec.build_args(filename, settings.extra_args))
@@ -266,7 +282,7 @@ async def format_text(
     tool — see :class:`Failed`. ``trusted``: see :func:`plan_invocation`."""
     if not text.strip():
         return Unchanged()
-    coding = declared_encoding(text)
+    coding = declared_encoding(text) if "python" in spec.syntaxes else None  # PEP 263
     if coding is not None and not _is_utf8(coding):
         return Failed("encoding", f"the file declares coding {coding!r}; only UTF-8 is supported")
     try:
