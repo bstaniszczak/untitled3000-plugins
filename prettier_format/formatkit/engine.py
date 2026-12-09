@@ -284,6 +284,8 @@ def _plan_wsl(
         tool_path=settings.tool_path,
         python=python,
         safe=not (trusted if in_root else folder_trusted),
+        uvx=spec.uvx,
+        bin_dirs=spec.project_bin_dirs,
     )
     display = wslrun.wsl_display(distro, linux_cwd, [*(settings.tool_path or (spec.tool,)), *args])
     env = {**base_env, **wslrun.WSL_EXE_ENV}
@@ -381,7 +383,7 @@ def _read_copy(copy: Path, result: process.ProcessResult) -> process.ProcessResu
         out = copy.read_bytes() if result.returncode == 0 else b""
     except OSError:
         out = b""
-    return process.ProcessResult(result.returncode, out, said, result.timed_out)
+    return process.ProcessResult(result.returncode, out, said, result.timed_out, result.too_large)
 
 
 def judge(
@@ -398,6 +400,14 @@ def judge(
         return Failed(
             "timeout",
             f"timed out after {timeout_s:g} s (setting {spec.plugin}.timeout_s)",
+            inv.display,
+            inv,
+        )
+    if result.too_large:
+        return Failed(
+            "error",
+            f"{spec.label} wrote more than {process.MAX_OUTPUT_BYTES // (1024 * 1024)} MB "
+            "of output — stopped, not formatted",
             inv.display,
             inv,
         )
@@ -431,6 +441,11 @@ def _wsl_failure(
     if code == wslrun.CD_FAILED and "u3k: no such folder" in stderr:
         return "error", f"{first_line(stderr)} (WSL {distro})"
     if code == 127 and wslrun.NOT_FOUND_MARK in stderr:
+        if not spec.uvx:  # not a Python tool: uvx is never tried for it
+            return "missing", (
+                f"{spec.label} not found in WSL {distro}: install it in the project or on the "
+                "distribution's PATH"
+            )
         return "missing", (
             f"{spec.label} not found in WSL {distro}: install it in the project's .venv, on PATH, "
             "or install uv there"

@@ -6,7 +6,7 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
-The first version (0.1.0). Needs Untitled 3000 0.8.2.
+The first version (0.1.0). Needs Untitled 3000 0.8.1.
 
 ### Added
 
@@ -17,3 +17,5 @@ The first version (0.1.0). Needs Untitled 3000 0.8.2.
 - Runs in trusted folders only (a prettier configuration can be code): the project's own
   prettier (`node_modules/.bin`), else the one on `PATH`. `extra_args` and `tool_path` are
   machine settings.
+- In a WSL project prettier runs inside the distribution (the project's
+  `node_modules/.bin`, then its `PATH`); it is never fetched with `uvx`.

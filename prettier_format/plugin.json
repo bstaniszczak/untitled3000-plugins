@@ -5,7 +5,7 @@
   "description": "Format JavaScript, TypeScript, CSS, SCSS, Less, JSON, HTML, Markdown and YAML files with the project's prettier (its version and .prettierrc), as one undo step that touches only the changed lines; by command or on save.",
   "author": "ZeroJedynkowy",
   "entry": "main:activate",
-  "min_editor_version": "0.8.2",
+  "min_editor_version": "0.8.1",
   "activation": [
     "on_syntax:javascript",
     "on_syntax:typescript",

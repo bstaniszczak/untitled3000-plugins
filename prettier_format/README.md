@@ -5,7 +5,7 @@ Formats **JavaScript, TypeScript, CSS, SCSS, Less, JSON, HTML, Markdown and YAML
 [prettier](https://prettier.io) — its version, its `.prettierrc`, its `.prettierignore` —
 by command or **on save**.
 
-Needs **Untitled 3000 0.8.2** (the TypeScript, SCSS and Less syntaxes; save participants).
+Needs **Untitled 3000 0.8.1** (the TypeScript, SCSS and Less syntaxes; save participants).
 
 ## Install
 
@@ -44,7 +44,10 @@ Trust This Folder*); elsewhere it does nothing and says so.
 2. the project's `node_modules/.bin/prettier`;
 3. `prettier` on `PATH`.
 
-In a WSL project prettier runs inside the distribution (on its `PATH`, or `tool_path`).
+In a WSL project prettier runs inside the distribution: `tool_path`, the project's
+`node_modules/.bin/prettier` (trusted folders only), then the distribution's `PATH` and
+`~/.local/bin`. It is never fetched with `uvx` (that would download an unrelated PyPI package
+of the same name): when prettier is not installed there, the status bar says so.
 
 ## Settings
 
