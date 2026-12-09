@@ -32,12 +32,16 @@ location (`.prettierrc*`, `prettier.config.*`, `package.json` `"prettier"`,
 `.editorconfig`); a file matched by `.prettierignore` is left as it is. A tab that was never
 saved has no name, so it is not formatted.
 
+## Trusted folders only
+
+A prettier configuration can be code (`prettier.config.js`, plugins named in `.prettierrc`)
+that prettier runs. The plugin therefore formats only in a **trusted folder** (*Project:
+Trust This Folder*); elsewhere it does nothing and says so.
+
 ## Which prettier
 
 1. `prettier_format.tool_path`, when set;
-2. the project's `node_modules/.bin/prettier` — **only in a trusted folder** (*Project: Trust
-   This Folder*): a folder you have not trusted must not choose the program that runs on
-   every save;
+2. the project's `node_modules/.bin/prettier`;
 3. `prettier` on `PATH`.
 
 In a WSL project prettier runs inside the distribution (on its `PATH`, or `tool_path`).

@@ -202,6 +202,8 @@ class Formatter:
         if trusted or self._told_untrusted:
             return
         self._told_untrusted = True
+        if self.spec.config_is_code:  # the run is refused: its Failed says why
+            return
         label = self.spec.label
         known = callable(getattr(self.ctx, "is_trusted", None))
         why = (

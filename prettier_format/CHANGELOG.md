@@ -14,5 +14,6 @@ The first version (0.1.0). Needs Untitled 3000 0.8.2.
   Less, JSON, HTML, Markdown and YAML files, through prettier's stdin (`--stdin-filepath`):
   the project's configuration and `.prettierignore` apply, one undo step, only the changed
   lines are replaced.
-- The project's own prettier (`node_modules/.bin`) is used in trusted folders only; else
-  the one on `PATH`. `extra_args` and `tool_path` are machine settings.
+- Runs in trusted folders only (a prettier configuration can be code): the project's own
+  prettier (`node_modules/.bin`), else the one on `PATH`. `extra_args` and `tool_path` are
+  machine settings.

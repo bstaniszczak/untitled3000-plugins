@@ -137,6 +137,17 @@ def test_on_save_only_for_its_files(tmp_path: Path) -> None:
     assert ctx.chain.save("a=b\n", path=tmp_path / "a.py", syntax="python") == "a=b\n"
 
 
+def test_an_untrusted_folder_is_never_formatted(tmp_path: Path) -> None:
+    """prettier.config.js is code prettier would run, whichever prettier it is."""
+    settings = ToolSettings(tool_path=tuple(fake_tool("format")))
+    out = asyncio.run(
+        format_text(
+            SPEC, "a=b\n", path=tmp_path / "a.js", root=tmp_path, settings=settings, trusted=False
+        )
+    )
+    assert isinstance(out, Failed) and out.kind == "untrusted" and "not trusted" in out.message
+
+
 # == the real prettier =========================================================================
 def fmt(text: str, path: Path | None, root: Path | None):
     settings = ToolSettings(timeout_s=60, tool_path=(str(REAL),))
